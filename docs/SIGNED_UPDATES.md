@@ -1,7 +1,26 @@
 # Signed update delivery
 
-Updated: 2026-11-04. Lead-owned follow-up for #256; integration targets `dev`.
+Updated: 2026-12-08. Lead-owned follow-up for #256; integration targets `dev`.
 This contract precedes release integration. It does not authorize publishing a release.
+
+## v0.7.0 release preparation — 2026-12-08
+
+The v0.7.0 candidate is the video motion score plus its filter, the resolution
+and codec facets, and completion-driven local ComfyUI indexing. Those are user
+features, so the repository's minor-version rule selects v0.7.0. The three
+manifests, `Cargo.lock`, the English changelog section and the seven localized
+release-note entries are synchronized at that version on the preparation branch.
+
+No tag, release or asset has been created from this preparation. Signed
+publication still runs through `.github/workflows/release.yml`, which builds the
+draft, performs Developer ID signing and notarization on macOS, signs final
+installer bytes, and verifies every package before publication. The v0.6.0
+receipt below remains the latest published evidence.
+
+Keep #256 open. The installed-upgrade matrix is still unrecorded, and the owner's
+testing deferral remains in force. v0.5.2 → v0.6.0 and v0.6.0 → v0.7.0 are the
+consecutive signed pairs it needs; publishing v0.7.0 does not by itself qualify
+either.
 
 ## v0.6.0 published release — 2026-11-04 receipt
 

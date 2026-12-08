@@ -1,9 +1,11 @@
 # Motion score design (Milestone 15, final package)
 
-Status: **Design only — nothing is implemented.** This document settles the
-algorithm, the persistence shape and the computation trigger for the last open
-Milestone 15 item in [ROADMAP.md](ROADMAP.md). It is a proposal for review; no
-schema, IPC or UI change accompanies it.
+Status: **Implemented; real-media validation outstanding.** The algorithm, the
+schema-19 column, the IPC pair, the hover trigger, the Settings sweep and the
+`motion:` facet are all shipped in the v0.7.0 candidate. What is not done is the
+measurement listed under [Validation that would close the milestone](#validation-that-would-close-the-milestone) —
+those numbers do not exist yet, so Milestone 15 stays open in
+[ROADMAP.md](ROADMAP.md).
 
 ## Why this is not a wiring task
 
