@@ -57,6 +57,8 @@ pub enum DatabaseError {
     FileAlreadyStacked { file_id: i64, stack_id: String },
     #[error("rating must be between 1 and 10, got {0}")]
     InvalidRating(u8),
+    #[error("motion score must be a finite value between 0 and 100, got {0}")]
+    InvalidMotionScore(f64),
     #[error("failed to open database at {path}: {source}")]
     Open {
         path: PathBuf,
@@ -116,8 +118,8 @@ impl PartialOrd for RankedMatch {
 
 /// SQL that inserts or updates a file row keyed by its unique path.
 const UPSERT_FILE_SQL: &str =
-    "INSERT INTO files (folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, is_favorite, is_nsfw, stack_id, stack_order)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+    "INSERT INTO files (folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
      ON CONFLICT(path) DO UPDATE SET
          folder_id       = excluded.folder_id,
          container       = excluded.container,
@@ -126,6 +128,7 @@ const UPSERT_FILE_SQL: &str =
          metadata        = excluded.metadata,
          rating          = coalesce(excluded.rating, files.rating),
          aesthetic_score = coalesce(excluded.aesthetic_score, files.aesthetic_score),
+         motion_score    = coalesce(excluded.motion_score, files.motion_score),
          is_favorite     = files.is_favorite,
          is_nsfw         = files.is_nsfw,
          stack_id        = coalesce(excluded.stack_id, files.stack_id),
@@ -133,8 +136,8 @@ const UPSERT_FILE_SQL: &str =
 
 /// SQL that inserts or updates a file row keyed by its unique path, returning the affected row id.
 const UPSERT_FILE_RETURNING_ID_SQL: &str =
-    "INSERT INTO files (folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, is_favorite, is_nsfw, stack_id, stack_order)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+    "INSERT INTO files (folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
      ON CONFLICT(path) DO UPDATE SET
          folder_id       = excluded.folder_id,
          container       = excluded.container,
@@ -143,6 +146,7 @@ const UPSERT_FILE_RETURNING_ID_SQL: &str =
          metadata        = excluded.metadata,
          rating          = coalesce(excluded.rating, files.rating),
          aesthetic_score = coalesce(excluded.aesthetic_score, files.aesthetic_score),
+         motion_score    = coalesce(excluded.motion_score, files.motion_score),
          is_favorite     = files.is_favorite,
          is_nsfw         = files.is_nsfw,
          stack_id        = coalesce(excluded.stack_id, files.stack_id),
@@ -470,6 +474,7 @@ impl Database {
                 metadata,
                 file.rating.map(|r| r as i64),
                 file.aesthetic_score,
+                file.motion_score,
                 file.is_favorite as i64,
                 file.is_nsfw as i64,
                 file.stack_id,
@@ -509,6 +514,7 @@ impl Database {
                     metadata,
                     file.rating.map(|r| r as i64),
                     file.aesthetic_score,
+                    file.motion_score,
                     file.is_favorite as i64,
                     file.is_nsfw as i64,
                     file.stack_id,
@@ -571,10 +577,11 @@ impl Database {
         let metadata: Option<String> = row.get(6)?;
         let rating: Option<i64> = row.get(7)?;
         let aesthetic_score: Option<f64> = row.get(8)?;
-        let is_favorite: i64 = row.get(9).unwrap_or(0);
-        let is_nsfw: i64 = row.get(10).unwrap_or(0);
-        let stack_id: Option<String> = row.get(11).unwrap_or(None);
-        let stack_order: i64 = row.get(12).unwrap_or(0);
+        let motion_score: Option<f64> = row.get(9).unwrap_or(None);
+        let is_favorite: i64 = row.get(10).unwrap_or(0);
+        let is_nsfw: i64 = row.get(11).unwrap_or(0);
+        let stack_id: Option<String> = row.get(12).unwrap_or(None);
+        let stack_order: i64 = row.get(13).unwrap_or(0);
 
         let container = Container::from_id(&container_id)
             .ok_or_else(|| DatabaseError::UnknownContainer(container_id))?;
@@ -592,6 +599,7 @@ impl Database {
             metadata,
             rating: rating.map(|r| r as u8),
             aesthetic_score,
+            motion_score,
             is_favorite: is_favorite != 0,
             is_nsfw: is_nsfw != 0,
             stack_id,
@@ -618,7 +626,7 @@ impl Database {
     /// Retrieve a file by its file path.
     pub fn get_file_by_path(&self, path: &str) -> Result<Option<ImageFile>, DatabaseError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, is_favorite, is_nsfw, stack_id, stack_order
+            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order
              FROM files WHERE path = ?1 LIMIT 1",
         )?;
         let mut rows = stmt.query_and_then([path], Self::map_row)?;
@@ -631,7 +639,7 @@ impl Database {
     /// Retrieve a file by its database row ID.
     pub fn get_file_by_id(&self, id: i64) -> Result<Option<ImageFile>, DatabaseError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, is_favorite, is_nsfw, stack_id, stack_order
+            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order
              FROM files WHERE id = ?1 LIMIT 1",
         )?;
         let mut rows = stmt.query_and_then([id], Self::map_row)?;
@@ -1038,6 +1046,49 @@ impl Database {
             params.push(rusqlite::types::Value::Real(max_fps));
         }
 
+        if let Some(min_width) = criteria.min_width {
+            conditions.push("CAST(json_extract(metadata, '$.width') AS INTEGER) >= ?".to_string());
+            params.push(rusqlite::types::Value::Integer(i64::from(min_width)));
+        }
+
+        if let Some(max_width) = criteria.max_width {
+            conditions.push("CAST(json_extract(metadata, '$.width') AS INTEGER) <= ?".to_string());
+            params.push(rusqlite::types::Value::Integer(i64::from(max_width)));
+        }
+
+        if let Some(min_height) = criteria.min_height {
+            conditions.push("CAST(json_extract(metadata, '$.height') AS INTEGER) >= ?".to_string());
+            params.push(rusqlite::types::Value::Integer(i64::from(min_height)));
+        }
+
+        if let Some(max_height) = criteria.max_height {
+            conditions.push("CAST(json_extract(metadata, '$.height') AS INTEGER) <= ?".to_string());
+            params.push(rusqlite::types::Value::Integer(i64::from(max_height)));
+        }
+
+        // Codec identifiers are normalized to lowercase by the video parsers, but
+        // sidecars and older records may carry other spellings, so compare on the
+        // folded value rather than requiring the caller to match the stored case.
+        if let Some(codec) = &criteria.video_codec {
+            conditions
+                .push("LOWER(json_extract(metadata, '$.video_codec')) = LOWER(?)".to_string());
+            params.push(rusqlite::types::Value::Text(codec.clone()));
+        }
+
+        // Motion is a real column, not a metadata field, so these are plain
+        // comparisons against the index. An unscored clip holds NULL, which no
+        // comparison satisfies: it drops out of a motion filter instead of being
+        // counted as motionless.
+        if let Some(min_motion) = criteria.min_motion {
+            conditions.push("motion_score >= ?".to_string());
+            params.push(rusqlite::types::Value::Real(min_motion));
+        }
+
+        if let Some(max_motion) = criteria.max_motion {
+            conditions.push("motion_score <= ?".to_string());
+            params.push(rusqlite::types::Value::Real(max_motion));
+        }
+
         (conditions, params)
     }
 
@@ -1099,7 +1150,7 @@ impl Database {
         };
 
         let sql = format!(
-            "SELECT id, folder_id, path, container, size_bytes, modified_at, {metadata_projection} AS metadata, rating, aesthetic_score, is_favorite, is_nsfw, stack_id, stack_order, COUNT(*) OVER() AS total_count
+            "SELECT id, folder_id, path, container, size_bytes, modified_at, {metadata_projection} AS metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order, COUNT(*) OVER() AS total_count
              FROM files{where_clause} ORDER BY {order_clause}{limit_clause}"
         );
 
@@ -1109,7 +1160,7 @@ impl Database {
         let mut total = 0usize;
         while let Some(row) = rows.next()? {
             if files.is_empty() {
-                total = row.get::<_, i64>(13)? as usize;
+                total = row.get::<_, i64>(14)? as usize;
             }
             files.push(Self::map_row(row)?);
         }
@@ -1256,7 +1307,7 @@ impl Database {
         };
 
         let sql = format!(
-            "SELECT id, folder_id, path, container, size_bytes, modified_at, {metadata_projection} AS metadata, rating, aesthetic_score, is_favorite, is_nsfw, stack_id, stack_order, {total_projection} AS total_count
+            "SELECT id, folder_id, path, container, size_bytes, modified_at, {metadata_projection} AS metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order, {total_projection} AS total_count
              FROM files{where_clause} ORDER BY {order_clause} LIMIT ?"
         );
 
@@ -1267,7 +1318,7 @@ impl Database {
 
         while let Some(row) = rows.next()? {
             if files.is_empty() && criteria.cursor.is_none() {
-                total = Some(row.get::<_, i64>(13)? as usize);
+                total = Some(row.get::<_, i64>(14)? as usize);
             }
             files.push(Self::map_row(row)?);
         }
@@ -1908,6 +1959,66 @@ impl Database {
             return Err(DatabaseError::FileNotFound(file_id));
         }
         Ok(())
+    }
+
+    /// Record a derived motion score (0–100) for a video file.
+    ///
+    /// `modified_at` guards against writing a measurement for a file that
+    /// changed while it was being decoded: if the row's modification time no
+    /// longer matches, the score describes different bytes and is dropped.
+    /// Passing `modified_at` as `None` skips that check.
+    ///
+    /// Returns `false` when the file no longer exists or has been modified,
+    /// which the caller should treat as normal for a background sweep.
+    pub fn set_file_motion_score(
+        &self,
+        file_id: i64,
+        modified_at: Option<i64>,
+        score: f64,
+    ) -> Result<bool, DatabaseError> {
+        if !score.is_finite() || !(0.0..=100.0).contains(&score) {
+            return Err(DatabaseError::InvalidMotionScore(score));
+        }
+        let affected = match modified_at {
+            Some(expected) => self.conn.execute(
+                "UPDATE files SET motion_score = ?1 WHERE id = ?2 AND modified_at = ?3",
+                params![score, file_id, expected],
+            )?,
+            None => self.conn.execute(
+                "UPDATE files SET motion_score = ?1 WHERE id = ?2",
+                params![score, file_id],
+            )?,
+        };
+        Ok(affected > 0)
+    }
+
+    /// List video files that have no motion score yet.
+    ///
+    /// Bounded by `limit` and paged by an `after_id` cursor so a large library
+    /// does not hand the WebView one enormous batch. The cursor matters: a clip
+    /// that fails to decode stays `NULL` forever, so a sweep that always
+    /// restarted at the beginning would keep retrying the same broken files and
+    /// never reach the rest of the library.
+    pub fn list_unscored_videos(
+        &self,
+        after_id: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<ImageFile>, DatabaseError> {
+        if limit == 0 {
+            return Err(DatabaseError::ZeroResultLimit);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order
+             FROM files
+             WHERE container IN ('mp4', 'webm') AND motion_score IS NULL AND id > ?1
+             ORDER BY id ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_and_then(
+            rusqlite::params![after_id.unwrap_or(0), limit as i64],
+            Self::map_row,
+        )?;
+        rows.collect()
     }
 
     /// Set favorite status for multiple files in a single transaction.
@@ -2899,7 +3010,7 @@ impl Database {
         let mut files = Vec::new();
         for chunk in ids.chunks(400) {
             let placeholders = vec!["?"; chunk.len()].join(",");
-            let sql = format!("SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, is_favorite, is_nsfw, stack_id, stack_order FROM files WHERE id IN ({placeholders})");
+            let sql = format!("SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order FROM files WHERE id IN ({placeholders})");
             let mut statement = self.conn.prepare(&sql)?;
             let mut rows = statement.query(rusqlite::params_from_iter(chunk))?;
             while let Some(row) = rows.next()? {
@@ -3093,7 +3204,7 @@ impl Database {
         }
 
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, is_favorite, is_nsfw, stack_id, stack_order
+            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order
              FROM files
              WHERE container IN ('png', 'jpg', 'webp')
              AND id NOT IN (SELECT file_id FROM file_embeddings WHERE model_id = ?1)
@@ -3241,7 +3352,7 @@ impl Database {
     /// Get all images belonging to a specific stack, ordered by stack_order ASC, id ASC.
     pub fn get_stack_members(&self, stack_id: &str) -> Result<Vec<ImageFile>, DatabaseError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, is_favorite, is_nsfw, stack_id, stack_order
+            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order
              FROM files WHERE stack_id = ?1 ORDER BY stack_order ASC, id ASC",
         )?;
         let rows = stmt.query_and_then([stack_id], Self::map_row)?;
@@ -3701,6 +3812,209 @@ mod tests {
     }
 
     #[test]
+    fn v19_adds_a_nullable_indexed_motion_score() {
+        let conn = Connection::open_in_memory().unwrap();
+        for migration in crate::migrations::MIGRATIONS {
+            conn.execute_batch(migration).unwrap();
+        }
+
+        // The column exists, admits NULL, and carries an index for the facet.
+        let nullable: i64 = conn
+            .query_row(
+                "SELECT \"notnull\" FROM pragma_table_info('files') WHERE name = 'motion_score'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(nullable, 0, "motion_score must remain nullable");
+
+        let indexed: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type = 'index' AND tbl_name = 'files' AND name = 'idx_files_motion_score'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexed, 1);
+
+        // An unmeasured file reads back as NULL, not as zero.
+        conn.execute("INSERT INTO folders (id, path) VALUES (1, '/tmp/v')", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO files (id, folder_id, path, container, size_bytes, modified_at)
+             VALUES (1, 1, '/tmp/v/a.mp4', 'mp4', 10, 100)",
+            [],
+        )
+        .unwrap();
+        let unmeasured: Option<f64> = conn
+            .query_row("SELECT motion_score FROM files WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(unmeasured, None);
+    }
+
+    #[test]
+    fn upsert_preserves_an_existing_motion_score() {
+        let db = Database::connect_in_memory().unwrap();
+        let folder = db.add_folder("/tmp/motion").unwrap();
+
+        let mut file = image(folder.id, "/tmp/motion/clip.mp4");
+        file.container = Container::Mp4;
+        file.motion_score = Some(42.5);
+        db.upsert_file(&file).unwrap();
+        assert_eq!(
+            db.get_file_by_path("/tmp/motion/clip.mp4")
+                .unwrap()
+                .unwrap()
+                .motion_score,
+            Some(42.5)
+        );
+
+        // A rescan re-reads metadata and passes no score; the measurement
+        // must survive rather than being wiped by the upsert.
+        let mut rescan = image(folder.id, "/tmp/motion/clip.mp4");
+        rescan.container = Container::Mp4;
+        rescan.size_bytes = 99;
+        rescan.motion_score = None;
+        db.upsert_file(&rescan).unwrap();
+
+        let reloaded = db
+            .get_file_by_path("/tmp/motion/clip.mp4")
+            .unwrap()
+            .unwrap();
+        assert_eq!(reloaded.size_bytes, 99, "rescan should update size");
+        assert_eq!(
+            reloaded.motion_score,
+            Some(42.5),
+            "rescan must not clear a measured motion score"
+        );
+    }
+
+    #[test]
+    fn set_file_motion_score_rejects_out_of_range_values() {
+        let db = Database::connect_in_memory().unwrap();
+        let folder = db.add_folder("/tmp/motion-range").unwrap();
+        let mut file = image(folder.id, "/tmp/motion-range/a.mp4");
+        file.container = Container::Mp4;
+        let file_id = db.upsert_file(&file).unwrap();
+
+        for bad in [-0.1, 100.1, f64::NAN, f64::INFINITY] {
+            assert!(
+                matches!(
+                    db.set_file_motion_score(file_id, None, bad),
+                    Err(DatabaseError::InvalidMotionScore(_))
+                ),
+                "{bad} should be rejected"
+            );
+        }
+
+        // The boundaries themselves are valid.
+        assert!(db.set_file_motion_score(file_id, None, 0.0).unwrap());
+        assert!(db.set_file_motion_score(file_id, None, 100.0).unwrap());
+    }
+
+    #[test]
+    fn set_file_motion_score_drops_a_write_that_raced_a_file_change() {
+        let db = Database::connect_in_memory().unwrap();
+        let folder = db.add_folder("/tmp/motion-race").unwrap();
+        let mut file = image(folder.id, "/tmp/motion-race/clip.mp4");
+        file.container = Container::Mp4;
+        file.modified_at = 1000;
+        let file_id = db.upsert_file(&file).unwrap();
+
+        // The score was computed from the bytes at modified_at 1000; the row
+        // has since moved on, so the measurement describes different pixels.
+        assert!(!db.set_file_motion_score(file_id, Some(999), 55.0).unwrap());
+        assert_eq!(
+            db.get_file_by_id(file_id).unwrap().unwrap().motion_score,
+            None,
+            "a stale write must not be stored"
+        );
+
+        assert!(db.set_file_motion_score(file_id, Some(1000), 55.0).unwrap());
+        assert_eq!(
+            db.get_file_by_id(file_id).unwrap().unwrap().motion_score,
+            Some(55.0)
+        );
+    }
+
+    #[test]
+    fn list_unscored_videos_covers_only_videos_without_a_score() {
+        let db = Database::connect_in_memory().unwrap();
+        let folder = db.add_folder("/tmp/unscored").unwrap();
+
+        let mut scored_video = image(folder.id, "/tmp/unscored/scored.mp4");
+        scored_video.container = Container::Mp4;
+        scored_video.motion_score = Some(12.0);
+        db.upsert_file(&scored_video).unwrap();
+
+        let mut unscored_video = image(folder.id, "/tmp/unscored/unscored.webm");
+        unscored_video.container = Container::Webm;
+        db.upsert_file(&unscored_video).unwrap();
+
+        let mut unscored_video_two = image(folder.id, "/tmp/unscored/second.mp4");
+        unscored_video_two.container = Container::Mp4;
+        db.upsert_file(&unscored_video_two).unwrap();
+
+        // Images are never candidates, even without a score.
+        let mut still_image = image(folder.id, "/tmp/unscored/still.png");
+        still_image.container = Container::Png;
+        db.upsert_file(&still_image).unwrap();
+
+        let found = db.list_unscored_videos(None, 10).unwrap();
+        let paths: Vec<&str> = found.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(found.len(), 2);
+        assert!(paths.contains(&"/tmp/unscored/unscored.webm"));
+        assert!(paths.contains(&"/tmp/unscored/second.mp4"));
+        assert!(!paths.contains(&"/tmp/unscored/scored.mp4"));
+        assert!(!paths.contains(&"/tmp/unscored/still.png"));
+    }
+
+    #[test]
+    fn list_unscored_videos_advances_past_undecodable_clips() {
+        let db = Database::connect_in_memory().unwrap();
+        let folder = db.add_folder("/tmp/paging").unwrap();
+
+        for name in ["a.mp4", "b.mp4", "c.mp4"] {
+            let mut file = image(folder.id, &format!("/tmp/paging/{name}"));
+            file.container = Container::Mp4;
+            db.upsert_file(&file).unwrap();
+        }
+
+        // A clip that never decodes keeps motion_score NULL. Without a cursor
+        // the sweep would hand back a.mp4 forever and never reach b or c.
+        let first_page = db.list_unscored_videos(None, 1).unwrap();
+        assert_eq!(first_page.len(), 1);
+        assert_eq!(first_page[0].path, "/tmp/paging/a.mp4");
+
+        let second_page = db
+            .list_unscored_videos(Some(first_page[0].id.unwrap()), 1)
+            .unwrap();
+        assert_eq!(second_page[0].path, "/tmp/paging/b.mp4");
+
+        let third_page = db
+            .list_unscored_videos(Some(second_page[0].id.unwrap()), 1)
+            .unwrap();
+        assert_eq!(third_page[0].path, "/tmp/paging/c.mp4");
+
+        let past_end = db
+            .list_unscored_videos(Some(third_page[0].id.unwrap()), 1)
+            .unwrap();
+        assert!(past_end.is_empty(), "the cursor terminates the walk");
+    }
+
+    #[test]
+    fn list_unscored_videos_rejects_a_zero_limit() {
+        let db = Database::connect_in_memory().unwrap();
+        assert!(matches!(
+            db.list_unscored_videos(None, 0),
+            Err(DatabaseError::ZeroResultLimit)
+        ));
+    }
+
+    #[test]
     fn file_database_persists_and_tracks_path() {
         let dir = std::env::temp_dir().join(format!("omera-storage-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -3735,6 +4049,7 @@ mod tests {
             metadata: None,
             rating: None,
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: false,
             is_nsfw: false,
             stack_id: None,
@@ -4462,6 +4777,8 @@ mod tests {
         let video_meta = ExtractedMetadata {
             format: omera_domain::MetadataFormat::ComfyUI,
             prompt: Some("AnimateDiff smooth motion".to_string()),
+            width: Some(1920),
+            height: Some(1080),
             duration_seconds: Some(12.5),
             fps: Some(30.0),
             video_codec: Some("h264".to_string()),
@@ -4475,6 +4792,8 @@ mod tests {
         let webm_meta = ExtractedMetadata {
             format: omera_domain::MetadataFormat::ComfyUI,
             prompt: Some("Wan2.1 video generation".to_string()),
+            width: Some(832),
+            height: Some(480),
             duration_seconds: Some(4.0),
             fps: Some(24.0),
             video_codec: Some("vp9".to_string()),
@@ -4525,6 +4844,144 @@ mod tests {
             .unwrap();
         assert_eq!(film_fps_videos.len(), 1);
         assert_eq!(film_fps_videos[0].path, "/videos/clip.webm");
+
+        // 5. Filter by minimum width (>= 1280 keeps only the 1920-wide mp4)
+        let wide_videos = db
+            .search_files(&SearchCriteria {
+                min_width: Some(1280),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(wide_videos.len(), 1);
+        assert_eq!(wide_videos[0].path, "/videos/animation.mp4");
+
+        // 6. Filter by maximum height (<= 720 keeps the 480-high webm)
+        let short_videos = db
+            .search_files(&SearchCriteria {
+                max_height: Some(720),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(short_videos.len(), 1);
+        assert_eq!(short_videos[0].path, "/videos/clip.webm");
+
+        // 7. Combined width window selects exactly the mp4.
+        let full_hd = db
+            .search_files(&SearchCriteria {
+                min_width: Some(1800),
+                max_width: Some(2000),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(full_hd.len(), 1);
+        assert_eq!(full_hd[0].path, "/videos/animation.mp4");
+
+        // 8. Filter by codec, case-insensitively.
+        let h264_videos = db
+            .search_files(&SearchCriteria {
+                video_codec: Some("H264".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(h264_videos.len(), 1);
+        assert_eq!(h264_videos[0].path, "/videos/animation.mp4");
+
+        let vp9_videos = db
+            .search_files(&SearchCriteria {
+                video_codec: Some("vp9".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(vp9_videos.len(), 1);
+        assert_eq!(vp9_videos[0].path, "/videos/clip.webm");
+
+        // 9. An unknown codec matches nothing rather than everything.
+        let av1_videos = db
+            .search_files(&SearchCriteria {
+                video_codec: Some("av1".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(av1_videos.is_empty());
+    }
+
+    #[test]
+    fn search_files_motion_facet_filters_on_the_stored_column() {
+        let db = Database::connect_in_memory().unwrap();
+        let folder = db.add_folder("/motion").unwrap();
+
+        // Three scored clips and one that was never measured.
+        for (name, score) in [
+            ("/motion/still.mp4", 2.0),
+            ("/motion/subtle.mp4", 22.0),
+            ("/motion/busy.mp4", 75.0),
+        ] {
+            let mut file = image(folder.id, name);
+            file.container = Container::Mp4;
+            let id = db.upsert_file(&file).unwrap();
+            db.set_file_motion_score(id, None, score).unwrap();
+        }
+        let mut unscored = image(folder.id, "/motion/unscored.mp4");
+        unscored.container = Container::Mp4;
+        db.upsert_file(&unscored).unwrap();
+
+        let paths = |criteria: SearchCriteria| -> Vec<String> {
+            let mut found: Vec<String> = db
+                .search_files(&criteria)
+                .unwrap()
+                .into_iter()
+                .map(|f| f.path)
+                .collect();
+            found.sort();
+            found
+        };
+
+        // A minimum keeps only clips at or above it.
+        assert_eq!(
+            paths(SearchCriteria {
+                min_motion: Some(20.0),
+                ..Default::default()
+            }),
+            vec!["/motion/busy.mp4", "/motion/subtle.mp4"]
+        );
+
+        // A maximum keeps only clips at or below it.
+        assert_eq!(
+            paths(SearchCriteria {
+                max_motion: Some(30.0),
+                ..Default::default()
+            }),
+            vec!["/motion/still.mp4", "/motion/subtle.mp4"]
+        );
+
+        // A band combines both.
+        assert_eq!(
+            paths(SearchCriteria {
+                min_motion: Some(10.0),
+                max_motion: Some(50.0),
+                ..Default::default()
+            }),
+            vec!["/motion/subtle.mp4"]
+        );
+
+        // The boundaries are inclusive.
+        assert_eq!(
+            paths(SearchCriteria {
+                min_motion: Some(75.0),
+                max_motion: Some(75.0),
+                ..Default::default()
+            }),
+            vec!["/motion/busy.mp4"]
+        );
+
+        // The unscored clip is NULL, and NULL satisfies no comparison: it is
+        // absent from every motion result rather than being counted as still.
+        let everything = paths(SearchCriteria {
+            min_motion: Some(0.0),
+            ..Default::default()
+        });
+        assert_eq!(everything.len(), 3, "the unscored clip must not match");
+        assert!(!everything.iter().any(|p| p.contains("unscored")));
     }
 
     #[test]
@@ -6141,6 +6598,7 @@ mod tests {
             metadata: None,
             rating: Some(4),
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: false,
             is_nsfw: false,
             stack_id: None,
@@ -6232,6 +6690,7 @@ mod tests {
             metadata: None,
             rating: None,
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: false,
             is_nsfw: false,
             stack_id: None,
@@ -6284,6 +6743,7 @@ mod tests {
             metadata: None,
             rating: None,
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: false,
             is_nsfw: false,
             stack_id: None,
@@ -6321,6 +6781,7 @@ mod tests {
             metadata: None,
             rating: None,
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: false,
             is_nsfw: false,
             stack_id: None,

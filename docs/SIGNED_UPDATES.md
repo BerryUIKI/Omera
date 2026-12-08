@@ -1,9 +1,42 @@
 # Signed update delivery
 
-Updated: 2026-11-03. Lead-owned follow-up for #256; integration targets `dev`.
+Updated: 2026-12-08. Lead-owned follow-up for #256; integration targets `dev`.
 This contract precedes release integration. It does not authorize publishing a release.
 
-## v0.6.0 ComfyUI studio release preparation — 2026-11-03
+## v0.7.0 release preparation — 2026-12-08
+
+The v0.7.0 candidate is the video motion score plus its filter, the resolution
+and codec facets, and completion-driven local ComfyUI indexing. Those are user
+features, so the repository's minor-version rule selects v0.7.0. The three
+manifests, `Cargo.lock`, the English changelog section and the seven localized
+release-note entries are synchronized at that version on the preparation branch.
+
+No tag, release or asset has been created from this preparation. Signed
+publication still runs through `.github/workflows/release.yml`, which builds the
+draft, performs Developer ID signing and notarization on macOS, signs final
+installer bytes, and verifies every package before publication. The v0.6.0
+receipt below remains the latest published evidence.
+
+Keep #256 open. The installed-upgrade matrix is still unrecorded, and the owner's
+testing deferral remains in force. v0.5.2 → v0.6.0 and v0.6.0 → v0.7.0 are the
+consecutive signed pairs it needs; publishing v0.7.0 does not by itself qualify
+either.
+
+## v0.6.0 published release — 2026-11-04 receipt
+
+[v0.6.0](https://github.com/BerryUIKI/Omera/releases/tag/v0.6.0) was published
+on 2026-11-03 at 08:29:35 UTC from `8bdd80eec33569725e083e2921fca9e336e45ace`.
+The public release contains Windows EXE/MSI, macOS aarch64 DMG and Linux x64
+AppImage/DEB/RPM, each with an adjacent `.minisig`. This receipt confirms public
+asset inventory, not a new downloaded-byte signature or native installation test.
+The release is stable, not a draft or prerelease. #436 integrated the release;
+#437 reconciled release ancestry into `dev` without changing application sources.
+
+The preparation notes below are historical. The latest published stable version
+is now v0.6.0. Keep #256 open: native installed-upgrade acceptance remains incomplete
+and the owner's testing deferral remains in force.
+
+## v0.6.0 ComfyUI studio release preparation — historical, 2026-11-03
 
 Continue delivery under the owner's delegated release scheduling and continuation
 request. The latest stable release is v0.5.2. The new node viewer, live queue and

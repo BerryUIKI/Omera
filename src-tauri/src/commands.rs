@@ -1993,6 +1993,62 @@ pub struct BatchThumbnailItem {
     pub modified_at: i64,
 }
 
+/// Persist a motion score computed from decoded frames in the WebView.
+///
+/// The WebView is the only place this application can decode video (paths are
+/// served over the `asset:` protocol, so a `<video>` element is same-origin and
+/// its frames can be read back from a canvas). It proposes the number; the
+/// backend enforces the range and rejects a write that raced a file change.
+/// Returns `false` when the row no longer matches `modified_at`, which a
+/// background sweep treats as normal rather than as an error.
+#[tauri::command]
+pub async fn save_video_motion_score(
+    file_id: i64,
+    modified_at: i64,
+    motion_score: f64,
+    app_handle: AppHandle,
+) -> Result<bool, String> {
+    use tauri::Manager;
+    let data_dir = app_handle
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to get app data dir: {e}"))?;
+    let db_path = active_database_path(&data_dir)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = omera_storage::Database::connect(&db_path).map_err(|e| e.to_string())?;
+        db.set_file_motion_score(file_id, Some(modified_at), motion_score)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// One page of videos that still need a motion score, ordered by id.
+///
+/// `after_id` is the cursor: pass the last id from the previous page. It is
+/// required for progress, because a clip the platform cannot decode stays
+/// unscored forever and would otherwise be retried on every sweep.
+#[tauri::command]
+pub async fn list_unscored_videos(
+    after_id: Option<i64>,
+    limit: u32,
+    app_handle: AppHandle,
+) -> Result<Vec<omera_domain::ImageFile>, String> {
+    use tauri::Manager;
+    let data_dir = app_handle
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to get app data dir: {e}"))?;
+    let db_path = active_database_path(&data_dir)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = omera_storage::Database::connect(&db_path).map_err(|e| e.to_string())?;
+        db.list_unscored_videos(after_id, limit as usize)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Request background batch thumbnail generation with progress event emission.
 #[tauri::command]
 pub async fn batch_generate_thumbnails(
@@ -4551,14 +4607,69 @@ pub fn prepare_comfyui_prompt_payload(
 #[tauri::command]
 pub async fn start_comfyui_monitor(
     endpoint: String,
+    output_folder_id: Option<i64>,
     on_event: tauri::ipc::Channel<omera_comfy::protocol::MonitorEvent>,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<omera_comfy::protocol::SessionInfo, String> {
     let monitor = state.comfy_monitor.clone();
+    let mapping = if let Some(id) = output_folder_id {
+        let url = omera_comfy::protocol::endpoint(&endpoint)?;
+        if !matches!(
+            url.host_str(),
+            Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
+        ) {
+            return Err("Completion indexing requires a local ComfyUI endpoint".into());
+        }
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.find_folder_by_id(id)
+            .map_err(|e| e.to_string())?
+            .filter(|f| {
+                f.folder_type == "link"
+                    || (f.folder_type == "pipeline"
+                        && f.auto_harvest
+                        && f.ingest_action.as_deref() == Some("copy"))
+            })
+            .ok_or("Select a linked folder or an enabled copy-only pipeline")?;
+        Some((
+            id,
+            db.path().ok_or("Database path unavailable")?.to_path_buf(),
+        ))
+    } else {
+        None
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        monitor.start(
+        let errors = on_event.clone();
+        let images: Option<omera_comfy::monitor::CompletedImages> = mapping.map(|(id, path)| {
+            std::sync::Arc::new(
+                move |paths: Vec<std::path::PathBuf>, stop: &std::sync::atomic::AtomicBool| {
+                    if let Err(error) = omera_scan::comfy_ingest::index_completed_images(
+                        &path,
+                        id,
+                        &paths,
+                        stop,
+                        |stats| {
+                            let _ = app.emit(
+                                "library-files-changed",
+                                crate::watcher::LibraryFilesChanged {
+                                    folder_id: id,
+                                    stats,
+                                },
+                            );
+                        },
+                    ) {
+                        let _ = errors.send(omera_comfy::protocol::MonitorEvent::Connection {
+                            status: "degraded".into(),
+                            error: Some(error),
+                        });
+                    }
+                },
+            ) as omera_comfy::monitor::CompletedImages
+        });
+        monitor.start_with_images(
             &endpoint,
             std::sync::Arc::new(move |event| on_event.send(event).is_ok()),
+            images,
         )
     })
     .await
@@ -4952,6 +5063,7 @@ mod tests {
             metadata: None,
             rating: None,
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: false,
             is_nsfw: false,
             stack_id: None,
@@ -5193,6 +5305,7 @@ mod tests {
             metadata: None,
             rating: None,
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: false,
             is_nsfw: false,
             stack_id: None,
@@ -5254,6 +5367,7 @@ mod tests {
             metadata: None,
             rating: Some(5),
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: true,
             is_nsfw: false,
             stack_id: None,
@@ -5309,6 +5423,7 @@ mod tests {
             metadata: None,
             rating: Some(5),
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: true,
             is_nsfw: false,
             stack_id: Some(stack_id.to_string()),
@@ -5329,6 +5444,7 @@ mod tests {
             metadata: None,
             rating: Some(1),
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: false,
             is_nsfw: false,
             stack_id: Some(stack_id.to_string()),
@@ -5349,6 +5465,7 @@ mod tests {
             metadata: None,
             rating: Some(4),
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: false,
             is_nsfw: false,
             stack_id: Some(stack_id.to_string()),

@@ -5,6 +5,82 @@ All notable changes to the Omera project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-08
+
+### Added
+
+- Video motion score, derived from decoded frames and stored per asset. Hovering
+  a video card scores it once, riding the decode the thumbnail already needed,
+  and Settings gains a bounded "Compute Motion Scores" sweep for the rest of the
+  library. The sweep pages by id cursor so a clip this machine cannot decode
+  does not block the ones behind it, stops after a run of consecutive failures
+  rather than grinding through an undecodable library, and can be cancelled
+  mid-run. A score is only written when the file's modification time still
+  matches the decode, and anything unmeasurable stays unscored rather than
+  being recorded as motionless.
+- Filter videos by motion score (0–100). The `motion:` token takes the same range
+  grammar as the other numeric facets (`motion:>=60`, `motion:10..30`,
+  `motion:0`), and the filter drawer offers Still / Subtle / Lively / Dynamic
+  bands. A clip that has not been measured holds `NULL` and no comparison
+  matches it, so it drops out of a motion-filtered result instead of being
+  counted as motionless.
+- Filter videos by pixel width and height (with SD / HD / FHD+ / 4K+ presets in
+  the filter drawer) and by codec (`h264`, `hevc`, `vp8`, `vp9`, `av1`). The
+  `width:`, `height:` and `codec:` query tokens share the existing range syntax,
+  codec matching ignores case, and no schema migration is needed because the
+  geometry and codec are already in stored metadata.
+- Optional completion-driven indexing for a local ComfyUI server: select a
+  registered linked output folder when connecting, then saved image events index
+  named files and refresh the gallery. Source files and existing ratings remain
+  intact; duplicate unchanged events do not trigger another refresh. Monitoring
+  alone remains the default. Enabled copy-only pipelines can harvest named outputs
+  with sidecars into a separate destination; move pipelines and cleanup are
+  excluded. Remote outputs and reconnect history catch-up remain pending.
+
+### Changed
+
+- Motion scoring (new in this release) samples eight fixed positions across a
+  clip, reduces each frame to a 64×64 grayscale buffer and averages the mean
+  absolute difference between consecutive samples onto a 0–100 scale. The score
+  is resolution-independent by construction, insensitive to global brightness
+  ramps, and clamped to zero below a dead zone so compression grain does not read
+  as movement. Decoding happens in the WebView because no Rust-side video
+  decoder is bundled, so a clip the platform cannot decode stays unscored.
+
+### Fixed
+
+- Reserve copied media destinations exclusively during managed import and ordinary
+  pipeline publication, preventing a concurrent writer's file from being overwritten.
+  Source permissions are retained, including private Unix file modes.
+  Explicit legacy pipeline overwrite requests retain their existing behavior.
+
+### Build
+
+- Stop letting the `ort` crate's default `copy-dylibs` feature symlink ONNX
+  Runtime into the Cargo target directory. On hosted Windows runners that
+  feature's `fs::copy` fallback panicked before compilation started and failed
+  every build. The features actually used are now named explicitly; the release
+  build already copied those DLLs itself, so packaged output is unchanged.
+
+### Compatibility
+
+- Database schema v19 adds a nullable, indexed `files.motion_score`. The
+  migration applies automatically on first launch of this version; existing rows
+  report `NULL`, which means "not measured" rather than "still", and a rescan
+  preserves a score that has been written instead of clearing it.
+- Application identity, signing trust and the Windows runtime floor are
+  unchanged. Pre-1.0 legacy discovery/import and separately confirmed legacy
+  cleanup remain supported.
+- Motion scoring's real-media validation matrix — resolution/bitrate
+  consistency, a known-static versus known-busy comparison, the H.264/HEVC/VP8/
+  VP9/AV1 decode result per platform, and a bounded batch run — has not been
+  recorded. The algorithm ships; those measurements remain open in
+  [MOTION_SCORE_DESIGN.md](docs/MOTION_SCORE_DESIGN.md).
+- ComfyUI completion indexing was validated with local HTTP/WebSocket fixtures
+  only. Compatibility with all real server and custom-node variants is not
+  established by those fixtures.
+- The complete native installed-upgrade matrix remains pending (#256).
+
 ## [0.6.0] - 2026-11-03
 
 ### Added

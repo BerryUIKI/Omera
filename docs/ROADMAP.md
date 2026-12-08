@@ -5,7 +5,7 @@ This roadmap documents completed milestones and future engineering goals for **O
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/roadmap_status_dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="screenshots/roadmap_status_light.svg">
-  <img alt="Omera roadmap status at v0.5.0: thirteen milestones complete, video and model-ecosystem milestones partially complete, and milestones 17–19 planned" src="screenshots/roadmap_status_dark.svg" width="100%">
+  <img alt="Omera roadmap status at v0.7.0: fourteen milestones complete, video awaiting real-media validation, the ComfyUI studio milestone in progress, and milestones 18–19 planned" src="screenshots/roadmap_status_dark.svg" width="100%">
 </picture>
 
 ---
@@ -139,38 +139,53 @@ This roadmap documents completed milestones and future engineering goals for **O
 
 ---
 
-## 🚀 Current & Upcoming Milestones (post-0.5.0)
+## 🚀 Current & Upcoming Milestones (post-0.6.0)
+
+Status reconciled 2026-12-08 for the v0.7.0 release candidate.
+[v0.6.0](https://github.com/BerryUIKI/Omera/releases/tag/v0.6.0) shipped workflow
+viewing, live queue monitoring and Prompt Diff; the v0.7.0 candidate adds the
+video motion score, one more video facet group, and completion-driven local
+ComfyUI indexing. Release asset inventory and remaining native gates are recorded
+in [SIGNED_UPDATES.md](SIGNED_UPDATES.md). With Milestone 15 complete in code,
+awaiting only its real-media measurement, and the first Milestone 17 package
+landed, the next bounded implementation package is the remaining pipeline depth
+listed under Milestone 17.
 
 ### Priority: Omera identity and review fixes
 
 Execution order and ownership: [DELIVERY_ROADMAP.md](DELIVERY_ROADMAP.md) and [ENGINEERING_HANDOFF.md](ENGINEERING_HANDOFF.md). High-impact migration, persistence and release work stays with the lead; ordinary UI, parser and bounded performance tasks are prepared for general implementation engineers.
 
-- [ ] Complete [OMERA_MIGRATION.md](OMERA_MIGRATION.md): full identity rename, pre-1.0 legacy discovery, staged migration, and separately confirmed cleanup.
-- [ ] Validate signed updates and platform installer transitions, including skipped bridge releases. v0.5.0 is published with signed assets; the native installed-update matrix remains open in [#256](https://github.com/BerryUIKI/Omera/issues/256).
+- [x] Complete [OMERA_MIGRATION.md](OMERA_MIGRATION.md): full identity rename, pre-1.0 legacy discovery, staged migration, and separately confirmed cleanup. R0–R6 are complete and [#134](https://github.com/BerryUIKI/Omera/issues/134) is closed. The remaining obligation is standing pre-1.0 compatibility: every release before 1.0.0 keeps legacy discovery and supported import, and cleanup stays a separate explicit user decision.
+- [ ] Validate signed updates and platform installer transitions, including skipped bridge releases. [v0.6.0](https://github.com/BerryUIKI/Omera/releases/tag/v0.6.0) is published with signed assets, so the installed-update matrix in [#256](https://github.com/BerryUIKI/Omera/issues/256) is now executable against two consecutive signed stable releases (v0.5.2 → v0.6.0). It remains open until installed-to-next-version acceptance is recorded per platform.
 - [x] Complete review issues #98–#117 with regression coverage. All twenty issues are closed as completed and their regression suites run in CI.
-- [ ] Measure and implement [STORAGE_EVOLUTION.md](STORAGE_EVOLUTION.md) without rewriting applied migrations.
+- [ ] Measure and implement [STORAGE_EVOLUTION.md](STORAGE_EVOLUTION.md) without rewriting applied migrations. Baseline benchmarks currently cover gallery pagination and directory fingerprinting only; filtering, full-text search and sidebar aggregation still need p50/p95 measurements before any schema or index change.
 
-### 🟡 Milestone 15: Video & Animation AIGC Ingestion & Playback (core features complete; extended facets pending)
+### 🟡 Milestone 15: Video & Animation AIGC Ingestion & Playback (code complete; measurement pending)
 
-Delivered in the v0.4.x line. The remaining facet work is limited to resolution, container codec and motion score.
+Implemented across the v0.4.x–v0.7.0 line for ingestion, playback and the
+resolution, codec and motion facets. Every listed item has shipped code and
+regression coverage, but the motion facet's real-media validation has not been
+performed, so the milestone is not yet closed on evidence. The outstanding
+measurements are listed in [MOTION_SCORE_DESIGN.md](MOTION_SCORE_DESIGN.md).
 
 - [x] **AIGC Video Metadata Extraction**: Parse embedded generation workflows and prompts from MP4 and WebM video containers (ComfyUI AnimateDiff, Wan2.1, HunyuanVideo, CogVideoX, LTX-Video, and Stable Video Diffusion).
 - [x] **Video Thumbnail Generation & Hover Scrubbing**: Capture frame thumbnails and scrub through video frames while hovering cards in Grid and Waterfall views.
 - [x] **Fullscreen Lightbox Video Player**: Seamless loop toggle, playback speed selector (0.25x–2x), frame-by-frame stepping (`.` / `,`), audio toggle, and sidecar prompt/workflow inspection.
-- [x] **Duration & Frame-Rate Facets**: Filter videos by duration range and frame rate, with an Images/Videos media-type filter.
-- [ ] **Remaining Video Facets**: Resolution, container-codec and motion-score filters are not implemented yet.
+- [x] **Duration, Frame-Rate, Resolution & Codec Facets**: Filter videos by duration range, frame rate, pixel width/height and video codec, with an Images/Videos media-type filter. Codec matching folds case so sidecars and older records still match, and the drawer offers SD / HD / FHD+ / 4K+ resolution presets.
+- [x] **Motion Score Facet**: Filter videos by derived motion score (0–100). Scores are computed from decoded frames in the WebView, stored in an indexed column, and matched with the standard range grammar (`motion:>=60`, `motion:10..30`). The drawer offers Still / Subtle / Lively / Dynamic bands. Unscored clips are excluded from a motion filter rather than treated as motionless. See [MOTION_SCORE_DESIGN.md](MOTION_SCORE_DESIGN.md) for the algorithm and the real-media validation that still has to be recorded.
 
 ### ✅ Milestone 16: Next-Gen Model Architectures & Ecosystem (complete)
 
-Flux.1 / SD3.5 parsing and Civitai integration shipped in v0.5.0. The interactive workflow graph is implemented on `dev`; see [COMFY_STUDIO.md](COMFY_STUDIO.md) for bounds and acceptance evidence.
+Flux.1 / SD3.5 parsing and Civitai integration shipped in v0.5.0. The interactive workflow graph shipped in v0.6.0; see [COMFY_STUDIO.md](COMFY_STUDIO.md) for bounds and acceptance evidence.
 
 - [x] **Flux.1 & SD3.5 Parameter Parsers**: Parse Guidance Scale, Distilled CFG Scale, Shift, schedule type, and dual CLIP-L / T5-XXL text-encoder prompts (ComfyUI). A1111 `Size` continues to supply the resolution bucket dimensions.
 - [x] **Civitai Direct API Integration**: Remote model reverse lookups by AutoV2/SHA256, cached preview cards, version update badges, and one-click merge of trained trigger words into the local LoRA catalog.
 - [x] **ComfyUI Workflow Visualizer Enhancements**: On-demand interactive workflow graph viewer with prompt, sampler, ControlNet and LoRA categories, selection, search, keyboard navigation, connected-edge highlighting and pan/zoom.
 
-### 🟡 Milestone 17: Bi-Directional ComfyUI Studio, Live Queue & Prompt Diff (2 of 3 complete)
+### 🟡 Milestone 17: Bi-Directional ComfyUI Studio, Live Queue & Prompt Diff (3 of 3 packages complete; pipeline depth pending)
 - [x] **Real-Time ComfyUI WebSocket Monitor**: Explicit native HTTP/WebSocket connection, reconnect and bounded queue/history reconciliation; node progress, queue order, outcomes and VRAM in the studio, with status bar and Activity summaries. Qualified with local protocol fixtures only.
-- [ ] **Zero-Latency Ingestion Pipeline**: Stream newly generated images directly into Omera database and UI memory via IPC upon workflow completion, eliminating filesystem polling delay.
+- [x] **Completion-Driven Ingestion (first package)**: Opt-in loopback completion events index a registered linked output folder or copy named outputs through an enabled copy-only pipeline, preserving sources and sidecars. See [COMFY_STUDIO.md](COMFY_STUDIO.md).
+  - Still pending: remote output transfer, reconnect history replay (outputs missed while disconnected), video/custom-node output descriptors, move pipelines and cleanup, and queue-worker isolation.
 - [x] **Prompt Diff & Matrix Workbench**: Select A/B images in comparison mode; compare positive/negative and optional dual text-encoder prompts, explicit weights `(keyword:1.2)`, seeds, models, samplers and other generation parameters. Full details load on demand; long text has bounded section fallback and display limits.
 
 ### 🎯 Milestone 18: Local LAN Web Companion (Omera Remote)

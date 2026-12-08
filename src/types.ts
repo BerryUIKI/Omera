@@ -77,6 +77,8 @@ export interface ImageFile {
   metadata: ExtractedMetadata | null;
   rating?: number | null;
   aesthetic_score?: number | null;
+  /** Derived 0–100 motion score; null or absent means not measured. */
+  motion_score?: number | null;
   is_favorite?: boolean;
   is_nsfw?: boolean;
   similarity_score?: number | null;
@@ -506,6 +508,15 @@ export interface SearchCriteria {
   max_duration?: number | null;
   min_fps?: number | null;
   max_fps?: number | null;
+  min_width?: number | null;
+  max_width?: number | null;
+  min_height?: number | null;
+  max_height?: number | null;
+  video_codec?: string | null;
+  /** Derived 0–100 motion score lower bound; unscored clips never match. */
+  min_motion?: number | null;
+  /** Derived 0–100 motion score upper bound. */
+  max_motion?: number | null;
   sort?: FileSortField | null;
   direction?: SortDirection | null;
   limit?: number | null;

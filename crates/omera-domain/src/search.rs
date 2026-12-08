@@ -75,6 +75,32 @@ pub struct SearchCriteria {
     /// Maximum video frame rate (fps).
     #[serde(default)]
     pub max_fps: Option<f64>,
+    /// Minimum pixel width, matched against the record's stored geometry.
+    #[serde(default)]
+    pub min_width: Option<u32>,
+    /// Maximum pixel width, matched against the record's stored geometry.
+    #[serde(default)]
+    pub max_width: Option<u32>,
+    /// Minimum pixel height, matched against the record's stored geometry.
+    #[serde(default)]
+    pub min_height: Option<u32>,
+    /// Maximum pixel height, matched against the record's stored geometry.
+    #[serde(default)]
+    pub max_height: Option<u32>,
+    /// Exact video codec identifier (`h264`, `hevc`, `vp8`, `vp9`, `av1`).
+    /// Comparison is case-insensitive; other identifiers match verbatim.
+    #[serde(default)]
+    pub video_codec: Option<String>,
+    /// Minimum derived motion score (0–100), matched against the stored column.
+    ///
+    /// Only videos that have been measured can match: an unscored clip holds
+    /// `NULL`, which no comparison satisfies, so it is absent from results
+    /// rather than being treated as motionless.
+    #[serde(default)]
+    pub min_motion: Option<f64>,
+    /// Maximum derived motion score (0–100), matched against the stored column.
+    #[serde(default)]
+    pub max_motion: Option<f64>,
     /// Field to sort results by. Defaults to `ModifiedAt`.
     pub sort: Option<FileSortField>,
     /// Sort direction. Defaults to `Desc`.
@@ -141,6 +167,13 @@ mod tests {
             max_duration: Some(30.0),
             min_fps: Some(24.0),
             max_fps: Some(60.0),
+            min_width: Some(1280),
+            max_width: Some(1920),
+            min_height: Some(720),
+            max_height: Some(1080),
+            video_codec: Some("h264".to_string()),
+            min_motion: Some(20.0),
+            max_motion: Some(80.0),
             sort: Some(FileSortField::Rating),
             direction: Some(SortDirection::Desc),
             limit: Some(100),

@@ -796,7 +796,7 @@ fn publish_managed_import_item_with_sidecars(
         };
 
         if needs_copy {
-            if let Err(e) = fs::copy(src_path, &pub_path) {
+            if let Err(e) = crate::publication::copy_new(src_path, &pub_path) {
                 return PublishedImportItem {
                     receipt: TransformItemReceipt {
                         source_id_or_path: src_path_str.to_string(),
@@ -887,6 +887,7 @@ fn publish_managed_import_item_with_sidecars(
         metadata,
         rating: None,
         aesthetic_score: None,
+        motion_score: None,
         is_favorite: false,
         is_nsfw,
         stack_id: None,
@@ -1409,6 +1410,7 @@ mod tests {
                     metadata: None,
                     rating: None,
                     aesthetic_score: None,
+                    motion_score: None,
                     is_favorite: false,
                     is_nsfw: false,
                     stack_id: None,
@@ -1686,6 +1688,7 @@ mod tests {
             metadata: None,
             rating: Some(4),
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: true,
             is_nsfw: false,
             stack_id: None,
@@ -1703,6 +1706,7 @@ mod tests {
             metadata: None,
             rating: Some(5),
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: false,
             is_nsfw: false,
             stack_id: None,
@@ -1773,6 +1777,7 @@ mod tests {
             metadata: None,
             rating: Some(5),
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: true,
             is_nsfw: false,
             stack_id: None,
@@ -2196,6 +2201,7 @@ mod tests {
             metadata: None,
             rating: Some(4),
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: true,
             is_nsfw: false,
             stack_id: None,
@@ -2286,6 +2292,7 @@ mod tests {
             metadata: None,
             rating: None,
             aesthetic_score: None,
+            motion_score: None,
             is_favorite: false,
             is_nsfw: false,
             stack_id: None,

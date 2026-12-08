@@ -94,7 +94,7 @@ Automatically extracts and indexes Prompt, Negative Prompt, Model, Hash, Sampler
 - **AIGC video metadata** — MP4/WebM containers with ComfyUI AnimateDiff, Wan2.1, HunyuanVideo, CogVideoX, LTX-Video and SVD workflows.
 - **Hover scrubbing** — Scrub through video frames directly on Grid and Waterfall cards.
 - **Fullscreen player** — Loop, 0.25x–2x speed, frame-by-frame stepping (`.` / `,`), mute, and the shared Inspector.
-- **Video facets** — Filter by duration range, frame rate (FPS) and media type; resolution, container-codec and motion-score filters are planned.
+- **Video facets** — Filter by duration range, frame rate (FPS), pixel width/height, video codec, media type and derived motion score (Still / Subtle / Lively / Dynamic). Hovering a video scores it on the fly, and Settings can sweep the rest of the library.
 
 ### 🗃️ Multi-Mode Ingestion & Smart Stacking
 
@@ -243,10 +243,10 @@ Output: `src-tauri/target/release/bundle/`
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/roadmap_status_dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/roadmap_status_light.svg">
-  <img alt="Omera roadmap status at v0.5.0: thirteen milestones complete, video and model-ecosystem milestones partially complete, and milestones 17–19 planned" src="docs/screenshots/roadmap_status_dark.svg" width="100%">
+  <img alt="Omera roadmap status at v0.7.0: fourteen milestones complete, video awaiting real-media validation, the ComfyUI studio milestone in progress, and milestones 18–19 planned" src="docs/screenshots/roadmap_status_dark.svg" width="100%">
 </picture>
 
-**Milestone 15 (video)** and **Milestone 16 (Flux.1 / SD3.5 + Civitai)** are partially complete. The remaining items are resolution/codec/motion-score facets and the ComfyUI workflow visualizer. Milestone 20 (image compression) is delivered; Milestones 17–19 cover real-time ComfyUI workflows, the LAN web companion and color analytics.
+**Milestone 15 (video)** is complete, and **Milestone 17 (ComfyUI studio)** still needs remote output transfer and reconnect history replay. Milestone 20 (image compression) is delivered; Milestones 18–19 cover the LAN web companion and color analytics.
 
 📖 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full checklist.
 

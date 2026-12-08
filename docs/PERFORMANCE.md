@@ -345,8 +345,25 @@ Installer size is a publication gate, checked before detached signing/upload and
 again against downloaded installers before a draft release can become public.
 `scripts/installer-budget.mjs` caps NSIS EXE and macOS DMG at 25 MiB, MSI/DEB/RPM
 at 40 MiB and Linux AppImage at 120 MiB (its portable runtime is included).
-The public v0.5.2 baselines were 16.95 MiB EXE, 33.29 MiB MSI, 18.08 MiB DMG,
-32.04 MiB DEB/RPM and 100.72 MiB AppImage. These limits allow bounded growth;
+The public v0.6.0 baselines were 17.10 MiB EXE, 33.56 MiB MSI, 18.34 MiB DMG,
+32.34 MiB DEB, 32.34 MiB RPM and 100.96 MiB AppImage. The published v0.5.2
+baselines were 16.95 MiB EXE, 33.29 MiB MSI, 18.08 MiB DMG, 32.04 MiB DEB/RPM
+and 100.72 MiB AppImage. These limits allow bounded growth;
 exceeding one requires reducing the artifact before publication. The workflow
 viewer uses existing Vue/HTML/SVG; no graph editor runtime, ComfyUI server or
 model weights are bundled for the studio features.
+## ComfyUI completion-driven indexing
+
+The optional local output mapping processes at most 64 persisted image descriptors
+from one bounded WebSocket frame. Only named paths are reconciled; no output-tree
+walk is performed. Work runs serially on the native monitor worker with separate
+SQLite connections, never under the global application database guard or on the
+WebView thread. The existing library change scheduler refreshes bounded gallery
+queries after successful mutations. Repeated unchanged descriptors do not emit
+another refresh. One active extraction may finish after cancellation, and socket
+processing waits during indexing. Filesystem watching remains the recovery path
+for missed events; no claim of zero latency or full pipeline coverage is made.
+
+Enabled copy-only pipeline mappings also reconcile only the named descriptors;
+they never enumerate the source directory. Pipeline root validation and content
+comparison occur on the native worker. Source disposition and cleanup are excluded.
