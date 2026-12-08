@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" width="1200" height="600" role="img" aria-labelledby="title desc">
-<title id="title">Omera roadmap status at v0.6.0</title>
-<desc id="desc">Fifteen milestones are complete. Milestone 17 ComfyUI studio is in progress. Milestone 18 and Milestone 19 are planned.</desc>
+<title id="title">Omera roadmap status at v0.7.0</title>
+<desc id="desc">Fourteen milestones are complete. Milestone 15 video awaits its real-media validation, and Milestone 17 ComfyUI studio is in progress. Milestone 18 and Milestone 19 are planned.</desc>
 <rect width="1200" height="600" rx="24" fill="#0b0b0e"/>
 <rect x="1" y="1" width="1198" height="598" rx="23" fill="none" stroke="#2b2b35"/>
 <text x="48" y="58" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" font-weight="700" fill="#f3f4f6" text-anchor="start">Omera roadmap</text>
-<text x="48" y="86" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#9ca3af" text-anchor="start">Status at v0.6.0 · November 2026</text>
+<text x="48" y="86" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#9ca3af" text-anchor="start">Status at v0.7.0 · December 2026</text>
 <rect x="1000" y="34" width="152" height="34" rx="17" fill="#172554" stroke="#2563eb"/>
-<text x="1076" y="56" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#60a5fa" text-anchor="middle">v0.6.0 released</text>
+<text x="1076" y="56" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#60a5fa" text-anchor="middle">v0.7.0 released</text>
 <rect x="48" y="112" width="150" height="34" rx="10" fill="#1f1f26" stroke="#2b2b35"/>
-<text x="123" y="134" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f3f4f6" text-anchor="middle">15 complete</text>
+<text x="123" y="134" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f3f4f6" text-anchor="middle">14 complete</text>
 <rect x="214" y="112" width="150" height="34" rx="10" fill="#1f1f26" stroke="#2b2b35"/>
-<text x="289" y="134" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f3f4f6" text-anchor="middle">1 in progress</text>
+<text x="289" y="134" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f3f4f6" text-anchor="middle">2 in progress</text>
 <rect x="380" y="112" width="150" height="34" rx="10" fill="#1f1f26" stroke="#2b2b35"/>
 <text x="455" y="134" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#f3f4f6" text-anchor="middle">2 planned</text>
 <line x1="110" y1="208" x2="1060" y2="208" stroke="#2a2a35" stroke-width="5" stroke-linecap="round"/>
@@ -28,14 +28,14 @@
 <text x="490" y="209" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">✓</text>
 <text x="490" y="254" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#f3f4f6" text-anchor="middle">Cloud &amp; performance</text>
 <text x="490" y="274" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9ca3af" text-anchor="middle">Milestones 12–13</text>
-<circle cx="680" cy="208" r="22" fill="#22c55e" stroke="#2b2b35" stroke-width="3"/>
-<text x="680" y="209" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">✓</text>
+<circle cx="680" cy="208" r="22" fill="#f59e0b" stroke="#2b2b35" stroke-width="3"/>
+<text x="680" y="209" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">◐</text>
 <text x="680" y="254" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#f3f4f6" text-anchor="middle">Video</text>
-<text x="680" y="274" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9ca3af" text-anchor="middle">Milestone 15 · complete</text>
+<text x="680" y="274" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9ca3af" text-anchor="middle">Milestone 15 · validation pending</text>
 <circle cx="870" cy="208" r="22" fill="#f59e0b" stroke="#2b2b35" stroke-width="3"/>
 <text x="870" y="209" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">◐</text>
 <text x="870" y="254" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#f3f4f6" text-anchor="middle">ComfyUI studio</text>
-<text x="870" y="274" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9ca3af" text-anchor="middle">Milestone 17 · 3 packages</text>
+<text x="870" y="274" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#9ca3af" text-anchor="middle">Milestone 17 · 3 of 3 packages</text>
 <circle cx="1060" cy="208" r="22" fill="#4b5563" stroke="#2b2b35" stroke-width="3"/>
 <text x="1060" y="209" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#cbd5e1" text-anchor="middle" dominant-baseline="middle">○</text>
 <text x="1060" y="254" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#f3f4f6" text-anchor="middle">Next</text>
