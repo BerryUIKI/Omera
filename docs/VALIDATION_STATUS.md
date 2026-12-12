@@ -52,7 +52,7 @@ release regardless of green development CI.
 
 - **Partly closed.** Native Grid, Waterfall and Table matrix at narrow/wide sizes, rapid dragging, stacks, keyboard and reduced motion. The same matrix passed in the production-app browser fixture on 2026-10-14 (synthetic media, mocked IPC). A native installed session, real-media/video codecs and a native reduced-motion run remain open.
 - **Build path closed.** macOS/Linux build and runtime validation for the working changes, including credential-store dependencies. Required CI has run on Windows, macOS and Linux for every change since, and the production macOS qualification signs, notarizes and Gatekeeper-checks a real build. Credential storage on those platforms is covered only by automated tests, not by a native session.
-- **Partly closed.** Actual Berry-to-Omera installer migration, App Store/provisioning implications, signed release artifacts, skipped-version upgrades and the next Omera update. v0.4.3–v0.6.0 ship signed artifacts, and two consecutive signed stable releases (v0.5.2 and v0.6.0) now exist, so the installed transition, skipped-version and next-update matrix is executable rather than blocked on publication. It remains open in [#256](https://github.com/BerryUIKI/Omera/issues/256).
+- **Partly closed.** Actual Berry-to-Omera installer migration, App Store/provisioning implications, signed release artifacts, skipped-version upgrades and the next Omera update. v0.4.3–v0.7.0 ship signed artifacts, and three consecutive signed stable releases (v0.5.2, v0.6.0 and v0.7.0) now exist, so the installed transition, skipped-version and next-update matrix is executable rather than blocked on publication. It remains open in [#256](https://github.com/BerryUIKI/Omera/issues/256).
 - **Application flow closed.** Legacy source discovery, multi-artifact receipts, source selection, old WebView-origin export/import, final Omera activation and separately approved cleanup. The 2026-10-14 setup follow-up covers these against SQLite and browser fixtures; no real legacy directory, media, credential or shared vault was migrated or removed.
 - **Issue set closed.** Full file-operation fault/partial-result cases, config secret reuse/conflicts, watcher initialization/revocation races and the remaining #98–#117 acceptance cases described in the task cards. All twenty issues are closed as completed. A full crash-fault matrix against a native installation has still not been run.
 
@@ -310,3 +310,30 @@ these changes remain unreleased.
   follow-ups; #256 stays open.
   Legacy pipeline fallback traversal remains top-level; nested outputs missed while
   disconnected are not covered by this package's active-event tests.
+
+## v0.7.0 release and post-release documentation reconciliation (2026-12-13)
+
+Branch `docs/fix-post-0.7.0-drift`, based on `dev` at `0f094630`. This section
+records a documentation-only pass; it adds no application evidence.
+
+- v0.7.0 is published and stable. Tag `v0.7.0` resolves to
+  `682153712d78fdcd03e6523d7aade62beb6bbb39`, the `main` merge of the `dev`
+  release PR. [Release run 48115558068](https://github.com/BerryUIKI/Omera/actions/runs/48115558068)
+  passed version/destination validation, all three platform builds and
+  publication; normal CI passed on the same `main` commit. Asset inventory and
+  the one unsigned `app.tar.gz` byproduct are recorded in
+  [SIGNED_UPDATES.md](SIGNED_UPDATES.md).
+- Documentation corrected here: the IPC inventory count in `CLAUDE.md` and
+  `API_CONTRACTS.md` now matches the generated 171 commands; the latest
+  published release named in `RELEASING.md` is v0.7.0; the roadmap and this file
+  now list three consecutive signed stable releases rather than two.
+- Local checks against this branch's tree (the diff is documentation only):
+  `pnpm run build`, `pnpm run test:stack` (392 tests: 390 passed, 2 skipped),
+  `cargo fmt --all -- --check`,
+  `node scripts/generate-ipc-reference.mjs --check` (171 signatures) and
+  `node scripts/generate-release-notes.mjs --check`.
+- Still open and unchanged: the installed-upgrade matrix in #256, motion
+  scoring's real-media measurements in
+  [MOTION_SCORE_DESIGN.md](MOTION_SCORE_DESIGN.md), and the measured
+  storage-evolution work in [STORAGE_EVOLUTION.md](STORAGE_EVOLUTION.md). No
+  native installation, real media or personal ComfyUI server was exercised.
