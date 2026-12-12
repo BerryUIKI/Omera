@@ -1,26 +1,45 @@
 # Signed update delivery
 
-Updated: 2026-12-08. Lead-owned follow-up for #256; integration targets `dev`.
+Updated: 2026-12-13. Lead-owned follow-up for #256; integration targets `dev`.
 This contract precedes release integration. It does not authorize publishing a release.
 
-## v0.7.0 release preparation — 2026-12-08
+## v0.7.0 published release receipt — recorded 2026-12-13
 
-The v0.7.0 candidate is the video motion score plus its filter, the resolution
+[v0.7.0](https://github.com/BerryUIKI/Omera/releases/tag/v0.7.0) was published
+on 2026-12-08 at 17:45:54 UTC. Its annotated tag points at
+`682153712d78fdcd03e6523d7aade62beb6bbb39`, the `main` merge of the
+`dev` release PR. [Release run 48115558068](https://github.com/BerryUIKI/Omera/actions/runs/48115558068)
+passed all five jobs: `Validate release version and destination`, `Build macOS
+(aarch64)`, `Build Windows (x64)`, `Build Linux (x64)` and `Publish release`.
+Normal CI also passed on that `main` commit.
+
+The public release is stable, not a draft or prerelease. It carries eight
+release assets: seven signed installer packages, each with an adjacent
+`.minisig` — Windows NSIS `x64-setup.exe` and `x64_en-US.msi`, macOS aarch64
+`Omera_0.7.0_aarch64.dmg` and the renamed `Omera_macOS_aarch64.dmg`, and Linux
+x64 AppImage, DEB and RPM — plus `Omera_aarch64.app.tar.gz`. That last file is
+Tauri's default bundle byproduct and has no adjacent signature; nothing in the
+release workflow signs it, and the application's macOS asset selection resolves
+the signed DMG first, so it is not an update path. Publication ran the same
+streaming verifier as the application over every supported installer before
+promotion.
+
+This receipt confirms public asset inventory and a green signed publication run.
+It is not a new downloaded-byte verification, and it is not installed-upgrade
+acceptance. Keep #256 open: no installed application has been qualified updating
+to a subsequent signed version on any platform, and the owner's testing deferral
+remains in force. v0.5.2 → v0.6.0, v0.6.0 → v0.7.0 and the skipped
+v0.5.2 → v0.7.0 transition are now all executable against published stable
+releases; publishing v0.7.0 does not itself qualify any of them.
+
+## v0.7.0 release preparation — historical, 2026-12-08
+
+The v0.7.0 candidate was the video motion score plus its filter, the resolution
 and codec facets, and completion-driven local ComfyUI indexing. Those are user
-features, so the repository's minor-version rule selects v0.7.0. The three
+features, so the repository's minor-version rule selected v0.7.0. The three
 manifests, `Cargo.lock`, the English changelog section and the seven localized
-release-note entries are synchronized at that version on the preparation branch.
-
-No tag, release or asset has been created from this preparation. Signed
-publication still runs through `.github/workflows/release.yml`, which builds the
-draft, performs Developer ID signing and notarization on macOS, signs final
-installer bytes, and verifies every package before publication. The v0.6.0
-receipt below remains the latest published evidence.
-
-Keep #256 open. The installed-upgrade matrix is still unrecorded, and the owner's
-testing deferral remains in force. v0.5.2 → v0.6.0 and v0.6.0 → v0.7.0 are the
-consecutive signed pairs it needs; publishing v0.7.0 does not by itself qualify
-either.
+release-note entries were synchronized at that version on the preparation branch,
+and publication used those values unchanged.
 
 ## v0.6.0 published release — 2026-11-04 receipt
 
@@ -32,9 +51,9 @@ asset inventory, not a new downloaded-byte signature or native installation test
 The release is stable, not a draft or prerelease. #436 integrated the release;
 #437 reconciled release ancestry into `dev` without changing application sources.
 
-The preparation notes below are historical. The latest published stable version
-is now v0.6.0. Keep #256 open: native installed-upgrade acceptance remains incomplete
-and the owner's testing deferral remains in force.
+The preparation notes below are historical and describe the state before v0.6.0
+was published. Keep #256 open: native installed-upgrade acceptance remains
+incomplete and the owner's testing deferral remains in force.
 
 ## v0.6.0 ComfyUI studio release preparation — historical, 2026-11-03
 

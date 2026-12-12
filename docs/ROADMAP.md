@@ -139,24 +139,24 @@ This roadmap documents completed milestones and future engineering goals for **O
 
 ---
 
-## 🚀 Current & Upcoming Milestones (post-0.6.0)
+## 🚀 Current & Upcoming Milestones (post-0.7.0)
 
-Status reconciled 2026-12-08 for the v0.7.0 release candidate.
+Status reconciled 2026-12-13 after the v0.7.0 release.
 [v0.6.0](https://github.com/BerryUIKI/Omera/releases/tag/v0.6.0) shipped workflow
-viewing, live queue monitoring and Prompt Diff; the v0.7.0 candidate adds the
-video motion score, one more video facet group, and completion-driven local
-ComfyUI indexing. Release asset inventory and remaining native gates are recorded
-in [SIGNED_UPDATES.md](SIGNED_UPDATES.md). With Milestone 15 complete in code,
-awaiting only its real-media measurement, and the first Milestone 17 package
-landed, the next bounded implementation package is the remaining pipeline depth
-listed under Milestone 17.
+viewing, live queue monitoring and Prompt Diff; [v0.7.0](https://github.com/BerryUIKI/Omera/releases/tag/v0.7.0)
+added the video motion score, one more video facet group, and
+completion-driven local ComfyUI indexing. Release asset inventory and remaining
+native gates are recorded in [SIGNED_UPDATES.md](SIGNED_UPDATES.md). With
+Milestone 15 complete in code, awaiting only its real-media measurement, and the
+first Milestone 17 package landed, the next bounded implementation package is
+the remaining pipeline depth listed under Milestone 17.
 
 ### Priority: Omera identity and review fixes
 
 Execution order and ownership: [DELIVERY_ROADMAP.md](DELIVERY_ROADMAP.md) and [ENGINEERING_HANDOFF.md](ENGINEERING_HANDOFF.md). High-impact migration, persistence and release work stays with the lead; ordinary UI, parser and bounded performance tasks are prepared for general implementation engineers.
 
 - [x] Complete [OMERA_MIGRATION.md](OMERA_MIGRATION.md): full identity rename, pre-1.0 legacy discovery, staged migration, and separately confirmed cleanup. R0–R6 are complete and [#134](https://github.com/BerryUIKI/Omera/issues/134) is closed. The remaining obligation is standing pre-1.0 compatibility: every release before 1.0.0 keeps legacy discovery and supported import, and cleanup stays a separate explicit user decision.
-- [ ] Validate signed updates and platform installer transitions, including skipped bridge releases. [v0.6.0](https://github.com/BerryUIKI/Omera/releases/tag/v0.6.0) is published with signed assets, so the installed-update matrix in [#256](https://github.com/BerryUIKI/Omera/issues/256) is now executable against two consecutive signed stable releases (v0.5.2 → v0.6.0). It remains open until installed-to-next-version acceptance is recorded per platform.
+- [ ] Validate signed updates and platform installer transitions, including skipped bridge releases. Three consecutive signed stable releases are published: [v0.5.2](https://github.com/BerryUIKI/Omera/releases/tag/v0.5.2), [v0.6.0](https://github.com/BerryUIKI/Omera/releases/tag/v0.6.0) and [v0.7.0](https://github.com/BerryUIKI/Omera/releases/tag/v0.7.0). The installed-update matrix in [#256](https://github.com/BerryUIKI/Omera/issues/256) is therefore executable for v0.5.2 → v0.6.0, v0.6.0 → v0.7.0 and the skipped v0.5.2 → v0.7.0 transition. It remains open until installed-to-next-version acceptance is recorded per platform.
 - [x] Complete review issues #98–#117 with regression coverage. All twenty issues are closed as completed and their regression suites run in CI.
 - [ ] Measure and implement [STORAGE_EVOLUTION.md](STORAGE_EVOLUTION.md) without rewriting applied migrations. Baseline benchmarks currently cover gallery pagination and directory fingerprinting only; filtering, full-text search and sidebar aggregation still need p50/p95 measurements before any schema or index change.
 
