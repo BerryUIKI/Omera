@@ -1349,6 +1349,27 @@ pub fn apply_civitai_to_lora(
 
 // --- File Operations & Drag-and-Drop ---
 
+/// Preview a copy/move/trash request: which items are blocked (linked read-only
+/// sources, collisions) and which sidecars travel or stay, without touching disk.
+#[tauri::command]
+pub async fn plan_file_operation(
+    file_paths: Vec<String>,
+    target_folder_id: Option<i64>,
+    operation: omera_scan::file_operations::Operation,
+    state: State<'_, AppState>,
+) -> Result<omera_scan::file_operations::FileOperationPlan, String> {
+    let database_path = db(&state)?
+        .path()
+        .ok_or("Database has no path")?
+        .to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        omera_scan::file_operations::plan(&database_path, &file_paths, target_folder_id, operation)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
+}
+
 /// Move files and their sidecars to a target indexed folder, updating database paths.
 #[tauri::command]
 pub async fn move_files(
@@ -4567,7 +4588,7 @@ pub(crate) fn cull_stack_drafts_core(
     stack_id: &str,
     min_rating: u8,
 ) -> Result<u64, String> {
-    let files_to_cull: Vec<(i64, PathBuf)> = {
+    let files_to_cull: Vec<(i64, String)> = {
         let cull_ids = db
             .get_stack_cull_candidate_ids(stack_id, min_rating)
             .map_err(|e| e.to_string())?;
@@ -4575,28 +4596,40 @@ pub(crate) fn cull_stack_drafts_core(
         let mut list = Vec::new();
         for id in cull_ids {
             if let Ok(Some(file)) = db.get_file_by_id(id) {
-                list.push((id, PathBuf::from(file.path)));
+                list.push((id, file.path));
             }
         }
         list
     };
+    if files_to_cull.is_empty() {
+        return Ok(0);
+    }
+    let paths: Vec<String> = files_to_cull.iter().map(|(_, path)| path.clone()).collect();
+    let plan = omera_scan::file_operations::plan_with_database(
+        db,
+        &paths,
+        None,
+        omera_scan::file_operations::Operation::Trash,
+    )?;
+    let plan_for_path = |path: &str| plan.items.iter().find(|item| item.path == path);
 
     let mut trashed = 0;
 
-    for (id, p) in files_to_cull {
-        // Collect existing file and sidecars to delete
-        let mut to_delete = Vec::new();
-        if p.exists() {
-            to_delete.push(p.clone());
+    for (id, path) in files_to_cull {
+        let Some(item) = plan_for_path(&path) else {
+            continue;
+        };
+        if !item.allowed {
+            continue;
         }
-        let txt = p.with_extension("txt");
-        if txt.exists() {
-            to_delete.push(txt);
-        }
-        let json = p.with_extension("json");
-        if json.exists() {
-            to_delete.push(json);
-        }
+        // Collect only the planned files: owned sidecars are verified against
+        // sibling media and content, and read-only linked sources stay blocked.
+        let to_delete: Vec<PathBuf> = item
+            .affected_files
+            .iter()
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .collect();
 
         // If files exist on disk, trash::delete_all must succeed before removing DB record
         if !to_delete.is_empty() {
@@ -5759,6 +5792,155 @@ mod tests {
         // Files still exist in DB
         assert!(db.get_file_by_id(draft_id).unwrap().is_some());
         assert!(db.get_file_by_id(keeper_id).unwrap().is_some());
+
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn cull_stack_drafts_skips_linked_drafts_and_shared_sidecars() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("omera_test_cull_linked_{}", std::process::id()));
+        let linked_dir = temp_dir.join("linked");
+        let managed_dir = temp_dir.join("managed");
+        std::fs::create_dir_all(&linked_dir).unwrap();
+        std::fs::create_dir_all(&managed_dir).unwrap();
+
+        let db = Database::connect_in_memory().unwrap();
+        let linked_folder = db.add_folder(&linked_dir.to_string_lossy()).unwrap();
+        let managed_folder = db
+            .add_folder_with_mode(
+                &managed_dir.to_string_lossy(),
+                "managed",
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        let stack_id = "test_stack_cull_sidecars";
+
+        let make = |folder_id: i64, path: &std::path::Path, order: i32, rating: u8| ImageFile {
+            id: None,
+            folder_id: Some(folder_id),
+            path: path.to_string_lossy().to_string(),
+            size_bytes: 4,
+            modified_at: 100,
+            container: omera_domain::Container::Png,
+            metadata: None,
+            rating: Some(rating),
+            aesthetic_score: None,
+            motion_score: None,
+            is_favorite: false,
+            is_nsfw: false,
+            stack_id: Some(stack_id.to_string()),
+            stack_order: order,
+            notes: None,
+            source_url: None,
+            content_hash: None,
+            source_title: None,
+            captured_at: None,
+            capture_channel: None,
+            missing_at: None,
+        };
+
+        let hero_path = managed_dir.join("hero.png");
+        std::fs::write(&hero_path, b"hero").unwrap();
+        let hero_id = db
+            .upsert_file(&make(managed_folder.id, &hero_path, 0, 5))
+            .unwrap();
+
+        let linked_draft_path = linked_dir.join("linked_draft.png");
+        let linked_sidecar = linked_dir.join("linked_draft.txt");
+        std::fs::write(&linked_draft_path, b"draft").unwrap();
+        std::fs::write(&linked_sidecar, "prompt\nSteps: 20, Seed: 1").unwrap();
+        let linked_draft_id = db
+            .upsert_file(&make(linked_folder.id, &linked_draft_path, 1, 1))
+            .unwrap();
+
+        // Managed draft sharing `hero`'s stem: the sidecar stays with the hero.
+        let shared_draft_path = managed_dir.join("hero.jpg");
+        let shared_sidecar = managed_dir.join("hero.json");
+        std::fs::write(&shared_draft_path, b"draft").unwrap();
+        std::fs::write(&shared_sidecar, r#"{"prompt":"shared"}"#).unwrap();
+        let _shared_draft_id = db
+            .upsert_file(&make(managed_folder.id, &shared_draft_path, 2, 1))
+            .unwrap();
+
+        let culled = cull_stack_drafts_core(&db, stack_id, 3).unwrap();
+        // The managed draft `hero.jpg` can still be trashed, but its shared
+        // `hero.json` must stay with the still-present hero and the linked draft
+        // must be skipped entirely.
+        assert_eq!(culled, 1, "Only the managed draft can be culled");
+        assert!(linked_draft_path.exists());
+        assert!(linked_sidecar.exists());
+        assert!(db.get_file_by_id(linked_draft_id).unwrap().is_some());
+        assert!(db.get_file_by_id(hero_id).unwrap().is_some());
+        assert!(!shared_draft_path.exists());
+        assert!(db
+            .get_file_by_path(&shared_draft_path.to_string_lossy())
+            .unwrap()
+            .is_none());
+        assert!(shared_sidecar.exists());
+
+        let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn cull_stack_drafts_trashes_managed_draft_with_owned_sidecar() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("omera_test_cull_owned_{}", std::process::id()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let db = Database::connect_in_memory().unwrap();
+        let folder = db
+            .add_folder_with_mode(
+                &temp_dir.to_string_lossy(),
+                "managed",
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        let stack_id = "test_stack_cull_owned";
+        let draft_path = temp_dir.join("draft.png");
+        let draft_sidecar = temp_dir.join("draft.txt");
+        std::fs::write(&draft_path, b"draft").unwrap();
+        std::fs::write(&draft_sidecar, "prompt\nSteps: 20, Seed: 1").unwrap();
+        let draft_id = db
+            .upsert_file(&ImageFile {
+                id: None,
+                folder_id: Some(folder.id),
+                path: draft_path.to_string_lossy().to_string(),
+                size_bytes: 4,
+                modified_at: 100,
+                container: omera_domain::Container::Png,
+                metadata: None,
+                rating: Some(1),
+                aesthetic_score: None,
+                motion_score: None,
+                is_favorite: false,
+                is_nsfw: false,
+                stack_id: Some(stack_id.to_string()),
+                stack_order: 1,
+                notes: None,
+                source_url: None,
+                content_hash: None,
+                source_title: None,
+                captured_at: None,
+                capture_channel: None,
+                missing_at: None,
+            })
+            .unwrap();
+
+        let culled = cull_stack_drafts_core(&db, stack_id, 3).unwrap();
+        assert_eq!(culled, 1);
+        assert!(!draft_path.exists());
+        assert!(!draft_sidecar.exists());
+        assert!(db.get_file_by_id(draft_id).unwrap().is_some());
+        assert!(db
+            .get_file_by_path(&draft_path.to_string_lossy())
+            .unwrap()
+            .is_none());
 
         let _ = std::fs::remove_dir_all(temp_dir);
     }

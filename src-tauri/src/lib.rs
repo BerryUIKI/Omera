@@ -237,6 +237,7 @@ pub fn run() {
             commands::list_civitai_cache,
             commands::fetch_civitai_preview,
             commands::apply_civitai_to_lora,
+            commands::plan_file_operation,
             commands::move_files,
             commands::copy_files,
             commands::trash_files,

@@ -56,7 +56,7 @@ disconnected still require the planned history catch-up package.
 | Update DTOs | Rust `UpdateDownloadProgress` and `update_metadata::UpdateMetadataResponse` | `src/utils/updater.ts` |
 | Watcher events | `src-tauri/src/watcher.rs` | App refresh scheduling |
 
-[IPC_REFERENCE.md](IPC_REFERENCE.md) inventories all 204 commands currently registered in `src-tauri/src/lib.rs`, their actual request keys and Rust return types. On any checkout, validate with `node scripts/generate-ipc-reference.mjs --check`. The generator fails if a registered signature is not recognized. It does not validate nested DTOs; engineers must test Serde/TypeScript compatibility explicitly. See [VALIDATION_STATUS.md](VALIDATION_STATUS.md).
+[IPC_REFERENCE.md](IPC_REFERENCE.md) inventories all 205 commands currently registered in `src-tauri/src/lib.rs`, their actual request keys and Rust return types. On any checkout, validate with `node scripts/generate-ipc-reference.mjs --check`. The generator fails if a registered signature is not recognized. It does not validate nested DTOs; engineers must test Serde/TypeScript compatibility explicitly. See [VALIDATION_STATUS.md](VALIDATION_STATUS.md).
 
 Current commands are local Tauri IPC, not HTTP endpoints. Do not invent REST routes or expose these commands through a network server. Commands are restricted to the configured application WebView; IPC arguments still require backend validation.
 
@@ -202,9 +202,11 @@ short application database lock, releases that lock, then runs image decoding
 and encoding on a blocking worker. Missing IDs reject before processing; codec
 errors reject independently of gallery reads. Its response DTO is unchanged.
 
+`plan_file_operation({ filePaths, targetFolderId, operation })` is a read-only preview for `copy`/`move`/`trash`. It returns `FileOperationPlan { operation, target_folder_id, items, allowed_count, blocked_count }`. Each item carries `path`, `allowed`, `reason`, `affected_files` (primary first, then owned sidecars that move, copy, or trash with it), `included_sidecars`, and `excluded_sidecars` (`{ path, reason }`). Block reasons are `linked_source_read_only`, `destination_exists`, and `source_not_indexed`. Read-only linked sources are blocked for both `move` and `trash`; `copy` remains allowed. Same-stem `.txt`/`.json` files travel with an item only when no other media sibling with the same stem remains outside the selection (`ambiguous_sibling_media` otherwise) and the file looks like generation metadata (`not_metadata_sidecar` otherwise); ambiguous or unrelated files are always left in place. `execute` shares this planner, skips blocked items, and applies one sidecar owner per batch.
+
 `copy_files`/`move_files` take `{ filePaths, targetFolderId }`; `trash_files` takes `{ filePaths }`. Current working responses are a completed count on full success or a rejection string containing partial progress and recovery-journal information. This is a known transitional limitation (#100): never parse localized strings to infer which individual files succeeded, and never automatically retry the entire operation after partial failure. Refresh affected state and display the error.
 
-`cull_stack_drafts({ stackId, minRating })` trashes lower-rated draft images and sidecars (`.txt`, `.json`) in a stack while preserving the hero image (`stack_order == 0`). Trash operations must succeed on the filesystem before database records are deleted; failed trash operations preserve database rows and are excluded from the returned success count.
+`cull_stack_drafts({ stackId, minRating })` trashes lower-rated draft images and owned sidecars (`.txt`, `.json`) in a stack while preserving the hero image (`stack_order == 0`). Trash operations must succeed on the filesystem before database records are deleted; failed trash operations preserve database rows and are excluded from the returned success count.
 
 
 The lead will stabilize a per-file result DTO before engineers add collision/retry UI. Source deletion, collision policies and filesystem rollback are backend responsibilities. Copy/move sidecars and trash behavior must not diverge from the primary-file outcome without an explicit partial result.

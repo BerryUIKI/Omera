@@ -1,12 +1,323 @@
 //! Recoverable file operations. Destinations are never overwritten.
+//!
+//! A read-only preview (`plan`) and `execute` share one planning routine so
+//! linked-folder protection and sidecar ownership decisions cannot drift.
+use omera_domain::Folder;
+use omera_metadata::sidecar::looks_like_metadata_sidecar;
 use omera_storage::Database;
-use std::{fs, io::Write, path::Path};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
-#[derive(Clone, Copy, Debug)]
+/// Reasons an item cannot be operated on; mirrored in the UI.
+pub const BLOCK_SOURCE_NOT_INDEXED: &str = "source_not_indexed";
+pub const BLOCK_LINKED_SOURCE: &str = "linked_source_read_only";
+pub const BLOCK_DESTINATION_EXISTS: &str = "destination_exists";
+
+/// Reasons a same-stem `.txt`/`.json` sidecar is left in place.
+pub const SIDECAR_AMBIGUOUS_OWNERSHIP: &str = "ambiguous_sibling_media";
+pub const SIDECAR_NOT_METADATA: &str = "not_metadata_sidecar";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Operation {
     Copy,
     Move,
     Trash,
+}
+
+impl Operation {
+    fn is_destructive(self) -> bool {
+        matches!(self, Self::Move | Self::Trash)
+    }
+}
+
+/// A same-stem sidecar that is intentionally kept with its original location.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExcludedSidecar {
+    pub path: String,
+    pub reason: String,
+}
+
+/// Preview of what happens to one selected file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileOperationItemPlan {
+    pub path: String,
+    pub allowed: bool,
+    pub reason: Option<String>,
+    /// Primary file first, followed by owned sidecars that travel with it.
+    pub affected_files: Vec<String>,
+    pub included_sidecars: Vec<String>,
+    pub excluded_sidecars: Vec<ExcludedSidecar>,
+}
+
+/// Read-only preview of a copy, move or trash request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileOperationPlan {
+    pub operation: Operation,
+    pub target_folder_id: Option<i64>,
+    pub items: Vec<FileOperationItemPlan>,
+    pub allowed_count: usize,
+    pub blocked_count: usize,
+}
+
+/// Build a read-only operation preview without touching files or the journal.
+pub fn plan(
+    db_path: &Path,
+    paths: &[String],
+    destination: Option<i64>,
+    operation: Operation,
+) -> Result<FileOperationPlan, String> {
+    let db = Database::connect(db_path).map_err(|e| e.to_string())?;
+    plan_with_database(&db, paths, destination, operation)
+}
+
+/// Build a preview against an already-open database.
+pub fn plan_with_database(
+    db: &Database,
+    paths: &[String],
+    destination: Option<i64>,
+    operation: Operation,
+) -> Result<FileOperationPlan, String> {
+    let folders = db.list_folders().map_err(|e| e.to_string())?;
+    let target = validate_destination(&folders, destination)?;
+    plan_with_folders(db, &folders, target.as_ref(), paths, operation)
+}
+
+fn validate_destination(
+    folders: &[Folder],
+    destination: Option<i64>,
+) -> Result<Option<Folder>, String> {
+    let target = destination
+        .map(|id| {
+            folders
+                .iter()
+                .find(|folder| folder.id == id)
+                .cloned()
+                .ok_or_else(|| "Destination folder not found".to_string())
+        })
+        .transpose()?;
+    if let Some(ref target_folder) = target {
+        if target_folder.folder_type == "link" {
+            return Err("Destination folder cannot be an external linked folder; linked folders are read-only".into());
+        }
+    }
+    Ok(target)
+}
+
+fn plan_with_folders(
+    db: &Database,
+    folders: &[Folder],
+    target: Option<&Folder>,
+    paths: &[String],
+    operation: Operation,
+) -> Result<FileOperationPlan, String> {
+    let mut blocked: Vec<Option<String>> = Vec::with_capacity(paths.len());
+    for path in paths {
+        let original = db.get_file_by_path(path).map_err(|e| e.to_string())?;
+        let reason = match original {
+            None => Some(BLOCK_SOURCE_NOT_INDEXED.to_string()),
+            Some(file) => {
+                if operation.is_destructive()
+                    && is_linked_source(folders, file.folder_id, Path::new(path))
+                {
+                    Some(BLOCK_LINKED_SOURCE.to_string())
+                } else {
+                    None
+                }
+            }
+        };
+        blocked.push(reason);
+    }
+
+    let operated: HashSet<PathBuf> = paths
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| blocked[*index].is_none())
+        .map(|(_, path)| path_key(Path::new(path)))
+        .collect();
+
+    let mut media_cache: HashMap<PathBuf, HashMap<String, Vec<PathBuf>>> = HashMap::new();
+    let mut claimed_sidecars: HashSet<PathBuf> = HashSet::new();
+    let mut items = Vec::with_capacity(paths.len());
+
+    for (index, path) in paths.iter().enumerate() {
+        if let Some(reason) = blocked[index].clone() {
+            items.push(FileOperationItemPlan {
+                path: path.clone(),
+                allowed: false,
+                reason: Some(reason),
+                affected_files: vec![path.clone()],
+                included_sidecars: Vec::new(),
+                excluded_sidecars: Vec::new(),
+            });
+            continue;
+        }
+
+        let source = Path::new(path);
+        let siblings = sibling_media(source, &mut media_cache);
+        let mut included = Vec::new();
+        let mut excluded = Vec::new();
+        for candidate in candidate_sidecars(source) {
+            let key = path_key(&candidate);
+            if claimed_sidecars.contains(&key) {
+                // Already travels with an earlier sibling in this batch.
+                continue;
+            }
+            let owned_by_batch = !siblings.is_empty()
+                && siblings
+                    .iter()
+                    .all(|sibling| operated.contains(&path_key(sibling)));
+            if !owned_by_batch {
+                excluded.push(ExcludedSidecar {
+                    path: candidate.to_string_lossy().into_owned(),
+                    reason: SIDECAR_AMBIGUOUS_OWNERSHIP.to_string(),
+                });
+                continue;
+            }
+            if !looks_like_metadata_sidecar(&candidate) {
+                excluded.push(ExcludedSidecar {
+                    path: candidate.to_string_lossy().into_owned(),
+                    reason: SIDECAR_NOT_METADATA.to_string(),
+                });
+                continue;
+            }
+            claimed_sidecars.insert(key);
+            included.push(candidate);
+        }
+
+        let mut affected_files = vec![path.clone()];
+        affected_files.extend(
+            included
+                .iter()
+                .map(|sidecar| sidecar.to_string_lossy().into_owned()),
+        );
+        let included_sidecars: Vec<String> = included
+            .iter()
+            .map(|sidecar| sidecar.to_string_lossy().into_owned())
+            .collect();
+
+        let destination_exists = target.is_some_and(|folder| {
+            affected_files.iter().any(|file| {
+                let file_name = Path::new(file).file_name().unwrap_or_default();
+                Path::new(&folder.path).join(file_name).exists()
+            })
+        });
+        if destination_exists {
+            items.push(FileOperationItemPlan {
+                path: path.clone(),
+                allowed: false,
+                reason: Some(BLOCK_DESTINATION_EXISTS.to_string()),
+                affected_files,
+                included_sidecars,
+                excluded_sidecars: excluded,
+            });
+        } else {
+            items.push(FileOperationItemPlan {
+                path: path.clone(),
+                allowed: true,
+                reason: None,
+                affected_files,
+                included_sidecars,
+                excluded_sidecars: excluded,
+            });
+        }
+    }
+    let allowed_count = items.iter().filter(|item| item.allowed).count();
+    let blocked_count = items.len() - allowed_count;
+    Ok(FileOperationPlan {
+        operation,
+        target_folder_id: target.map(|folder| folder.id),
+        items,
+        allowed_count,
+        blocked_count,
+    })
+}
+
+fn candidate_sidecars(source: &Path) -> Vec<PathBuf> {
+    ["txt", "json"]
+        .into_iter()
+        .map(|extension| source.with_extension(extension))
+        .filter(|sidecar| sidecar != source && sidecar.is_file())
+        .collect()
+}
+
+fn sibling_media(
+    source: &Path,
+    cache: &mut HashMap<PathBuf, HashMap<String, Vec<PathBuf>>>,
+) -> Vec<PathBuf> {
+    let Some(parent) = source.parent() else {
+        return vec![source.to_path_buf()];
+    };
+    let Some(stem) = source.file_stem().and_then(|value| value.to_str()) else {
+        return vec![source.to_path_buf()];
+    };
+    let entry = cache.entry(parent.to_path_buf()).or_insert_with(|| {
+        let mut by_stem: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        let Ok(read_dir) = fs::read_dir(parent) else {
+            return by_stem;
+        };
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if !path.is_file() || !crate::scanner::is_media(&path) {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            by_stem.entry(stem.to_string()).or_default().push(path);
+        }
+        by_stem
+    });
+    let mut siblings = entry.get(stem).cloned().unwrap_or_default();
+    let source_key = path_key(source);
+    if !siblings.iter().any(|path| path_key(path) == source_key) {
+        siblings.push(source.to_path_buf());
+    }
+    siblings
+}
+
+/// Stable identity for paths, tolerating canonicalization differences
+/// (e.g. macOS `/var` vs `/private/var`) while still working for absent paths.
+fn path_key(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn is_linked_source(folders: &[Folder], folder_id: Option<i64>, path: &Path) -> bool {
+    let folder_linked = folder_id
+        .and_then(|id| folders.iter().find(|folder| folder.id == id))
+        .is_some_and(|folder| folder.folder_type == "link");
+    if folder_linked {
+        return true;
+    }
+    let key = path_key(path);
+    folders
+        .iter()
+        .filter(|folder| folder.folder_type == "link")
+        .any(|folder| !folder.path.is_empty() && key.starts_with(path_key(Path::new(&folder.path))))
+}
+
+fn block_error_message(operation: Operation, path: &str, reason: &str) -> String {
+    match reason {
+        BLOCK_SOURCE_NOT_INDEXED => "Source is not indexed".into(),
+        BLOCK_LINKED_SOURCE => match operation {
+            Operation::Move => format!(
+                "Cannot move '{}': source is in an external linked folder (linked folders are read-only)",
+                path
+            ),
+            Operation::Trash => format!(
+                "Cannot trash '{}': source is in an external linked folder (linked folders are read-only)",
+                path
+            ),
+            Operation::Copy => unreachable!("linked sources are not blocked for Copy"),
+        },
+        BLOCK_DESTINATION_EXISTS => "Destination already exists; original preserved".into(),
+        other => other.to_string(),
+    }
 }
 
 pub fn execute(
@@ -17,21 +328,8 @@ pub fn execute(
 ) -> Result<usize, String> {
     let db = Database::connect(db_path).map_err(|e| e.to_string())?;
     let all_folders = db.list_folders().map_err(|e| e.to_string())?;
-    let target = destination
-        .map(|id| {
-            all_folders
-                .iter()
-                .find(|folder| folder.id == id)
-                .cloned()
-                .ok_or_else(|| "Destination folder not found".to_string())
-        })
-        .transpose()?;
-
-    if let Some(ref target_folder) = target {
-        if target_folder.folder_type == "link" {
-            return Err("Destination folder cannot be an external linked folder; linked folders are read-only".into());
-        }
-    }
+    let target = validate_destination(&all_folders, destination)?;
+    let operation_plan = plan_with_folders(&db, &all_folders, target.as_ref(), paths, operation)?;
 
     let journal_path = db_path.with_extension("file-operations.jsonl");
     let mut journal = fs::OpenOptions::new()
@@ -41,32 +339,22 @@ pub fn execute(
         .map_err(|e| e.to_string())?;
     let mut completed = 0;
     let mut errors = Vec::new();
-    for path in paths {
+    for item in &operation_plan.items {
+        if !item.allowed {
+            let reason = item.reason.as_deref().unwrap_or("unavailable");
+            errors.push(format!(
+                "{}: {}",
+                item.path,
+                block_error_message(operation, &item.path, reason)
+            ));
+            continue;
+        }
         let result = (|| -> Result<(), String> {
             let original = db
-                .get_file_by_path(path)
+                .get_file_by_path(&item.path)
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| "Source is not indexed".to_string())?;
-
-            let source_folder = original
-                .folder_id
-                .and_then(|id| all_folders.iter().find(|f| f.id == id));
-            if matches!(operation, Operation::Move)
-                && source_folder.is_some_and(|f| f.folder_type == "link")
-            {
-                return Err(format!(
-                    "Cannot move '{}': source is in an external linked folder (linked folders are read-only)",
-                    path
-                ));
-            }
-            let source = Path::new(path);
-            let mut sources = vec![source.to_path_buf()];
-            for extension in ["txt", "json"] {
-                let sidecar = source.with_extension(extension);
-                if sidecar != source && sidecar.is_file() {
-                    sources.push(sidecar);
-                }
-            }
+            let sources: Vec<PathBuf> = item.affected_files.iter().map(PathBuf::from).collect();
             let destinations = if let Some(folder) = &target {
                 sources
                     .iter()
@@ -77,16 +365,26 @@ pub fn execute(
             } else {
                 Vec::new()
             };
-            if destinations.iter().any(|path| path.exists()) {
+            if !destinations.is_empty() && destinations.iter().any(|path| path.exists()) {
                 return Err("Destination already exists; original preserved".into());
             }
             // Persist the operation plan before any filesystem mutation for recovery.
-            writeln!(journal, "{}", serde_json::json!({"state":"started", "operation":format!("{operation:?}"), "sources":sources,"destinations":destinations}))
-                .and_then(|_| journal.sync_all()).map_err(|e| e.to_string())?;
+            writeln!(
+                journal,
+                "{}",
+                serde_json::json!({
+                    "state": "started",
+                    "operation": format!("{operation:?}"),
+                    "sources": sources,
+                    "destinations": destinations
+                })
+            )
+            .and_then(|_| journal.sync_all())
+            .map_err(|e| e.to_string())?;
             if matches!(operation, Operation::Trash) {
                 // No permanent-delete fallback, including sidecars.
                 trash::delete_all(&sources).map_err(|e| e.to_string())?;
-                db.mark_file_missing_by_path(path, &crate::ingest::now_iso8601())
+                db.mark_file_missing_by_path(&item.path, &crate::ingest::now_iso8601())
                     .map_err(|e| e.to_string())?;
             } else {
                 let mut published = Vec::new();
@@ -110,7 +408,7 @@ pub fn execute(
                 let persisted = if matches!(operation, Operation::Copy) {
                     db.upsert_file(&copied).map(|_| ())
                 } else {
-                    db.move_file_record(path, &copied.path, destination_folder.id)
+                    db.move_file_record(&item.path, &copied.path, destination_folder.id)
                         .map(|_| ())
                 };
                 if let Err(error) = persisted {
@@ -133,7 +431,7 @@ pub fn execute(
             writeln!(
                 journal,
                 "{}",
-                serde_json::json!({"state":"completed", "source":path})
+                serde_json::json!({"state":"completed", "source":item.path})
             )
             .and_then(|_| journal.sync_all())
             .map_err(|e| e.to_string())?;
@@ -141,7 +439,7 @@ pub fn execute(
         })();
         match result {
             Ok(()) => completed += 1,
-            Err(error) => errors.push(format!("{path}: {error}")),
+            Err(error) => errors.push(format!("{}: {error}", item.path)),
         }
     }
     if errors.is_empty() {
@@ -396,5 +694,286 @@ mod tests {
         let dest_file = managed_dir.join("photo.png");
         assert!(dest_file.exists());
         assert_eq!(fs::read(&dest_file).unwrap(), b"original content");
+    }
+
+    fn insert_file(db: &Database, folder_id: i64, path: &Path) {
+        let bytes = fs::read(path).unwrap_or_default();
+        db.upsert_file(&omera_domain::ImageFile {
+            id: None,
+            folder_id: Some(folder_id),
+            path: path.to_string_lossy().to_string(),
+            size_bytes: bytes.len() as u64,
+            modified_at: 1000,
+            container: omera_domain::Container::Png,
+            metadata: None,
+            rating: None,
+            aesthetic_score: None,
+            motion_score: None,
+            is_favorite: false,
+            is_nsfw: false,
+            stack_id: None,
+            stack_order: 0,
+            notes: None,
+            source_url: None,
+            content_hash: None,
+            source_title: None,
+            captured_at: None,
+            capture_channel: None,
+            missing_at: None,
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn trash_blocks_linked_sources_and_preserves_originals_sidecars_and_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("omera.db");
+        let db = Database::connect(&db_path).unwrap();
+
+        let link_dir = dir.path().join("linked");
+        let managed_dir = dir.path().join("managed");
+        fs::create_dir_all(&link_dir).unwrap();
+        fs::create_dir_all(&managed_dir).unwrap();
+        let link_folder = db.add_folder(&link_dir.to_string_lossy()).unwrap();
+        let managed_folder = db
+            .add_folder_with_mode(
+                &managed_dir.to_string_lossy(),
+                "managed",
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+
+        let linked_file = link_dir.join("photo.png");
+        let linked_sidecar = link_dir.join("photo.txt");
+        fs::write(&linked_file, b"linked original").unwrap();
+        fs::write(&linked_sidecar, "a cat\nSteps: 20, Seed: 1").unwrap();
+        insert_file(&db, link_folder.id, &linked_file);
+
+        let managed_file = managed_dir.join("vault.png");
+        fs::write(&managed_file, b"vault content").unwrap();
+        insert_file(&db, managed_folder.id, &managed_file);
+
+        for operation in [Operation::Trash, Operation::Move] {
+            let preview = plan(
+                &db_path,
+                &[linked_file.to_string_lossy().to_string()],
+                (operation == Operation::Move).then_some(managed_folder.id),
+                operation,
+            )
+            .unwrap();
+            assert_eq!(preview.allowed_count, 0);
+            assert_eq!(
+                preview.items[0].reason.as_deref(),
+                Some(BLOCK_LINKED_SOURCE)
+            );
+
+            let result = execute(
+                &db_path,
+                &[linked_file.to_string_lossy().to_string()],
+                (operation == Operation::Move).then_some(managed_folder.id),
+                operation,
+            );
+            assert!(result.is_err());
+            assert!(linked_file.exists());
+            assert_eq!(fs::read(&linked_file).unwrap(), b"linked original");
+            assert!(linked_sidecar.exists());
+            assert!(db
+                .get_file_by_path(&linked_file.to_string_lossy())
+                .unwrap()
+                .is_some());
+        }
+
+        // A mixed selection blocks only the linked item and reports it first.
+        let mixed = plan(
+            &db_path,
+            &[
+                managed_file.to_string_lossy().to_string(),
+                linked_file.to_string_lossy().to_string(),
+            ],
+            None,
+            Operation::Trash,
+        )
+        .unwrap();
+        assert_eq!(mixed.allowed_count, 1);
+        assert_eq!(mixed.blocked_count, 1);
+        assert!(mixed.items[0].allowed);
+        assert!(!mixed.items[1].allowed);
+        assert_eq!(mixed.items[1].reason.as_deref(), Some(BLOCK_LINKED_SOURCE));
+        assert!(linked_file.exists());
+        assert!(linked_sidecar.exists());
+
+        // Copy still works from a linked source and carries its owned sidecar.
+        let copy = execute(
+            &db_path,
+            &[linked_file.to_string_lossy().to_string()],
+            Some(managed_folder.id),
+            Operation::Copy,
+        )
+        .unwrap();
+        assert_eq!(copy, 1);
+        assert!(managed_dir.join("photo.png").exists());
+        assert!(managed_dir.join("photo.txt").exists());
+        assert!(linked_file.exists());
+        assert!(linked_sidecar.exists());
+    }
+
+    #[test]
+    fn moving_one_sibling_leaves_shared_sidecar_with_the_remaining_media() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("omera.db");
+        let db = Database::connect(&db_path).unwrap();
+        let source_dir = dir.path().join("source");
+        let dest_dir = dir.path().join("dest");
+        fs::create_dir_all(&source_dir).unwrap();
+        fs::create_dir_all(&dest_dir).unwrap();
+        let source_folder = db
+            .add_folder_with_mode(
+                &source_dir.to_string_lossy(),
+                "managed",
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        let dest_folder = db
+            .add_folder_with_mode(
+                &dest_dir.to_string_lossy(),
+                "managed",
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+
+        let png = source_dir.join("frame.png");
+        let jpg = source_dir.join("frame.jpg");
+        let json = source_dir.join("frame.json");
+        fs::write(&png, b"png bytes").unwrap();
+        fs::write(&jpg, b"jpg bytes").unwrap();
+        fs::write(&json, r#"{"prompt":"a cat","steps":20}"#).unwrap();
+        insert_file(&db, source_folder.id, &png);
+        insert_file(&db, source_folder.id, &jpg);
+
+        // Moving both siblings together carries the shared sidecar once.
+        let both = plan(
+            &db_path,
+            &[
+                jpg.to_string_lossy().to_string(),
+                png.to_string_lossy().to_string(),
+            ],
+            Some(dest_folder.id),
+            Operation::Move,
+        )
+        .unwrap();
+        assert_eq!(both.allowed_count, 2);
+        let included: Vec<_> = both
+            .items
+            .iter()
+            .flat_map(|item| item.included_sidecars.iter())
+            .collect();
+        assert_eq!(included.len(), 1);
+        assert!(included[0].ends_with("frame.json"));
+
+        let preview = plan(
+            &db_path,
+            &[png.to_string_lossy().to_string()],
+            Some(dest_folder.id),
+            Operation::Move,
+        )
+        .unwrap();
+        assert!(preview.items[0].allowed);
+        assert!(preview.items[0].included_sidecars.is_empty());
+        assert_eq!(preview.items[0].excluded_sidecars.len(), 1);
+        assert_eq!(
+            preview.items[0].excluded_sidecars[0].reason,
+            SIDECAR_AMBIGUOUS_OWNERSHIP
+        );
+
+        let moved = execute(
+            &db_path,
+            &[png.to_string_lossy().to_string()],
+            Some(dest_folder.id),
+            Operation::Move,
+        )
+        .unwrap();
+        assert_eq!(moved, 1);
+        assert!(dest_dir.join("frame.png").exists());
+        assert!(!png.exists());
+        assert!(!dest_dir.join("frame.json").exists());
+        assert!(json.exists());
+        assert!(jpg.exists());
+    }
+
+    #[test]
+    fn unrelated_same_stem_text_is_left_in_place_by_move_and_trash_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("omera.db");
+        let db = Database::connect(&db_path).unwrap();
+        let source_dir = dir.path().join("source");
+        let dest_dir = dir.path().join("dest");
+        fs::create_dir_all(&source_dir).unwrap();
+        fs::create_dir_all(&dest_dir).unwrap();
+        let source_folder = db
+            .add_folder_with_mode(
+                &source_dir.to_string_lossy(),
+                "managed",
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        let dest_folder = db
+            .add_folder_with_mode(
+                &dest_dir.to_string_lossy(),
+                "managed",
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+
+        let png = source_dir.join("frame.png");
+        let notes = source_dir.join("frame.txt");
+        fs::write(&png, b"png bytes").unwrap();
+        fs::write(&notes, "remember to clean the lens").unwrap();
+        insert_file(&db, source_folder.id, &png);
+
+        for operation in [Operation::Move, Operation::Trash] {
+            let preview = plan(
+                &db_path,
+                &[png.to_string_lossy().to_string()],
+                (operation == Operation::Move).then_some(dest_folder.id),
+                operation,
+            )
+            .unwrap();
+            assert!(preview.items[0].allowed);
+            assert!(preview.items[0].included_sidecars.is_empty());
+            assert_eq!(
+                preview.items[0].excluded_sidecars[0].reason,
+                SIDECAR_NOT_METADATA
+            );
+        }
+
+        execute(
+            &db_path,
+            &[png.to_string_lossy().to_string()],
+            Some(dest_folder.id),
+            Operation::Move,
+        )
+        .unwrap();
+        assert!(dest_dir.join("frame.png").exists());
+        assert!(!dest_dir.join("frame.txt").exists());
+        assert!(notes.exists());
+        assert_eq!(
+            fs::read_to_string(&notes).unwrap(),
+            "remember to clean the lens"
+        );
     }
 }
