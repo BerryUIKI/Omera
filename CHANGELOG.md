@@ -22,6 +22,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scans skip missing marking when the root is empty or traversal had errors.
   Schema v23 adds `files.missing_at` and `albums.system_kind`.
 
+### Fixed
+
+- **Read-only linked folders are protected from Move and Trash**
+  ([#483](https://github.com/BerryUIKI/Omera/issues/483)). File operations now
+  plan every copy, move and trash request through one shared planner in Rust;
+  destructive actions on external linked sources are blocked there, while Copy
+  from a linked folder remains available and carries owned sidecars. The
+  operation dialog previews blocked items with reasons and only executes allowed
+  items in mixed selections, leaving linked originals, sidecars and index rows
+  intact. Stack-draft culling uses the same planner.
+- **Moving or trashing one image keeps shared and unrelated sidecars safe**
+  ([#484](https://github.com/BerryUIKI/Omera/issues/484)). Same-stem `.txt` and
+  `.json` files are included only when every media sibling with that stem is in
+  the same batch and the content looks like generation metadata. Shared sidecars
+  stay with the remaining media, unrelated same-named text stays in place, and
+  the confirmation dialog lists the actual affected files plus excluded sidecars
+  and their reasons.
+
 ## [1.0.0] - 2026-12-13
 
 Omera 1.0 is the release the local library is finally presented as its own

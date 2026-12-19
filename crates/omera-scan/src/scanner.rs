@@ -638,7 +638,7 @@ fn is_hidden(entry: &walkdir::DirEntry) -> bool {
 }
 
 /// Whether `path` has a supported media extension.
-fn is_media(path: &Path) -> bool {
+pub(crate) fn is_media(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .map(|ext| MEDIA_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
