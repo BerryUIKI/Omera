@@ -54,6 +54,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stale primary, and loads, filtering, refreshes and view/context changes
   reconcile the primary against visible results so commands cannot change a
   deselected or filtered-out file.
+- **Newer gallery intent always wins over slower similarity responses**
+  ([#488](https://github.com/BerryUIKI/Omera/issues/488)). Browse, search,
+  similar-file results and pagination now share one gallery request generation.
+  Starting a new request retires older responses and stale pagination, so a
+  slower similarity search can no longer replace newer results or clear the
+  active loading indicator.
+- **Keyboard rating uses confirmed writes and refreshes filtered views**
+  ([#490](https://github.com/BerryUIKI/Omera/issues/490)). Single-file rating
+  shortcuts now await the backend through the shared curation path, show write
+  failures instead of leaving an unsaved score, and refresh rating-filtered or
+  rating-sorted results so items that no longer match disappear.
 
 ## [1.0.0] - 2026-12-13
 

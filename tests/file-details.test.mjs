@@ -180,10 +180,17 @@ test("App.vue integrates FileDetailsManager and watches full revision identity",
     /fileDetailsManager\.update\(id,\s*\{\s*rating:\s*rating\s*\?\?\s*undefined\s*\}\);/,
     "onBatchRate updates fileDetailsManager",
   );
+  // Single-file keyboard ratings go through the shared confirmed curation
+  // path and publish through onFileCurated.
   assert.match(
     appSource,
-    /fileDetailsManager\.update\(fileId,\s*\{\s*rating:\s*rating\s*\?\?\s*undefined\s*\}\);/,
-    "onFileRated updates fileDetailsManager",
+    /const curation = useFileCuration\(\s*\(\) => selectedFile\.value,\s*onFileCurated,/s,
+    "keyboard curation uses the shared confirmed curation path",
+  );
+  assert.match(
+    appSource,
+    /fileDetailsManager\.update\(change\.fileId, change\.patch\);/,
+    "onFileCurated updates fileDetailsManager",
   );
   // Boolean flag patches are exercised through the production handler in batch-flags.test.mjs.
   assert.match(

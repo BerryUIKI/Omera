@@ -6,7 +6,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 
-function loadHandler(context, name = "refreshBatchFlagMutation") {
+function loadHandler(context, name = "refreshScopedGalleryMutation") {
   const script = fs.readFileSync("src/App.vue", "utf8").match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1];
   const ast = ts.createSourceFile("app.ts", script, ts.ScriptTarget.Latest, true);
   const fn = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);

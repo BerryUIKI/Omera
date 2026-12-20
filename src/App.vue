@@ -87,7 +87,7 @@ import ToastContainer from "./components/ToastContainer.vue";
 import { useNotification } from "./utils/notification";
 import { normalizeTableColumns, type TableColumnPreference } from "./utils/table-columns";
 import { actionHistory } from "./utils/history";
-import { applyCurationChange, type CurationChange } from "./utils/file-curation";
+import { applyCurationChange, useFileCuration, type CurationChange } from "./utils/file-curation";
 import { applyBooleanFlagMutation } from "./utils/batch-flags";
 import { collaborationSync } from "./utils/collaborationSync";
 import { hasActiveDialog, isEditableTarget } from "./utils/dialog";
@@ -158,6 +158,18 @@ const nextGalleryOffset = ref(0);
 const nextGalleryCursor = ref<PageCursor | null>(null);
 const GALLERY_PAGE_SIZE = 400;
 let libraryRequestVersion = 0;
+
+/**
+ * Gallery result generations are shared by every producer (browse, search,
+ * similarity and pagination). Only the latest intent may write results or
+ * clear loading state; starting a new request also retires any pagination that
+ * belonged to the superseded generation.
+ */
+function beginGalleryRequest(): number {
+  const version = ++libraryRequestVersion;
+  filesLoadingMore.value = false;
+  return version;
+}
 const searchQuery = ref("");
 const isSemanticSearch = ref(false);
 const clipModalOpen = ref(false);
@@ -504,6 +516,15 @@ watch(error, (newErr) => {
   }
 });
 
+// Single-file writes from keyboard shortcuts use the same confirmation path
+// as the Inspector and Lightbox: publish only after the backend write succeeds,
+// and refresh scoped results so filters/sorts stay authoritative.
+const curation = useFileCuration(
+  () => selectedFile.value,
+  onFileCurated,
+  async (command, args) => invoke(command, args),
+);
+
 const organizeLibraryRunning = ref(false);
 const organizeLibraryNotice = ref("");
 let organizeLibraryNoticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -814,8 +835,7 @@ function handleWindowKeyDown(e: KeyboardEvent) {
       if (checked.length > 1) {
         void onBatchRate(rating);
       } else {
-        void invoke("set_file_rating", { fileId: primary.id, rating });
-        onFileRated(primary.id, rating);
+        void ratePrimaryFile(primary, rating);
       }
       return;
     }
@@ -1385,6 +1405,20 @@ async function onRedo() {
   }
 }
 
+/**
+ * Single-file keyboard rating. Resolve the target now, await the backend through
+ * the shared curation path, and let its confirmed publication refresh the view.
+ * A rejected write never updates local state, so no phantom score is shown.
+ */
+async function ratePrimaryFile(target: ImageFile, rating: number | null): Promise<void> {
+  if (target.id == null) return;
+  selectedFile.value = target;
+  const ok = await curation.run({ kind: "rating", value: rating });
+  if (!ok && curation.error.value) {
+    notification.showError(curation.error.value);
+  }
+}
+
 async function onBatchRate(rating: number | null) {
   const checked = selectedFilesList.value.filter((f): f is ImageFile & { id: number } => f.id != null);
   const resolved = checked.length > 0 ? checked : (() => {
@@ -1449,22 +1483,6 @@ function onActivateFile(file: ImageFile) {
 function onLightboxNavigate(file: ImageFile) {
   selectedFile.value = file;
   lightboxFile.value = file;
-}
-
-function onFileRated(fileId: number, rating: number | null) {
-  fileDetailsManager.update(fileId, { rating: rating ?? undefined });
-  const idx = files.value.findIndex((f) => f.id === fileId);
-  if (idx !== -1) {
-    const updated = [...files.value];
-    updated[idx] = { ...updated[idx], rating: rating ?? undefined };
-    files.value = updated;
-  }
-  if (selectedFile.value?.id === fileId) {
-    selectedFile.value.rating = rating ?? undefined;
-  }
-  if (lightboxFile.value?.id === fileId) {
-    lightboxFile.value.rating = rating ?? undefined;
-  }
 }
 
 function onOpenAlbumModal(fileIds?: number[]) {
@@ -1996,7 +2014,7 @@ function patchBatchFlag(ids: number[], flag: "is_favorite" | "is_nsfw", value: b
   }
 }
 
-async function refreshBatchFlagMutation() {
+async function refreshScopedGalleryMutation() {
   const context = galleryContextKey.value;
   const selectedPaths = new Set(selectedFilePaths.value);
   const anchor = selectionAnchorPath.value;
@@ -2032,7 +2050,7 @@ async function onBatchToggleFavorite(isFavorite: boolean) {
     values,
     async (ids, value) => { await invoke("set_files_favorite", { fileIds: ids, isFavorite: value }); },
     (ids, value) => patchBatchFlag(ids, "is_favorite", value),
-    refreshBatchFlagMutation,
+    refreshScopedGalleryMutation,
   );
 
   try {
@@ -2062,7 +2080,7 @@ async function onBatchToggleNsfw(isNsfw: boolean) {
     values,
     async (ids, value) => { await invoke("set_files_nsfw", { fileIds: ids, isNsfw: value }); },
     (ids, value) => patchBatchFlag(ids, "is_nsfw", value),
-    refreshBatchFlagMutation,
+    refreshScopedGalleryMutation,
   );
 
   try {
@@ -2111,7 +2129,8 @@ function onFileCurated(change: CurationChange) {
   }
   const scoped = searchQuery.value.trim() || activeFilterCount.value > 0 ||
     activeTarget.value.type === "favorites" || activeTarget.value.type === "nsfw" || sortField.value === "rating";
-  void (scoped ? refreshBatchFlagMutation() : refreshCounts()).catch(cause => { error.value = String(cause); });
+  void (scoped ? refreshScopedGalleryMutation() : refreshCounts())
+    .catch(cause => notification.showError(String(cause)));
 }
 
 function onUpdateFile(file: ImageFile) {
@@ -2133,7 +2152,7 @@ function onUpdateFile(file: ImageFile) {
 }
 
 async function loadFiles() {
-  const requestVersion = ++libraryRequestVersion;
+  const requestVersion = beginGalleryRequest();
   fileDetailsManager.reset();
   similaritySourceFile.value = null;
   rawSimilarityFiles.value = [];
@@ -2402,23 +2421,21 @@ function onSimilarityLimitChange() {
   }
 }
 
-let similarityRequestVersion = 0;
-
 async function handleFindSimilar(file: ImageFile) {
   if (!file.id) return;
-  const requestVersion = ++similarityRequestVersion;
+  const requestVersion = beginGalleryRequest();
   filesLoading.value = true;
   try {
     const items = await invoke<SimilarFileItem[]>("find_similar_to_file", {
       fileId: file.id,
       limit: similarityLimit.value,
     });
-    if (requestVersion !== similarityRequestVersion) return;
+    if (requestVersion !== libraryRequestVersion) return;
     if (items.length === 0) {
       const models = await invoke<string[]>("get_file_embedding_models", {
         fileId: file.id,
       });
-      if (requestVersion !== similarityRequestVersion) return;
+      if (requestVersion !== libraryRequestVersion) return;
       if (models.length === 0) {
         alert(t.value.preview.noEmbeddingFound);
         return;
@@ -2436,18 +2453,18 @@ async function handleFindSimilar(file: ImageFile) {
       lightboxFile.value = null;
     }
   } catch (err) {
-    if (requestVersion !== similarityRequestVersion) return;
+    if (requestVersion !== libraryRequestVersion) return;
     console.error("Find similar error:", err);
     error.value = String(err);
   } finally {
-    if (requestVersion === similarityRequestVersion) {
+    if (requestVersion === libraryRequestVersion) {
       filesLoading.value = false;
     }
   }
 }
 
 function exitSimilaritySearch() {
-  similarityRequestVersion++;
+  libraryRequestVersion++;
   similaritySourceFile.value = null;
   rawSimilarityFiles.value = [];
   similarityThreshold.value = 0;
