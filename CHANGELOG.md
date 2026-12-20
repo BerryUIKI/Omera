@@ -39,6 +39,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stay with the remaining media, unrelated same-named text stays in place, and
   the confirmation dialog lists the actual affected files plus excluded sidecars
   and their reasons.
+- **Compare respects sensitive-content masking**
+  ([#485](https://github.com/BerryUIKI/Omera/issues/485)). Both panes now
+  follow the gallery's session masking policy, rendering a blurred image with
+  an explicit reveal control and keeping metadata and Prompt Diff hidden until
+  revealed. Each pane matches the currently displayed file path, so swapping a
+  revealed slot to another sensitive file requires a fresh reveal; revealed
+  panes expose a remask control. Stack comparison applies the same policy to
+  every member.
+- **Keyboard rating follows the visible selection**
+  ([#486](https://github.com/BerryUIKI/Omera/issues/486)). Rating, favorite,
+  lightbox, reveal and delete shortcuts resolve one target from the checked
+  rows and current result set; Ctrl/Cmd-click deselection no longer leaves a
+  stale primary, and loads, filtering, refreshes and view/context changes
+  reconcile the primary against visible results so commands cannot change a
+  deselected or filtered-out file.
 
 ## [1.0.0] - 2026-12-13
 

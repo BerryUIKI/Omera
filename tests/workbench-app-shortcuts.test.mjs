@@ -10,6 +10,8 @@ function setup() {
     hasActiveDialog:()=>false, lightboxFile:{value:{path:'/preview.png'}},
     settingsModalOpen:{value:false}, helpGuideDrawerOpen:{value:false}, shortcutsHelpModalOpen:{value:false},
     sidebarOpen:{value:true}, addFolderModalOpen:{value:false},
+    reconcilePrimarySelection:()=>{}, resolvePrimarySelection:()=>null, selectedFilesList:{value:[]},
+    selectedFile:{value:null}, selectedFilePaths:{value:new Set()}, selectionAnchorPath:{value:null},
     onToggleGlobalMasking:()=>assert.fail('gallery masking shortcut leaked'), onUndo:()=>assert.fail('gallery undo leaked'),
     onStackSelected:()=>assert.fail('gallery stack shortcut leaked') });
   const fn = ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='handleWindowKeyDown');

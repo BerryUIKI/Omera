@@ -15,8 +15,11 @@ function context(invoke) {
     searchQuery:{value:'prompt:cat'},isSemanticSearch:{value:false},currentPagedCriteria:()=>({is_favorite:true}),
     error:{value:''},stackMap:{value:{s:{count:2,heroId:2}}},selectedFile:{value:null},
     selectedFilePaths:{value:new Set()},selectionAnchorPath:{value:null},collapseStackMembers,resolveStackHeroPaths,
+    get filePathMap() {
+      return { value: new Map(state.files.value.map((file) => [file.path, file])) };
+    },
   });
-  for (const name of ['onToggleStackExpand','collapseStackLocally']) {
+  for (const name of ['reconcilePrimarySelection','onToggleStackExpand','collapseStackLocally']) {
     const fn = ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name);
     vm.runInContext(ts.transpile(fn.getText(ast),{target:ts.ScriptTarget.ESNext}),state);
   }

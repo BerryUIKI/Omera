@@ -11,9 +11,12 @@ function selectionContext(files) {
   const context = vm.createContext({
     files: { value: files }, selectedFilePaths: { value: new Set() },
     selectedFile: { value: null }, selectionAnchorPath: { value: null },
+    get filePathMap() {
+      return { value: new Map(context.files.value.map((file) => [file.path, file])) };
+    },
     invoke: () => assert.fail("selection must not fetch the result population"),
   });
-  for (const name of ["onSelectAll", "onClearSelection", "onToggleAll"]) {
+  for (const name of ["reconcilePrimarySelection", "onSelectAll", "onClearSelection", "onToggleAll"]) {
     const fn = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
     assert.ok(fn, `production ${name}`);
     vm.runInContext(ts.transpile(fn.getText(ast), { target: ts.ScriptTarget.ESNext }), context);
