@@ -13,6 +13,8 @@ function setup() {
   const state=vm.createContext({setSensitiveMasking,blurNsfw:ref(true),revealedNsfw:ref(new Set(['/sensitive.png'])),
     document:{activeElement:null},isEditableTarget:target=>!!target?.editable,hasActiveDialog:()=>false,
     lightboxFile:ref(null),viewMode:ref('grid'),setStorageItem:(...args)=>writes.push(args),showCardBadges:ref(true),
+    reconcilePrimarySelection:()=>{}, resolvePrimarySelection:()=>null, selectedFilesList:{value:[]},
+    selectedFile:{value:null}, selectedFilePaths:{value:new Set()}, selectionAnchorPath:{value:null},
     invoke:()=>assert.fail('session masking must not invoke IPC'),saveAppConfig:()=>assert.fail('session masking must not save config'),
   });
   for(const name of ['onToggleGlobalMasking','handleWindowKeyDown','setViewMode','onSettingsSaved']) {

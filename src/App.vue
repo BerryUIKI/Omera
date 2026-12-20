@@ -762,6 +762,13 @@ function handleWindowKeyDown(e: KeyboardEvent) {
     }
   }
 
+  // Resolve one command target from the visible selection model. The selection
+  // is re-read here so a command can never act on a row that a pending load or
+  // filter removed after the previous render.
+  reconcilePrimarySelection();
+  const checked = selectedFilesList.value;
+  const primary = resolvePrimarySelection();
+
   // Open Lightbox: Space or Enter
   if (e.key === " " || e.key === "Enter") {
     if (
@@ -770,20 +777,16 @@ function handleWindowKeyDown(e: KeyboardEvent) {
     ) {
       return;
     }
-    if (!lightboxFile.value && (selectedFile.value || selectedFilesList.value.length > 0)) {
+    if (!lightboxFile.value && primary) {
       e.preventDefault();
-      lightboxFile.value = selectedFile.value || selectedFilesList.value[0];
+      lightboxFile.value = primary;
       return;
     }
   }
 
   // Sensitive content reveal / re-mask toggle: R / r
   if ((e.key === "r" || e.key === "R") && !e.ctrlKey && !e.metaKey && !e.altKey && !lightboxFile.value) {
-    const targets = selectedFilesList.value.length > 0
-      ? selectedFilesList.value
-      : selectedFile.value
-        ? [selectedFile.value]
-        : [];
+    const targets = checked.length > 0 ? checked : primary ? [primary] : [];
     const sensitiveTargets = targets.filter((f) => f.is_nsfw);
     if (sensitiveTargets.length > 0 && blurNsfw.value) {
       e.preventDefault();
@@ -805,16 +808,14 @@ function handleWindowKeyDown(e: KeyboardEvent) {
 
   // Star Ratings: 1 - 5 (or 0 to clear)
   if (["0", "1", "2", "3", "4", "5"].includes(e.key) && !lightboxFile.value) {
-    const targetFile =
-      selectedFile.value || (selectedFilesList.value.length > 0 ? selectedFilesList.value[0] : null);
-    if (targetFile && targetFile.id != null) {
+    if (primary && primary.id != null) {
       e.preventDefault();
       const rating = e.key === "0" ? null : parseInt(e.key, 10);
-      if (selectedFilesList.value.length > 1) {
+      if (checked.length > 1) {
         void onBatchRate(rating);
       } else {
-        void invoke("set_file_rating", { fileId: targetFile.id, rating });
-        onFileRated(targetFile.id, rating);
+        void invoke("set_file_rating", { fileId: primary.id, rating });
+        onFileRated(primary.id, rating);
       }
       return;
     }
@@ -822,15 +823,13 @@ function handleWindowKeyDown(e: KeyboardEvent) {
 
   // Favorite toggle: F
   if ((e.key === "f" || e.key === "F") && !lightboxFile.value) {
-    const targetFile =
-      selectedFile.value || (selectedFilesList.value.length > 0 ? selectedFilesList.value[0] : null);
-    if (targetFile) {
+    if (primary) {
       e.preventDefault();
-      if (selectedFilesList.value.length > 1) {
-        const anyUnfav = selectedFilesList.value.some((f) => !f.is_favorite);
+      if (checked.length > 1) {
+        const anyUnfav = checked.some((f) => !f.is_favorite);
         void onBatchToggleFavorite(anyUnfav);
       } else {
-        void onBatchToggleFavorite(!targetFile.is_favorite);
+        void onBatchToggleFavorite(!primary.is_favorite);
       }
       return;
     }
@@ -838,17 +837,17 @@ function handleWindowKeyDown(e: KeyboardEvent) {
 
   // Delete / Trash: Delete or Backspace
   if ((e.key === "Delete" || e.key === "Backspace") && !lightboxFile.value) {
-    if (selectedFilesList.value.length > 0 || selectedFile.value) {
+    if (primary) {
       e.preventDefault();
       if (isMissingView.value) {
-        if (selectedFilesList.value.length === 0 && selectedFile.value) {
-          selectedFilePaths.value = new Set([selectedFile.value.path]);
+        if (checked.length === 0) {
+          selectedFilePaths.value = new Set([primary.path]);
         }
         void onRemoveMissingSelected();
         return;
       }
-      if (selectedFilesList.value.length === 0 && selectedFile.value) {
-        selectedFilePaths.value = new Set([selectedFile.value.path]);
+      if (checked.length === 0) {
+        selectedFilePaths.value = new Set([primary.path]);
       }
       onBatchTrash();
       return;
@@ -1181,7 +1180,12 @@ const galleryContextKey = computed(() =>
   }),
 );
 
-watch(galleryContextKey, () => { lightboxFile.value = null; });
+watch(galleryContextKey, () => {
+  lightboxFile.value = null;
+  // Context switches change the result set; validate the selection against
+  // what is actually visible so keyboard commands cannot hit hidden rows.
+  reconcilePrimarySelection();
+});
 
 const emptyGalleryMessage = computed(() => {
   if (error.value) return error.value;
@@ -1235,6 +1239,61 @@ async function onFolderScanned(folderId: number) {
   }
 }
 
+/**
+ * Reconcile the primary selection with the current result set. A primary is
+ * valid only while it remains in `files`; otherwise selection commands fall
+ * back to a checked file or clear instead of targeting a filtered-out row.
+ */
+function reconcilePrimarySelection() {
+  const map = filePathMap.value;
+  const checkedPaths = selectedFilePaths.value;
+  const current = selectedFile.value;
+  if (checkedPaths.size > 0) {
+    if (current && checkedPaths.has(current.path)) {
+      const fresh = map.get(current.path);
+      if (fresh) {
+        if (fresh !== current) selectedFile.value = fresh;
+        return;
+      }
+    }
+    selectedFile.value = null;
+    for (const path of checkedPaths) {
+      const candidate = map.get(path);
+      if (candidate) {
+        selectedFile.value = candidate;
+        return;
+      }
+    }
+    return;
+  }
+  if (current) {
+    const fresh = map.get(current.path);
+    if (fresh) {
+      if (fresh !== current) selectedFile.value = fresh;
+      return;
+    }
+    selectedFile.value = null;
+  }
+}
+
+/**
+ * Resolve one command target from the single selection model. A checked row
+ * takes precedence, and the primary must still exist in the current results.
+ * Returns null when nothing visible in this result set is selected.
+ */
+function resolvePrimarySelection(): ImageFile | null {
+  const map = filePathMap.value;
+  const checked = selectedFilesList.value;
+  if (checked.length > 0) return checked[0];
+  const current = selectedFile.value;
+  if (current) {
+    const fresh = map.get(current.path);
+    if (fresh) return fresh;
+    selectedFile.value = null;
+  }
+  return null;
+}
+
 function onFileSelected(file: ImageFile, event?: MouseEvent) {
   if (event?.shiftKey && selectionAnchorPath.value) {
     const anchorIndex = files.value.findIndex((candidate) => candidate.path === selectionAnchorPath.value);
@@ -1253,42 +1312,52 @@ function onFileSelected(file: ImageFile, event?: MouseEvent) {
     }
   }
 
+  if (event?.metaKey || event?.ctrlKey) {
+    selectionAnchorPath.value = file.path;
+    toggleSelectFile(file, false);
+    return;
+  }
+
   selectedFile.value = file;
   selectionAnchorPath.value = file.path;
-
-  if (event?.metaKey || event?.ctrlKey) {
-    toggleSelectFile(file, false);
-  } else {
-    selectedFilePaths.value = new Set([file.path]);
-  }
+  selectedFilePaths.value = new Set([file.path]);
 }
 
 function toggleSelectFile(file: ImageFile, updateAnchor = true) {
   const nextSelection = new Set(selectedFilePaths.value);
-  if (nextSelection.has(file.path)) {
+  const removing = nextSelection.has(file.path);
+  if (removing) {
     nextSelection.delete(file.path);
   } else {
     nextSelection.add(file.path);
+    selectedFile.value = file;
   }
   selectedFilePaths.value = nextSelection;
-  if (updateAnchor) {
-    selectionAnchorPath.value = file.path;
+  selectionAnchorPath.value = updateAnchor ? file.path : selectionAnchorPath.value;
+  if (removing && selectedFile.value?.path === file.path) {
+    selectedFile.value = null;
   }
+  // The primary stays inside the visible checked selection; deselecting the
+  // last primary clears it so keyboard commands cannot target that row.
+  reconcilePrimarySelection();
 }
 
 function onSelectAll() {
   selectedFilePaths.value = new Set(files.value.map((f) => f.path));
+  reconcilePrimarySelection();
 }
 
 function onClearSelection() {
   selectedFilePaths.value = new Set();
   selectedFile.value = null;
   selectionAnchorPath.value = null;
+  reconcilePrimarySelection();
 }
 
 function onToggleAll() {
   if (selectedFilePaths.value.size === files.value.length) {
     selectedFilePaths.value = new Set();
+    reconcilePrimarySelection();
   } else {
     onSelectAll();
   }
@@ -1317,7 +1386,12 @@ async function onRedo() {
 }
 
 async function onBatchRate(rating: number | null) {
-  const targetFiles = selectedFilesList.value.filter((f): f is ImageFile & { id: number } => f.id != null);
+  const checked = selectedFilesList.value.filter((f): f is ImageFile & { id: number } => f.id != null);
+  const resolved = checked.length > 0 ? checked : (() => {
+    const primary = resolvePrimarySelection();
+    return primary?.id != null ? [primary as ImageFile & { id: number }] : [];
+  })();
+  const targetFiles = resolved;
   if (targetFiles.length === 0) return;
 
   const previousRatings = new Map<number, number | null>();
@@ -1455,6 +1529,7 @@ async function onStackSelected() {
     selectedFile.value = files.value.find((file) => file.id === hero.id) ?? hero;
     selectedFilePaths.value = new Set();
     selectionAnchorPath.value = hero.path;
+    reconcilePrimarySelection();
   } catch (err) {
     error.value = String(err);
   }
@@ -1521,6 +1596,7 @@ async function executeStackMerge(plan: StackMergePlan) {
     selectedFile.value = hero;
     selectedFilePaths.value = new Set();
     selectionAnchorPath.value = hero.path;
+    reconcilePrimarySelection();
   } catch (err) {
     error.value = String(err);
   }
@@ -1549,6 +1625,7 @@ async function onUnstackSelected() {
       [...expandedStacks.value].filter((expandedId) => expandedId !== stackId),
     );
     selectedFile.value = unstacked.find((member) => member.id === file.id) ?? unstacked[0] ?? null;
+    reconcilePrimarySelection();
   } catch (err) {
     error.value = String(err);
   }
@@ -1580,6 +1657,7 @@ async function setStackHero(file: ImageFile) {
       [stackId]: { count: members.length, heroId: members[0].id ?? null },
     };
     selectedFile.value = members.find((member) => member.id === file.id) ?? members[0];
+    reconcilePrimarySelection();
   } catch (err) {
     error.value = String(err);
   }
@@ -1641,6 +1719,7 @@ function collapseStackLocally(stackId: string) {
   expandedStacks.value = new Set(
     [...expandedStacks.value].filter((expandedId) => expandedId !== stackId),
   );
+  reconcilePrimarySelection();
 }
 
 async function onTriggerCompare(customStackId?: string) {
@@ -1817,6 +1896,7 @@ function onBatchAddToAlbum() {
 
 function onAddedToAlbum(_album: Album) {
   selectedFilePaths.value = new Set();
+  reconcilePrimarySelection();
   void loadAlbumsAndTags();
 }
 
@@ -2064,6 +2144,9 @@ async function loadFiles() {
   pendingStackExpansions.clear();
   selectedFilePaths.value = new Set();
   selectionAnchorPath.value = null;
+  // A load changes the result set. Drop a stale primary immediately so a
+  // command issued while the page is in flight cannot target an old row.
+  selectedFile.value = null;
   galleryHasMore.value = false;
   galleryTotal.value = 0;
   nextGalleryOffset.value = 0;
@@ -2153,7 +2236,10 @@ async function loadFiles() {
   } catch (e) {
     if (requestVersion === libraryRequestVersion) error.value = String(e);
   } finally {
-    if (requestVersion === libraryRequestVersion) filesLoading.value = false;
+    if (requestVersion === libraryRequestVersion) {
+      reconcilePrimarySelection();
+      filesLoading.value = false;
+    }
   }
 }
 
@@ -2270,7 +2356,10 @@ async function loadMoreFiles() {
   } catch (e) {
     if (requestVersion === libraryRequestVersion) error.value = String(e);
   } finally {
-    if (requestVersion === libraryRequestVersion) filesLoadingMore.value = false;
+    if (requestVersion === libraryRequestVersion) {
+      reconcilePrimarySelection();
+      filesLoadingMore.value = false;
+    }
   }
 }
 
@@ -2291,12 +2380,15 @@ function applySimilarityFilter() {
   galleryTotal.value = filtered.length;
   galleryHasMore.value = false;
   if (filtered.length > 0) {
-    if (!selectedFile.value || !filtered.some((f) => f.id === selectedFile.value?.id)) {
+    if (!filtered.some((f) => f.path === selectedFile.value?.path)) {
       selectedFile.value = filtered[0];
     }
   } else {
     selectedFile.value = null;
   }
+  selectedFilePaths.value = new Set();
+  selectionAnchorPath.value = null;
+  reconcilePrimarySelection();
 }
 
 function onSimilarityThresholdChange() {
@@ -2522,6 +2614,7 @@ async function focusCapturedItems(fileIds: number[]) {
     selectedFilePaths.value = new Set(loaded.map((file) => file.path));
     selectedFile.value = loaded[0];
   }
+  reconcilePrimarySelection();
 }
 
 async function runCapture(options: {
@@ -3549,8 +3642,11 @@ function onResetZoom() {
     <CompareModal
       v-if="compareModalOpen"
       :images="compareImages"
+      :blur-nsfw="blurNsfw"
+      :revealed-nsfw="revealedNsfw"
       @close="compareModalOpen = false"
       @set-hero="onCompareSetHero"
+      @toggle-reveal="onToggleNsfwReveal"
     />
 
     <StackMergeWarningModal

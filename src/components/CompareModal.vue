@@ -2,16 +2,22 @@
 import { ref, computed, watch, defineAsyncComponent } from "vue";
 import { assetUrl, getFileName } from "../utils/image";
 import { t } from "../i18n";
+import { isSensitiveMasked, useGalleryPrivacy } from "../utils/gallery-privacy";
 import AppIcon from "./AppIcon.vue";
 import type { ImageFile } from "../types";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   images: ImageFile[];
-}>();
+  blurNsfw?: boolean;
+  revealedNsfw?: Set<string>;
+}>(), {
+  blurNsfw: true,
+});
 
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "setHero", image: ImageFile): void;
+  (e: "toggleReveal", path: string): void;
 }>();
 
 const PromptDiffPanel = defineAsyncComponent(() => import("./PromptDiffPanel.vue"));
@@ -25,6 +31,35 @@ const panX = ref(0);
 const panY = ref(0);
 const isPanning = ref(false);
 const startPan = ref({ x: 0, y: 0 });
+
+const privacy = useGalleryPrivacy();
+// Compare panes share the gallery's session masking policy. Each pane checks
+// the file currently loaded in that pane, so swapping a revealed slot to another
+// sensitive file requires a fresh reveal.
+const revealedSet = computed(() => props.revealedNsfw ?? privacy.revealedPaths.value);
+function isMasked(image: ImageFile | null): boolean {
+  return isSensitiveMasked(image, props.blurNsfw, revealedSet.value);
+}
+function canRemask(image: ImageFile | null): boolean {
+  return Boolean(
+    image?.is_nsfw &&
+    props.blurNsfw &&
+    revealedSet.value.has(image.path) &&
+    !isMasked(image),
+  );
+}
+function revealImage(image: ImageFile) {
+  emit("toggleReveal", image.path);
+  if (!props.revealedNsfw) privacy.reveal(image.path);
+}
+function remaskImage(image: ImageFile) {
+  emit("toggleReveal", image.path);
+  if (!props.revealedNsfw) privacy.remask(image.path);
+}
+// Prompt Diff is a text surface too: do not expose prompt metadata for a
+// sensitive slot the user has not revealed in this session.
+const diffLeft = computed(() => isMasked(leftImage.value) ? null : leftImage.value);
+const diffRight = computed(() => isMasked(rightImage.value) ? null : rightImage.value);
 
 watch(() => props.images, resetComparison, {immediate: true});
 
@@ -111,7 +146,7 @@ function setHero(img: ImageFile) {
       </select></label>
       <span v-if="images.length > 200" class="selection-limit">{{ t.compare.selectionLimit }}</span>
     </div>
-    <PromptDiffPanel v-if="mode === 'diff'" :left="leftImage" :right="rightImage" />
+    <PromptDiffPanel v-if="mode === 'diff'" :left="diffLeft" :right="diffRight" />
     <!-- Split View Containers -->
     <div
       v-else
@@ -135,13 +170,36 @@ function setHero(img: ImageFile) {
           <div class="image-stage">
             <img
               :src="assetUrl(leftImage.path)"
+              class="compare-image"
+              :class="{ 'nsfw-blurred': isMasked(leftImage) }"
               :style="{
                 transform: `translate(${panX}px, ${panY}px) scale(${zoom})`,
               }"
               draggable="false"
             />
+            <button
+              v-if="isMasked(leftImage)"
+              type="button"
+              class="compare-nsfw-overlay"
+              :title="t.preview.clickToReveal"
+              :aria-label="t.preview.clickToReveal"
+              @click.stop="revealImage(leftImage)"
+            >
+              <span class="compare-nsfw-badge" aria-hidden="true"><AppIcon name="lock" :size="14" /></span>
+              <span>{{ t.preview.clickToReveal }}</span>
+            </button>
+            <button
+              v-else-if="canRemask(leftImage)"
+              type="button"
+              class="compare-remask-btn"
+              :title="t.preview.remaskContent"
+              :aria-label="t.preview.remaskContent"
+              @click.stop="remaskImage(leftImage)"
+            >
+              <AppIcon name="eye" :size="13" />
+            </button>
           </div>
-          <div class="metadata-hud">
+          <div v-if="!isMasked(leftImage)" class="metadata-hud">
             <span>{{ leftImage.metadata?.model_name ?? t.compare.unknown }}</span>
             <span>{{ t.preview.seed }}: {{ leftImage.metadata?.seed ?? t.compare.unknown }}</span>
             <span>{{ t.preview.steps }}: {{ leftImage.metadata?.steps ?? t.compare.unknown }}</span>
@@ -167,13 +225,36 @@ function setHero(img: ImageFile) {
           <div class="image-stage">
             <img
               :src="assetUrl(rightImage.path)"
+              class="compare-image"
+              :class="{ 'nsfw-blurred': isMasked(rightImage) }"
               :style="{
                 transform: `translate(${panX}px, ${panY}px) scale(${zoom})`,
               }"
               draggable="false"
             />
+            <button
+              v-if="isMasked(rightImage)"
+              type="button"
+              class="compare-nsfw-overlay"
+              :title="t.preview.clickToReveal"
+              :aria-label="t.preview.clickToReveal"
+              @click.stop="revealImage(rightImage)"
+            >
+              <span class="compare-nsfw-badge" aria-hidden="true"><AppIcon name="lock" :size="14" /></span>
+              <span>{{ t.preview.clickToReveal }}</span>
+            </button>
+            <button
+              v-else-if="canRemask(rightImage)"
+              type="button"
+              class="compare-remask-btn"
+              :title="t.preview.remaskContent"
+              :aria-label="t.preview.remaskContent"
+              @click.stop="remaskImage(rightImage)"
+            >
+              <AppIcon name="eye" :size="13" />
+            </button>
           </div>
-          <div class="metadata-hud">
+          <div v-if="!isMasked(rightImage)" class="metadata-hud">
             <span>{{ rightImage.metadata?.model_name ?? t.compare.unknown }}</span>
             <span>{{ t.preview.seed }}: {{ rightImage.metadata?.seed ?? t.compare.unknown }}</span>
             <span>{{ t.preview.steps }}: {{ rightImage.metadata?.steps ?? t.compare.unknown }}</span>
@@ -377,6 +458,7 @@ function setHero(img: ImageFile) {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  position: relative;
 }
 
 .image-stage img {
@@ -385,6 +467,66 @@ function setHero(img: ImageFile) {
   object-fit: contain;
   transition: transform 0.05s linear;
   user-select: none;
+}
+
+.image-stage img.nsfw-blurred {
+  filter: blur(24px) brightness(0.7);
+}
+
+.compare-nsfw-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  background: var(--om-scrim);
+  color: var(--color-on-scrim);
+  border: none;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.compare-nsfw-overlay:hover,
+.compare-nsfw-overlay:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.compare-nsfw-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.2rem;
+  height: 2.2rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--om-text-primary) 20%, transparent);
+}
+
+.compare-remask-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--om-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--om-text-primary) 30%, transparent);
+  background: var(--om-scrim);
+  color: var(--color-on-scrim);
+  cursor: pointer;
+  z-index: 11;
+}
+
+.compare-remask-btn:hover,
+.compare-remask-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
 }
 
 .metadata-hud {
