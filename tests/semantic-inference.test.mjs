@@ -180,16 +180,27 @@ test("Semantic search and find_similar consumers guard against stale responses i
     "Stale semantic search catch block must not reset files or open modal",
   );
 
-  // handleFindSimilar requestVersion check
+  // handleFindSimilar shares the gallery request generation with search and
+  // browse loads so neither can overwrite the other or clear its loading flag.
   assert.match(
     appSource,
-    /let similarityRequestVersion = 0;\s*async function handleFindSimilar\(file: ImageFile\) \{\s*if \(!file\.id\) return;\s*const requestVersion = \+\+similarityRequestVersion;/s,
-    "handleFindSimilar must use monotonic similarityRequestVersion fencing",
+    /async function handleFindSimilar\(file: ImageFile\) \{\s*if \(!file\.id\) return;\s*const requestVersion = beginGalleryRequest\(\);/s,
+    "handleFindSimilar must use the shared gallery request generation",
+  );
+  assert.doesNotMatch(
+    appSource,
+    /similarityRequestVersion/,
+    "similarity requests must not keep an independent version counter",
+  );
+  assert.match(
+    appSource,
+    /function beginGalleryRequest\(\): number \{\s*const version = \+\+libraryRequestVersion;\s*filesLoadingMore\.value = false;\s*return version;\s*\}/s,
+    "beginGalleryRequest must share libraryRequestVersion and retire pagination",
   );
 
   assert.match(
     appSource,
-    /function exitSimilaritySearch\(\) \{\s*similarityRequestVersion\+\+;/s,
+    /function exitSimilaritySearch\(\) \{\s*libraryRequestVersion\+\+;/s,
     "exitSimilaritySearch must invalidate in-flight similarity requests",
   );
 

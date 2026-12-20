@@ -37,6 +37,13 @@ function loadAppSelection() {
     t: { value: { history: { rating: "{rating} {count}" } } },
     actionHistory: new ActionHistory(),
     fileDetailsManager: { update() {}, reset() {} },
+    curation: { run: async (operation) => {
+      if (operation.kind !== "rating") return false;
+      const id = context.selectedFile.value?.id;
+      if (id == null) return false;
+      calls.push(["set_file_rating", { fileId: id, rating: operation.value }]);
+      return true;
+    }, error: ref("") },
     invoke: async (command, args) => {
       calls.push([command, args]);
       if (command === "search_files_cursor_page") {
@@ -65,10 +72,6 @@ function loadAppSelection() {
     currentPagedCriteria: () => ({}),
     collapseStackMembers: (x) => x,
     summarizeResultStacks: () => ({}),
-    onFileRated: (id, rating) => {
-      const file = files.value.find((f) => f.id === id);
-      if (file) file.rating = rating;
-    },
     onBatchRate: async (rating) => {
       const checked = context.selectedFilesList.value;
       for (const file of checked) context.fileDetailsManager.update(file.id, { rating });
@@ -110,6 +113,7 @@ function loadAppSelection() {
     loraModalOpen: ref(false),
   });
   for (const name of [
+    "beginGalleryRequest",
     "reconcilePrimarySelection",
     "resolvePrimarySelection",
     "onFileSelected",
@@ -118,6 +122,7 @@ function loadAppSelection() {
     "onClearSelection",
     "onToggleAll",
     "handleWindowKeyDown",
+    "ratePrimaryFile",
     "loadFiles",
     "applySimilarityFilter",
     "onBatchRate",
