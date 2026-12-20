@@ -65,6 +65,57 @@ pub struct FileOperationPlan {
     pub blocked_count: usize,
 }
 
+/// Status of one file in an executed copy, move or trash request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileOperationItemStatus {
+    Succeeded,
+    Failed,
+}
+
+/// Per-file result of an executed operation; failed items can be retried alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileOperationItemOutcome {
+    pub path: String,
+    pub status: FileOperationItemStatus,
+    pub reason: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Aggregate result of an executed copy, move or trash request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileOperationReport {
+    pub operation: Operation,
+    pub target_folder_id: Option<i64>,
+    pub items: Vec<FileOperationItemOutcome>,
+    pub succeeded_count: usize,
+    pub failed_count: usize,
+    pub recovery_journal: Option<String>,
+}
+
+impl FileOperationReport {
+    /// Per-item result list plus aggregate counts for the IPC boundary.
+    fn from_items(
+        operation: Operation,
+        target_folder_id: Option<i64>,
+        items: Vec<FileOperationItemOutcome>,
+        recovery_journal: Option<String>,
+    ) -> Self {
+        let succeeded_count = items
+            .iter()
+            .filter(|item| item.status == FileOperationItemStatus::Succeeded)
+            .count();
+        Self {
+            operation,
+            target_folder_id,
+            failed_count: items.len() - succeeded_count,
+            succeeded_count,
+            items,
+            recovery_journal,
+        }
+    }
+}
+
 /// Build a read-only operation preview without touching files or the journal.
 pub fn plan(
     db_path: &Path,
@@ -325,7 +376,7 @@ pub fn execute(
     paths: &[String],
     destination: Option<i64>,
     operation: Operation,
-) -> Result<usize, String> {
+) -> Result<FileOperationReport, String> {
     let db = Database::connect(db_path).map_err(|e| e.to_string())?;
     let all_folders = db.list_folders().map_err(|e| e.to_string())?;
     let target = validate_destination(&all_folders, destination)?;
@@ -337,16 +388,16 @@ pub fn execute(
         .append(true)
         .open(&journal_path)
         .map_err(|e| e.to_string())?;
-    let mut completed = 0;
-    let mut errors = Vec::new();
+    let mut outcomes = Vec::with_capacity(operation_plan.items.len());
     for item in &operation_plan.items {
         if !item.allowed {
             let reason = item.reason.as_deref().unwrap_or("unavailable");
-            errors.push(format!(
-                "{}: {}",
-                item.path,
-                block_error_message(operation, &item.path, reason)
-            ));
+            outcomes.push(FileOperationItemOutcome {
+                path: item.path.clone(),
+                status: FileOperationItemStatus::Failed,
+                reason: item.reason.clone(),
+                error: Some(block_error_message(operation, &item.path, reason)),
+            });
             continue;
         }
         let result = (|| -> Result<(), String> {
@@ -438,20 +489,29 @@ pub fn execute(
             Ok(())
         })();
         match result {
-            Ok(()) => completed += 1,
-            Err(error) => errors.push(format!("{}: {error}", item.path)),
+            Ok(()) => outcomes.push(FileOperationItemOutcome {
+                path: item.path.clone(),
+                status: FileOperationItemStatus::Succeeded,
+                reason: None,
+                error: None,
+            }),
+            Err(error) => outcomes.push(FileOperationItemOutcome {
+                path: item.path.clone(),
+                status: FileOperationItemStatus::Failed,
+                reason: item.reason.clone(),
+                error: Some(error),
+            }),
         }
     }
-    if errors.is_empty() {
-        Ok(completed)
-    } else {
-        Err(format!(
-            "{completed}/{} completed. Recovery journal: {}\n{}",
-            paths.len(),
-            journal_path.display(),
-            errors.join("\n")
-        ))
-    }
+    let failed = outcomes
+        .iter()
+        .any(|item| item.status == FileOperationItemStatus::Failed);
+    Ok(FileOperationReport::from_items(
+        operation,
+        target.map(|folder| folder.id),
+        outcomes,
+        failed.then(|| journal_path.display().to_string()),
+    ))
 }
 
 fn copy_new(source: &Path, destination: &Path) -> std::io::Result<()> {
@@ -534,16 +594,21 @@ mod tests {
         };
         db.upsert_file(&image_file).unwrap();
 
-        // Attempting to move from linked folder must fail
+        // Attempting to move from linked folder reports a failed per-file outcome.
         let res = execute(
             &db_path,
             &[file_path.to_string_lossy().to_string()],
             Some(managed_folder.id),
             Operation::Move,
-        );
-        assert!(res.is_err());
-        let err_msg = res.unwrap_err();
-        assert!(err_msg.contains("linked folders are read-only"));
+        )
+        .unwrap();
+        assert_eq!(res.succeeded_count, 0);
+        assert_eq!(res.failed_count, 1);
+        assert!(res.items[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("linked folders are read-only"));
 
         // File must still exist on disk untouched
         assert!(file_path.exists());
@@ -601,7 +666,7 @@ mod tests {
         };
         db.upsert_file(&image_file).unwrap();
 
-        // Attempting to copy into linked folder must fail
+        // Attempting to copy into linked folder must fail at validation.
         let res = execute(
             &db_path,
             &[file_path.to_string_lossy().to_string()],
@@ -613,7 +678,7 @@ mod tests {
             .unwrap_err()
             .contains("Destination folder cannot be an external linked folder"));
 
-        // Attempting to move into linked folder must fail
+        // Attempting to move into linked folder must fail at validation.
         let res_move = execute(
             &db_path,
             &[file_path.to_string_lossy().to_string()],
@@ -684,7 +749,7 @@ mod tests {
             Some(managed_folder.id),
             Operation::Copy,
         );
-        assert_eq!(res.unwrap(), 1);
+        assert_eq!(res.unwrap().succeeded_count, 1);
 
         // Original file must remain safe and intact
         assert!(file_path.exists());
@@ -775,8 +840,11 @@ mod tests {
                 &[linked_file.to_string_lossy().to_string()],
                 (operation == Operation::Move).then_some(managed_folder.id),
                 operation,
-            );
-            assert!(result.is_err());
+            )
+            .unwrap();
+            assert_eq!(result.succeeded_count, 0);
+            assert_eq!(result.failed_count, 1);
+            assert_eq!(result.items[0].status, FileOperationItemStatus::Failed);
             assert!(linked_file.exists());
             assert_eq!(fs::read(&linked_file).unwrap(), b"linked original");
             assert!(linked_sidecar.exists());
@@ -813,7 +881,7 @@ mod tests {
             Operation::Copy,
         )
         .unwrap();
-        assert_eq!(copy, 1);
+        assert_eq!(copy.succeeded_count, 1);
         assert!(managed_dir.join("photo.png").exists());
         assert!(managed_dir.join("photo.txt").exists());
         assert!(linked_file.exists());
@@ -901,7 +969,7 @@ mod tests {
             Operation::Move,
         )
         .unwrap();
-        assert_eq!(moved, 1);
+        assert_eq!(moved.succeeded_count, 1);
         assert!(dest_dir.join("frame.png").exists());
         assert!(!png.exists());
         assert!(!dest_dir.join("frame.json").exists());
@@ -975,5 +1043,107 @@ mod tests {
             fs::read_to_string(&notes).unwrap(),
             "remember to clean the lens"
         );
+    }
+
+    #[test]
+    fn report_serializes_per_file_statuses() {
+        let report = FileOperationReport::from_items(
+            Operation::Copy,
+            Some(7),
+            vec![
+                FileOperationItemOutcome {
+                    path: "/a.png".into(),
+                    status: FileOperationItemStatus::Succeeded,
+                    reason: None,
+                    error: None,
+                },
+                FileOperationItemOutcome {
+                    path: "/b.png".into(),
+                    status: FileOperationItemStatus::Failed,
+                    reason: Some(BLOCK_DESTINATION_EXISTS.into()),
+                    error: Some("Destination already exists; original preserved".into()),
+                },
+            ],
+            Some("/tmp/journal".into()),
+        );
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["succeeded_count"], 1);
+        assert_eq!(json["failed_count"], 1);
+        assert_eq!(json["items"][0]["status"], "succeeded");
+        assert_eq!(json["items"][1]["status"], "failed");
+        assert_eq!(json["recovery_journal"], "/tmp/journal");
+    }
+
+    #[test]
+    fn partial_move_reports_each_item_and_preserves_failed_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("omera.db");
+        let db = Database::connect(&db_path).unwrap();
+        let source_dir = dir.path().join("source");
+        let dest_dir = dir.path().join("dest");
+        fs::create_dir_all(&source_dir).unwrap();
+        fs::create_dir_all(&dest_dir).unwrap();
+        let source_folder = db
+            .add_folder_with_mode(
+                &source_dir.to_string_lossy(),
+                "managed",
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        let dest_folder = db
+            .add_folder_with_mode(
+                &dest_dir.to_string_lossy(),
+                "managed",
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+
+        let movable = source_dir.join("movable.png");
+        let collision = source_dir.join("collision.png");
+        fs::write(&movable, b"move me").unwrap();
+        fs::write(&collision, b"original").unwrap();
+        fs::write(dest_dir.join("collision.png"), b"existing").unwrap();
+        insert_file(&db, source_folder.id, &movable);
+        insert_file(&db, source_folder.id, &collision);
+
+        let report = execute(
+            &db_path,
+            &[
+                movable.to_string_lossy().to_string(),
+                collision.to_string_lossy().to_string(),
+            ],
+            Some(dest_folder.id),
+            Operation::Move,
+        )
+        .unwrap();
+        assert_eq!(report.succeeded_count, 1);
+        assert_eq!(report.failed_count, 1);
+        let moved = report
+            .items
+            .iter()
+            .find(|item| item.path.ends_with("movable.png"))
+            .unwrap();
+        assert_eq!(moved.status, FileOperationItemStatus::Succeeded);
+        let failed = report
+            .items
+            .iter()
+            .find(|item| item.path.ends_with("collision.png"))
+            .unwrap();
+        assert_eq!(failed.status, FileOperationItemStatus::Failed);
+        assert_eq!(failed.reason.as_deref(), Some(BLOCK_DESTINATION_EXISTS));
+        assert!(report.recovery_journal.is_some());
+        assert!(dest_dir.join("movable.png").exists());
+        assert!(!movable.exists());
+        assert!(
+            !dest_dir.join("collision.png").exists()
+                || fs::read(dest_dir.join("collision.png")).unwrap() == b"existing"
+        );
+        assert!(collision.exists());
     }
 }

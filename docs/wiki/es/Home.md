@@ -54,7 +54,7 @@ Omera es un gestor de activos y banco de trabajo de prompts local-first de códi
 | **Agrupar en pila** | `Ctrl + G` | `Cmd + G` |
 | **Desapilar grupo** | `Ctrl + Shift + G` | `Cmd + Shift + G` |
 | **Establecer como portada principal de la pila (Hero)** | `Alt + S` | `Option + S` |
-| **Puntuar seleccionados (1–5 estrellas)** | `1` – `5` (`0` para borrar) | `1` – `5` (`0` para borrar) |
+| **Puntuar seleccionados (1–10)** | `1` – `9`, `Mayús+0`, `0` borrar | `1` – `9`, `Mayús+0`, `0` borrar |
 | **Alternar favorito** | `F` | `F` |
 | **Enfocar barra de búsqueda** | `/` o `Ctrl + F` | `/` o `Cmd + F` |
 | **Alternar panel del inspector** | `I` | `I` |

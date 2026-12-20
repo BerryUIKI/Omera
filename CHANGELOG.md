@@ -66,6 +66,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failures instead of leaving an unsaved score, and refresh rating-filtered or
   rating-sorted results so items that no longer match disappear.
 
+- **Partially successful file operations refresh and retry only failed items**
+  ([#487](https://github.com/BerryUIKI/Omera/issues/487)). Copy, move and
+  trash now return a per-file outcome report instead of an aggregate count or
+  error string. The operation dialog records each file's result, refreshes the
+  gallery after any mutation, keeps errors and progress visible, retries only
+  failed items, and prevents Escape, backdrop clicks or the close button from
+  dismissing a running operation.
+- **One ten-point rating control across every editor**
+  ([#489](https://github.com/BerryUIKI/Omera/issues/489)). The inspector and
+  lightbox now show ten star buttons with the exact numeric score instead of
+  representing scores 5 through 10 with five filled stars. Keyboard shortcuts
+  cover 1–9 and Shift+0 for 10 (0 still clears), and docs, help content and all
+  locales reflect the shared ten-point scale so scores 5, 6, 8 and 10 round-trip
+  unchanged.
+
 ## [1.0.0] - 2026-12-13
 
 Omera 1.0 is the release the local library is finally presented as its own

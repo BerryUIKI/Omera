@@ -233,3 +233,21 @@ test("applySimilarityFilter clears checked paths and reconciles the primary with
   assert.equal(selectedFilePaths.value.size, 0);
   assert.equal(selectionAnchorPath.value, null);
 });
+
+test("keyboard rating covers the ten-point scale including 10 and clear", () => {
+  const { context, files, calls } = loadAppSelection();
+  const [a] = files.value;
+  context.onFileSelected(a);
+  const press = (key, shiftKey = false) => context.handleWindowKeyDown({
+    key, shiftKey, ctrlKey: false, metaKey: false, altKey: false,
+    defaultPrevented: false, target: null, preventDefault() { this.defaultPrevented = true; },
+  });
+  press("6");
+  assert.equal(calls.at(-1)[1].rating, 6);
+  press("8");
+  assert.equal(calls.at(-1)[1].rating, 8);
+  press("0", true);
+  assert.equal(calls.at(-1)[1].rating, 10);
+  press("0");
+  assert.equal(calls.at(-1)[1].rating, null);
+});

@@ -28,7 +28,7 @@ Utilice los botones de la barra de herramientas superior o los atajos del menú 
   - Dimensiones (`Ancho × Alto`)
   - Tamaño del archivo (formateado en KB/MB)
   - Marca de tiempo de fecha de modificación
-  - Puntuación de estrellas (0–5 / 1–10)
+  - Puntuación de estrellas (1–10)
   - Puntuación de predicción estética
 
 ### 4. Vista de coincidencias por similitud visual
@@ -47,7 +47,7 @@ En **Preferencias > Galería**, puede activar o desactivar **Mostrar distintivos
 - **Distintivo de dimensiones**: Resolución nativa en píxeles (p. ej., `1024×1024` o `832×1216`).
 - **Duración y FPS de vídeo**: En animaciones y vídeos, muestra el tiempo de reproducción (p. ej., `00:04`) y la tasa de fotogramas (`24 fps`).
 - **Distintivo de generador**: Identifica la firma del motor de generación (p. ej., `WebUI`, `ComfyUI`, `NovelAI`, `Fooocus`).
-- **Superposición de puntuación**: Muestra la puntuación activa de estrellas (★ 1–5).
+- **Superposición de puntuación**: Muestra la puntuación activa (★ 1–10).
 - **Marcador de favorito**: Icono de estrella dorada en la esquina superior derecha para imágenes marcadas como favoritas.
 
 ---

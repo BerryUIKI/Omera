@@ -8,9 +8,9 @@ Omera propose de riches mécanismes de curation conçus pour trier, catégoriser
 
 Omera utilise un modèle de notation à double précision stocké directement dans SQLite (`files.rating` et `files.aesthetic_score`) :
 
-### Notes par étoiles (0 à 5 étoiles ou échelle de 1 à 10)
+### Notes par étoiles (échelle de 10 points, 1 à 10)
 - **Raccourcis clavier** : Sélectionnez une ou plusieurs images et appuyez sur :
-  - `1` à `5` : Attribue immédiatement la note correspondante par étoiles.
+  - `1` à `9` (Maj+0 pour 10) : Attribue immédiatement la note correspondante.
   - `0` : Efface la note.
 - **Inspecteur / Barre d'actions groupées** : Prend en charge l'échelle étendue à 10 étoiles (ex. 8/10 ou 9/10) via des menus déroulants.
 - **Indexation dans la base de données** : La colonne `rating` est indexée par des B-trees SQLite, permettant des requêtes instantanées comme `rating:>=4` ou `rating:5` sur des bibliothèques de 500 000 éléments.

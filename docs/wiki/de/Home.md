@@ -54,7 +54,7 @@ Omera ist ein quelloffener, lokaler („Local-First“) Asset-Manager und Prompt
 | **In Stapel gruppieren** | `Strg + G` | `Cmd + G` |
 | **Stapel auflösen** | `Strg + Umschalt + G` | `Cmd + Shift + G` |
 | **Als Titelbild festlegen** | `Alt + S` | `Option + S` |
-| **Bewertung 1–5 Sterne** | `1` – `5` (`0` zum Löschen) | `1` – `5` (`0` zum Löschen) |
+| **Bewertung 1–10** | `1` – `9`, `Umschalt+0`, `0` löschen | `1` – `9`, `Umschalt+0`, `0` löschen |
 | **Favorit umschalten** | `F` | `F` |
 | **Suchleiste fokussieren** | `/` oder `Strg + F` | `/` oder `Cmd + F` |
 | **Inspektor umschalten** | `I` | `I` |

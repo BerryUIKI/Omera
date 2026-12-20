@@ -1376,7 +1376,7 @@ pub async fn move_files(
     file_paths: Vec<String>,
     target_folder_id: i64,
     state: State<'_, AppState>,
-) -> Result<usize, String> {
+) -> Result<omera_scan::file_operations::FileOperationReport, String> {
     let database_path = db(&state)?
         .path()
         .ok_or("Database has no path")?
@@ -1400,7 +1400,7 @@ pub async fn copy_files(
     file_paths: Vec<String>,
     target_folder_id: i64,
     state: State<'_, AppState>,
-) -> Result<usize, String> {
+) -> Result<omera_scan::file_operations::FileOperationReport, String> {
     let database_path = db(&state)?
         .path()
         .ok_or("Database has no path")?
@@ -1423,7 +1423,7 @@ pub async fn copy_files(
 pub async fn trash_files(
     file_paths: Vec<String>,
     state: State<'_, AppState>,
-) -> Result<usize, String> {
+) -> Result<omera_scan::file_operations::FileOperationReport, String> {
     let database_path = db(&state)?
         .path()
         .ok_or("Database has no path")?

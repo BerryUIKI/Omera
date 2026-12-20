@@ -8,9 +8,9 @@ Omera proporciona avanzados mecanismos de curación diseñados para clasificar, 
 
 Omera utiliza un modelo de valoración de doble precisión almacenado directamente en SQLite (`files.rating` y `files.aesthetic_score`):
 
-### Puntuaciones de estrellas (escala de 0 a 5 estrellas o de 1 a 10)
+### Puntuaciones de estrellas (escala de 10 puntos, 1 a 10)
 - **Atajos de teclado**: Seleccione una o más imágenes y pulse:
-  - De `1` a `5`: Asigna esa puntuación de estrellas inmediatamente.
+  - De `1` a `9` (Mayús+0 para 10): Asigna esa puntuación inmediatamente.
   - `0`: Elimina la puntuación de estrellas.
 - **Inspector / Barra de lotes**: Admite la escala extendida de 10 estrellas (p. ej., 8/10 o 9/10) a través de menús desplegables.
 - **Indexación en base de datos**: La columna `rating` está indexada con árboles B en SQLite, lo que permite consultas instantáneas como `rating:>=4` o `rating:5` en bibliotecas de más de 500.000 elementos.

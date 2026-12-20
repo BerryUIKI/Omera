@@ -8,11 +8,12 @@ Omera provides rich curation mechanisms designed to sort, categorize, and priori
 
 Omera uses a dual-precision rating model stored directly in SQLite (`files.rating` and `files.aesthetic_score`):
 
-### Star Ratings (0 to 5 Stars or 1 to 10 Scale)
+### Star Ratings (Ten-Point Scale, 1 to 10)
 - **Keyboard Shortcuts**: Select one or more images and press:
-  - `1` through `5`: Assign that star rating immediately.
+  - `1` through `9`: Assign that ten-point score immediately.
+  - `Shift+0`: Assign 10.
   - `0`: Clear star rating.
-- **Inspector / Batch Bar**: Supports the extended 10-star rating scale (e.g. 8/10 or 9/10) via dropdowns.
+- **Inspector / Lightbox / Batch Bar**: All rating editors use one ten-point scale and show the exact numeric score (for example `8/10`).
 - **Database Indexing**: The `rating` column is indexed with SQLite B-trees, enabling instant queries like `rating:>=4` or `rating:5` on 500,000-item libraries.
 
 ### Favorites (★ Bookmarking)

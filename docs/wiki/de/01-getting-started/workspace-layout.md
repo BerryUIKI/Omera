@@ -118,7 +118,7 @@ In der Tabellenansicht unter **Spalten** Felder ein-/ausblenden und die Breite i
 Der rechte Inspektor (`I` zum Umschalten) liefert tiefgehende, verlustfreie Generierungs-Metadaten für das aktive Element:
 
 - **Medienvorschau**: Hochauflösende Vorschau mit Entschärfungsschalter für sensible Inhalte und Vollbild-Vorschau.
-- **Kurationssteuerelemente**: Sterne-Bewertung (0–5 Sterne), Favoriten-Umschalter (`F`) und NSFW-Kennzeichnung.
+- **Kurationssteuerelemente**: Sterne-Bewertung (1–10), Favoriten-Umschalter (`F`) und NSFW-Kennzeichnung.
 - **Positiver Prompt**: Tokenisierte Prompt-Ansicht. Jedes Prompt-Token wird als interaktiver Chip dargestellt:
   - Klicken Sie auf einen Chip, um in der gesamten Bibliothek danach zu suchen.
   - Klicken Sie auf die Kopieren-Schaltfläche, um den gesamten positiven Prompt in die Zwischenablage zu übernehmen.
@@ -154,7 +154,7 @@ Am unteren Fensterrand platziert:
 Sobald eine oder mehrere Karten ausgewählt sind, erscheint am unteren Rand eine schwebende Aktionsleiste:
 
 - Mehrfachauswahl-Zähler (`X von Y ausgewählt`) mit Schaltflächen für „Geladene Einträge auswählen“ und „Auswahl aufheben“.
-- Stapel-Bewertungs-Dropdown (0 bis 5 Sterne).
+- Stapel-Bewertungs-Dropdown (1 bis 10).
 - Dialoge für „Zu Album hinzufügen“ und „Tag hinzufügen“.
 - „Auto-Tag (WD14)“-Aktion.
 - „Favorit“-Umschalter.

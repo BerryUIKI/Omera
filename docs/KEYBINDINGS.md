@@ -13,7 +13,7 @@ Omera is designed with desktop productivity in mind. Most major operations can b
 | `Ctrl+A` / `Cmd+A` | Gallery | Select loaded items in the current view |
 | `Esc` | Global | Clear selection / Exit Lightbox / Close active modal |
 | `0` | Global | Clear star rating on selected image(s) |
-| `1` ~ `5` | Global | Set star rating (1 to 5 stars) on selected image(s) |
+| `1` ~ `9`, `Shift+0` | Global | Set ten-point star rating (1–9, or `Shift+0` for 10) on selected image(s) |
 | `F` | Global | Toggle Favorite status on selected image(s) |
 | `Shift+M` | Gallery | Toggle sensitive-content masking for this session; enabling clears temporary reveals |
 | `Delete` | Global | Move selected image(s) to system Recycle Bin / Trash |

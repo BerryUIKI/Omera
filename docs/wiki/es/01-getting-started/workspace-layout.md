@@ -118,7 +118,7 @@ En la vista Tabla, abre **Columnas** para mostrar u ocultar campos y cambiar su 
 El inspector lateral derecho (`I` para alternar) desvela metadatos exhaustivos y sin pérdidas para la selección activa:
 
 - **Vista previa multimedia**: Miniatura en alta resolución con botón para mostrar u ocultar el difuminado NSFW y apertura de vista rápida (Lightbox).
-- **Controles de curación**: Puntuación de estrellas (0 a 5 estrellas), alternancia de Favorito (`F`) y marcador sensible (NSFW).
+- **Controles de curación**: Puntuación de estrellas (1 a 10), alternancia de Favorito (`F`) y marcador sensible (NSFW).
 - **Prompt positivo**: Vista de prompt tokenizada. Cada token se presenta como una pastilla interactiva:
   - Haga clic en cualquier token para buscarlo en toda su biblioteca.
   - Haga clic en el botón de copiar para copiar el prompt positivo completo.

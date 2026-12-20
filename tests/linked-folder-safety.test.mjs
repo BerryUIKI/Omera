@@ -103,7 +103,11 @@ test("FileOperationModal: previews actual affected files, blocks linked-only sel
                 ],
           };
         }
-        if (command === "trash_files") return args.filePaths.length;
+        if (command === "trash_files") return {
+          operation: "trash", target_folder_id: null, succeeded_count: args.filePaths.length,
+          failed_count: 0, recovery_journal: null,
+          items: args.filePaths.map((path) => ({ path, status: "succeeded", reason: null, error: null })),
+        };
         throw new Error(`unexpected command ${command}`);
       },
       async ({ controls, events, render }) => {
@@ -198,5 +202,115 @@ test("Backend scan and transform contracts enforce read-only linked folder bound
     transformContent,
     /external_folder_read_only/,
     "transform_library_batch must skip linked folders with external_folder_read_only",
+  );
+});
+
+test("FileOperationModal retries only failed items after a partial move", async () => {
+  const folders = [
+    { id: 1, folder_type: "managed", path: "/vault" },
+    { id: 2, folder_type: "managed", path: "/dest" },
+  ];
+  const files = [
+    { id: 1, folder_id: 1, path: "/vault/a.png" },
+    { id: 2, folder_id: 1, path: "/vault/b.png" },
+  ];
+  const calls = [];
+  let attempt = 0;
+  await withProductionComponent(
+    "FileOperationModal",
+    { open: true, mode: "move", files, folders },
+    async (command, args) => {
+      calls.push({ command, args });
+      if (command === "plan_file_operation") {
+        return {
+          operation: "move",
+          target_folder_id: 2,
+          allowed_count: 2,
+          blocked_count: 0,
+          items: files.map((file) => ({
+            path: file.path, allowed: true, reason: null,
+            affected_files: [file.path], included_sidecars: [], excluded_sidecars: [],
+          })),
+        };
+      }
+      if (command === "move_files") {
+        attempt += 1;
+        if (attempt === 1) {
+          return {
+            operation: "move",
+            target_folder_id: 2,
+            succeeded_count: 1,
+            failed_count: 1,
+            recovery_journal: "/vault/.omera.db.file-operations.jsonl",
+            items: [
+              { path: "/vault/a.png", status: "succeeded", reason: null, error: null },
+              { path: "/vault/b.png", status: "failed", reason: "destination_exists", error: "Destination already exists; original preserved" },
+            ],
+          };
+        }
+        return {
+          operation: "move",
+          target_folder_id: 2,
+          succeeded_count: 1,
+          failed_count: 0,
+          recovery_journal: null,
+          items: args.filePaths.map((path) => ({ path, status: "succeeded", reason: null, error: null })),
+        };
+      }
+      throw new Error(`unexpected command ${command}`);
+    },
+    async ({ controls, events, render }) => {
+      await new Promise((resolve) => setImmediate(resolve));
+      await controls.handleConfirm();
+      assert.deepEqual(calls.find((call) => call.command === "move_files").args.filePaths, ["/vault/a.png", "/vault/b.png"]);
+      assert.ok(events.some(([name]) => name === "completed"), "partial success must refresh the gallery");
+      assert.equal(events.some(([name]) => name === "close"), false, "partial failure stays open for review");
+      const html = await render();
+      assert.match(html, /Retry 1 failed/);
+      assert.match(html, /Destination already exists/);
+      await controls.handleConfirm();
+      const moves = calls.filter((call) => call.command === "move_files");
+      assert.deepEqual(moves[1].args.filePaths, ["/vault/b.png"], "retry only the failed item");
+      assert.ok(events.some(([name]) => name === "close"), "successful retry closes the dialog");
+    },
+  );
+});
+
+test("FileOperationModal blocks dismissal while a copy is running and keeps progress visible", async () => {
+  const folders = [{ id: 1, folder_type: "managed", path: "/dest" }];
+  const files = [{ id: 1, folder_id: 2, path: "/source/a.png" }];
+  let release;
+  await withProductionComponent(
+    "FileOperationModal",
+    { open: true, mode: "copy", files, folders },
+    async (command) => {
+      if (command === "plan_file_operation") {
+        return {
+          operation: "copy", target_folder_id: 1, allowed_count: 1, blocked_count: 0,
+          items: [{ path: "/source/a.png", allowed: true, reason: null, affected_files: ["/source/a.png"], included_sidecars: [], excluded_sidecars: [] }],
+        };
+      }
+      if (command === "copy_files") {
+        return new Promise((resolve) => {
+          release = () => resolve({
+            operation: "copy", target_folder_id: 1, succeeded_count: 1, failed_count: 0,
+            recovery_journal: null, items: [{ path: "/source/a.png", status: "succeeded", reason: null, error: null }],
+          });
+        });
+      }
+      throw new Error(`unexpected command ${command}`);
+    },
+    async ({ controls, events, render }) => {
+      await new Promise((resolve) => setImmediate(resolve));
+      const pending = controls.handleConfirm();
+      assert.equal(controls.isProcessing.value, true);
+      const html = await render();
+      assert.match(html, /Processing\.\.\./);
+      controls.requestClose();
+      assert.equal(events.some(([name]) => name === "close"), false, "dismissal is ignored while running");
+      release();
+      await pending;
+      assert.ok(events.some(([name]) => name === "close"), "closes after the copy settles");
+    },
   );
 });
