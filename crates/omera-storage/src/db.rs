@@ -43,6 +43,14 @@ pub struct FileAssetIdentity {
     pub missing_at: Option<String>,
 }
 
+/// Lightweight hash/NSFW state for present files, used by duplicate listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHashState {
+    pub file_id: i64,
+    pub content_hash: Option<String>,
+    pub is_nsfw: bool,
+}
+
 /// Errors produced by the storage layer.
 #[derive(Debug, thiserror::Error)]
 pub enum DatabaseError {
@@ -674,6 +682,22 @@ impl Database {
             identities.insert(id, identity);
         }
         Ok(identities)
+    }
+
+    /// Hash and NSFW state for every file whose path is currently present.
+    pub fn list_present_file_hash_states(&self) -> Result<Vec<FileHashState>, DatabaseError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, content_hash, is_nsfw FROM files WHERE missing_at IS NULL ORDER BY id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(FileHashState {
+                file_id: row.get(0)?,
+                content_hash: row.get(1)?,
+                is_nsfw: row.get::<_, i64>(2)? != 0,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 
     /// Insert a folder at an explicit place in the materialized tree.

@@ -19,7 +19,7 @@ pub mod migration_paths;
 mod migrations;
 pub mod recovery;
 
-pub use db::{Database, DatabaseError, FileAssetIdentity, ThumbnailCacheEntry};
+pub use db::{Database, DatabaseError, FileAssetIdentity, FileHashState, ThumbnailCacheEntry};
 pub use engine::{DatabaseDialect, StorageEngine};
 pub use migrations::LATEST_VERSION as SCHEMA_VERSION;
 pub use omera_domain::CapturePairing;
