@@ -1,0 +1,20 @@
+[package]
+name = "omera-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local CLI access to an Omera library for scripts and AI agents"
+
+[[bin]]
+name = "omera-cli"
+path = "src/main.rs"
+
+[dependencies]
+omera-domain = { path = "../omera-domain" }
+omera-storage = { path = "../omera-storage" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+
+[dev-dependencies]
+tempfile = "3"

@@ -3631,6 +3631,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "omera-cli"
+version = "1.0.0"
+dependencies = [
+ "dirs",
+ "omera-domain",
+ "omera-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "omera-clip"
 version = "1.0.0"
 dependencies = [
