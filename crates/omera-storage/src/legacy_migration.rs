@@ -403,6 +403,10 @@ pub fn is_database_empty(db_path: &Path) -> bool {
                 let query = if table == "albums" {
                     "SELECT EXISTS(SELECT 1 FROM \"albums\" WHERE system_kind IS NULL LIMIT 1)"
                         .to_string()
+                } else if table == "meta" {
+                    // The library identity row is created by migrations and is not user data.
+                    "SELECT EXISTS(SELECT 1 FROM \"meta\" WHERE key != 'library_id' LIMIT 1)"
+                        .to_string()
                 } else {
                     format!("SELECT EXISTS(SELECT 1 FROM \"{quoted}\" LIMIT 1)")
                 };

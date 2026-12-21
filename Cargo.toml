@@ -10,6 +10,7 @@ members = [
     "crates/omera-clip",
     "crates/omera-comfy",
     "crates/omera-eagle",
+    "crates/omera-cli",
 ]
 
 [workspace.package]

@@ -1,0 +1,86 @@
+//! CLI error model mapped to stable codes and exit statuses.
+
+use omera_storage::DatabaseError;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliError {
+    pub code: &'static str,
+    pub message: String,
+    pub exit: i32,
+}
+
+impl CliError {
+    pub fn usage(message: impl Into<String>) -> Self {
+        Self {
+            code: "usage_error",
+            message: message.into(),
+            exit: 2,
+        }
+    }
+
+    pub fn payload_too_large(message: impl Into<String>) -> Self {
+        Self {
+            code: "payload_too_large",
+            message: message.into(),
+            exit: 2,
+        }
+    }
+
+    pub fn not_found(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            exit: 3,
+        }
+    }
+
+    pub fn refused(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            exit: 5,
+        }
+    }
+
+    pub fn domain(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            exit: 1,
+        }
+    }
+}
+
+impl From<DatabaseError> for CliError {
+    fn from(error: DatabaseError) -> Self {
+        match error {
+            DatabaseError::LibraryNotFound(path) => Self::refused(
+                "library_not_found",
+                format!("library database not found at {}", path.display()),
+            ),
+            DatabaseError::SchemaUpgradeRequired { found, latest } => Self::refused(
+                "schema_upgrade_required",
+                format!(
+                    "database schema version {found} requires an upgrade to {latest}; open the library with the desktop app or a write-enabled command"
+                ),
+            ),
+            DatabaseError::UnsupportedSchema { found, latest } => Self::refused(
+                "schema_too_new",
+                format!("database schema version {found} is newer than supported version {latest}"),
+            ),
+            DatabaseError::FileNotFound(id) => {
+                Self::not_found("file_not_found", format!("no file with id {id}"))
+            }
+            DatabaseError::FolderNotFound(id) => {
+                Self::not_found("folder_not_found", format!("no folder with id {id}"))
+            }
+            DatabaseError::AlbumNotFound(id) => {
+                Self::not_found("album_not_found", format!("no album with id {id}"))
+            }
+            DatabaseError::TagNotFound(id) => {
+                Self::not_found("tag_not_found", format!("no tag with id {id}"))
+            }
+            other => Self::domain("database_error", other.to_string()),
+        }
+    }
+}

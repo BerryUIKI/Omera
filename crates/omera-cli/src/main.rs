@@ -1,0 +1,267 @@
+//! `omera-cli` — local CLI access to an Omera library (M1 read commands).
+
+mod args;
+mod commands;
+mod error;
+mod library;
+
+use std::process::ExitCode;
+
+use serde_json::{json, Value};
+
+use crate::args::{Command, GlobalOptions};
+use crate::error::CliError;
+
+const OUTPUT_SCHEMA_VERSION: u32 = 1;
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let exit = run(&argv);
+    ExitCode::from(exit as u8)
+}
+
+fn run(argv: &[String]) -> i32 {
+    let json_requested = argv.iter().any(|arg| arg == "--json");
+    let parsed = match args::parse(argv) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            emit_error(json_requested, false, &error);
+            return error.exit;
+        }
+    };
+
+    match &parsed.command {
+        Command::Help => {
+            if parsed.global.json {
+                let data = json!({ "help": args::HELP_TEXT });
+                emit_success(&parsed.global, &data);
+            } else {
+                print!("{}", args::HELP_TEXT);
+            }
+            0
+        }
+        Command::Version => {
+            if parsed.global.json {
+                let data = json!({
+                    "cli_version": env!("CARGO_PKG_VERSION"),
+                    "app_version": env!("CARGO_PKG_VERSION"),
+                });
+                emit_success(&parsed.global, &data);
+            } else {
+                println!("omera-cli {}", env!("CARGO_PKG_VERSION"));
+            }
+            0
+        }
+        command => match commands::execute(&parsed.global, command) {
+            Ok(data) => {
+                if parsed.global.json {
+                    emit_success(&parsed.global, &data);
+                } else if !parsed.global.quiet {
+                    emit_human(command, &data);
+                }
+                0
+            }
+            Err(error) => {
+                emit_error(parsed.global.json, parsed.global.compact, &error);
+                error.exit
+            }
+        },
+    }
+}
+
+fn emit_success(global: &GlobalOptions, data: &Value) {
+    let envelope = json!({
+        "schema_version": OUTPUT_SCHEMA_VERSION,
+        "ok": true,
+        "data": data,
+    });
+    if global.json {
+        if global.compact {
+            println!("{}", serde_json::to_string(&envelope).unwrap_or_default());
+        } else {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&envelope).unwrap_or_default()
+            );
+        }
+    } else if !global.quiet {
+        emit_human(&Command::Help, data);
+    }
+}
+
+fn emit_error(json: bool, compact: bool, error: &CliError) {
+    if json {
+        let envelope = json!({
+            "schema_version": OUTPUT_SCHEMA_VERSION,
+            "ok": false,
+            "error": {
+                "code": error.code,
+                "message": error.message,
+            },
+        });
+        if compact {
+            println!("{}", serde_json::to_string(&envelope).unwrap_or_default());
+        } else {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&envelope).unwrap_or_default()
+            );
+        }
+    } else {
+        eprintln!("error[{}]: {}", error.code, error.message);
+    }
+}
+
+fn emit_human(command: &Command, data: &Value) {
+    match command {
+        Command::Info => {
+            if let Some(object) = data.as_object() {
+                println!(
+                    "library: {} ({})",
+                    object
+                        .get("database_path")
+                        .and_then(Value::as_str)
+                        .unwrap_or("?"),
+                    object
+                        .get("library_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("?")
+                );
+                println!(
+                    "schema: {}  cli: {}",
+                    object
+                        .get("schema_version")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0),
+                    object
+                        .get("cli_version")
+                        .and_then(Value::as_str)
+                        .unwrap_or("?")
+                );
+                if let Some(counts) = object.get("counts") {
+                    println!(
+                        "files: {}  favorites: {}  nsfw: {}",
+                        counts.get("total").and_then(Value::as_i64).unwrap_or(0),
+                        counts.get("favorites").and_then(Value::as_i64).unwrap_or(0),
+                        counts
+                            .get("nsfw_total")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0)
+                    );
+                }
+            }
+        }
+        Command::Search(_) => {
+            if let Some(items) = data.get("items").and_then(Value::as_array) {
+                for item in items {
+                    println!(
+                        "{}\t{}",
+                        item.get("id").and_then(Value::as_i64).unwrap_or(0),
+                        item.get("path").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+            }
+            println!(
+                "total: {}  nsfw excluded: {}",
+                data.get("total").and_then(Value::as_u64).unwrap_or(0),
+                data.get("nsfw_excluded")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            );
+        }
+        Command::Show(_) => print_files(data.get("files")),
+        Command::Resolve(_) => print_files(data.get("matches")),
+        Command::Folders => {
+            if let Some(folders) = data.get("folders").and_then(Value::as_array) {
+                for folder in folders {
+                    println!(
+                        "{}\t{}\t{}",
+                        folder.get("id").and_then(Value::as_i64).unwrap_or(0),
+                        folder.get("path").and_then(Value::as_str).unwrap_or(""),
+                        folder.get("count").and_then(Value::as_i64).unwrap_or(0)
+                    );
+                }
+            }
+        }
+        Command::Tags => {
+            if let Some(tags) = data.get("tags").and_then(Value::as_array) {
+                for tag in tags {
+                    println!(
+                        "{}\t{}\t{}",
+                        tag.get("id").and_then(Value::as_i64).unwrap_or(0),
+                        tag.get("name").and_then(Value::as_str).unwrap_or(""),
+                        tag.get("count").and_then(Value::as_i64).unwrap_or(0)
+                    );
+                }
+            }
+        }
+        Command::Albums => {
+            if let Some(albums) = data.get("albums").and_then(Value::as_array) {
+                for album in albums {
+                    println!(
+                        "{}\t{}\t{}",
+                        album.get("id").and_then(Value::as_i64).unwrap_or(0),
+                        album.get("name").and_then(Value::as_str).unwrap_or(""),
+                        album.get("count").and_then(Value::as_i64).unwrap_or(0)
+                    );
+                }
+            }
+        }
+        Command::Models => {
+            if let Some(models) = data.get("checkpoint_models").and_then(Value::as_array) {
+                for model in models {
+                    println!(
+                        "checkpoint\t{}\t{}",
+                        model
+                            .get("model_name")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        model.get("count").and_then(Value::as_i64).unwrap_or(0)
+                    );
+                }
+            }
+            if let Some(models) = data.get("inference_models").and_then(Value::as_array) {
+                for model in models {
+                    println!(
+                        "{}\t{}",
+                        model.get("kind").and_then(Value::as_str).unwrap_or(""),
+                        model.get("name").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+            }
+        }
+        Command::LibrariesList => {
+            if let Some(libraries) = data.get("libraries").and_then(Value::as_array) {
+                for entry in libraries {
+                    println!(
+                        "{}\t{}\t{}",
+                        entry.get("name").and_then(Value::as_str).unwrap_or(""),
+                        entry
+                            .get("library_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        entry
+                            .get("database_path")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                    );
+                }
+            }
+        }
+        _ => {
+            println!("{}", serde_json::to_string_pretty(data).unwrap_or_default());
+        }
+    }
+}
+
+fn print_files(files: Option<&Value>) {
+    if let Some(files) = files.and_then(Value::as_array) {
+        for file in files {
+            println!(
+                "{}\t{}",
+                file.get("id").and_then(Value::as_i64).unwrap_or(0),
+                file.get("path").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+    }
+}
