@@ -1,17 +1,18 @@
 # CLI and MCP Access for AI Agents (RFC)
 
-Status: **Final draft v5 for review** — not implemented yet.
+Status: **Final draft v6 — freeze candidate** (requirements frozen for M1
+once this version is accepted; no further feature expansion).
 Date: 2026-12-21
 Scope: a local command-line interface and a Model Context Protocol (MCP) server
 that let third-party AI agents (Claude Code, Codex, MCP clients, workflow
 scripts) search, inspect, organize, import, preview and process an Omera
-library. v5 incorporates the A-team review (read-only database access,
-granular MCP permissions, library-scoped locks, job lifecycle, dry-run plans,
-visual preview, asset identity), the additional Omera capability requirements
-(Git LFS awareness, asset relations and related product features, Section 10),
-and the second review in `docs/CLI_MCP_RFC_REVIEW.md` (factual corrections,
-new-work labelling, CLI-specific NSFW default, lock/cull definitions and
-work-item accounting).
+library. v6 fixes the third review: the `PRAGMA data_version` monitor must use
+one long-lived monitor connection (fresh connection per check does not work),
+concurrency lanes instead of one exclusive lock for long jobs, combined
+permission rules, a precise dry-run/plan binding definition, `root_id` in asset
+identity, and the M2 Preview field-acceptance plan. v5 incorporated the A-team
+review and the second review in `docs/CLI_MCP_RFC_REVIEW.md`; v6 is the
+freeze candidate.
 
 ## 1. Problem
 
@@ -174,8 +175,8 @@ Database::open_read_write(path) -> Result<Database, DatabaseError>
 
 - Opens an **existing** library (the CLI never creates a library implicitly;
   missing file → `library_not_found`), validates `user_version` (newer →
-  `schema_too_new`), acquires the library operation lock (Section 4.4), and
-  applies pending migrations inside a transaction before returning.
+  `schema_too_new`), acquires the exclusive schema/recovery lock (Section 4.4),
+  and applies pending migrations inside a transaction before returning.
 - Used only by commands/tools whose permission allows mutation. `--read-only`
   forces `open_read_only` and rejects write commands with `read_only`.
 
@@ -203,35 +204,62 @@ write tools ship in M3/M4. The CLI side alone is not sufficient.
 - **Desktop refresh without restart (new desktop code).** The app watches for
   external commits using SQLite's `PRAGMA data_version`, which changes only
   when a *different* connection commits — the app's own commits do not trigger
-  it. The subtlety: `data_version` is refreshed on a connection only when a
-  new statement/transaction starts, and in WAL mode a long-lived connection
-  with an open snapshot can keep seeing an old value, and WAL commits are only
-  visible to a fresh read transaction. The monitor therefore opens a
-  **dedicated short-lived read-only connection** for each check, reads
-  `PRAGMA data_version`, and closes it (never reuses the app's main
-  connection), so each check sees committed WAL data without waiting for a
-  checkpoint. Checks run when the window gains focus and on an idle timer
-  (initial hypothesis: about 3 s; the interval is confirmed by the acceptance
-  test, not assumed). A changed value triggers the app's existing library
-  refresh. No schema change and no file-content polling.
+  it. **`data_version` values are only comparable across time on the same
+  connection**: a newly opened connection reports a fresh baseline (in a
+  verified WAL experiment, repeated short-lived connections all reported `2`
+  while one long-lived connection reported 2, 3, 4, 5). A fresh connection per
+  check is therefore wrong and must not be implemented. The monitor keeps one
+  **dedicated, long-lived read-only monitor connection** (separate from the
+  app's main connection), and each check runs a fresh standalone
+  `PRAGMA data_version` statement on it (autocommit; never holds a long-lived
+  read transaction or open snapshot, so it sees committed WAL data without
+  waiting for a checkpoint). It stores the last value seen on that connection
+  and compares successive values. On library switch, restore/replace, or any
+  reconnect, the monitor closes the old connection, opens a new one, resets
+  the baseline from it and triggers a full refresh. Checks run when the window
+  gains focus and on an idle timer (initial hypothesis: about 3 s; confirmed
+  by the acceptance test, not assumed). A changed value triggers the app's
+  existing library refresh. No schema change and no file-content polling.
 - **Locks are bound to the library, not the app-data directory.** Lock
   identity is the canonicalized database path plus platform file identity
   where available. The lock file lives in the OS temp directory keyed by a
   hash of that identity (for example `omera-op-<hash>.lock`), so two processes
   using different `--data-dir` values against the same `omera.db` still share
   one lock, while different libraries proceed independently.
-- **Lock semantics (new infrastructure).** One exclusive whole-library
-  advisory lock covers all mutating work in v1: migrations, restore/recovery,
-  scans, imports, file operations, transforms/exports and job runners. Reads
-  are lock-free. Acquisition is non-blocking by default and returns exit code
-  `4` (`operation_in_progress`) with the current owner; `--wait <seconds>`
-  waits up to that bound. The lock is an OS file lock (`flock`/`LockFileEx`)
-  so the OS releases it automatically if a process dies; owner metadata (pid,
-  process start time, operation, library) is advisory diagnostics only, and a
-  stale-looking metadata file is ignored whenever the OS lock can be acquired.
-  Every desktop mutating path must acquire the same lock before this ships.
+- **Lock classes (new infrastructure).** One global exclusive whole-library
+  lock is **not** held for the duration of long jobs. Concurrency is split by
+  operation class:
+
+  | Operation | Concurrency control |
+  | --- | --- |
+  | Search, view, read metadata | No lock; concurrent WAL reads |
+  | Metadata writes (rating, tags, albums, favorites, NSFW) | Short SQLite transactions only; no library lock |
+  | Job status/cancel/resume control | Dedicated control channel (job record/flag updated in its own short transaction), never blocked by the job's work lock |
+  | AI inference / embeddings indexing / auto-tagging | Bounded concurrency per library/model, batched commits; each batch is a short transaction; never holds the whole-library lock |
+  | File-mutating operations (scan, import, move, trash, cull) | Exclusive **file-operation lock** shared by desktop and CLI; prevents races between file mutations |
+  | Migrations, restore/recovery | Exclusive **whole-library schema/recovery lock**, blocking all other mutating work |
+
+  Plan/job/operation-journal bookkeeping uses short independent transactions,
+  so an agent can record progress, cancel a job or edit metadata while a
+  long job runs. A scan that holds the file-operation lock does not block
+  search or metadata edits; a move/trash waits for the scan (and vice versa)
+  with exit code `4`. An inference/indexing job does not hold the
+  file-operation lock; it detects files moved or trashed between batches and
+  reports/skips them.
+- **Lock semantics.** Every lock is an OS advisory file lock (`flock`/
+  `LockFileEx`) released automatically if a process dies; owner metadata
+  (pid, process start time, operation, library) is advisory diagnostics only,
+  and stale-looking metadata is ignored whenever the OS lock can be acquired.
+  Acquisition is non-blocking by default and returns exit code `4`
+  (`operation_in_progress`) with the current owner; `--wait <seconds>` waits
+  up to that bound. Different lock classes use distinct lock files keyed by
+  the same library identity. Every desktop mutating path must acquire the
+  matching lock before this ships.
 - **One coordinator for all mutating work.** A pending restore or migration
   marker blocks CLI writes with a clear error rather than racing recovery.
+  The desktop app remains usable during long jobs: search, metadata edits,
+  job status and job cancellation must keep working while an indexing,
+  auto-tagging or scan job is running.
 - **Filesystem operations are not transactional.** SQLite transactions cannot
   roll back files that were already moved or trashed. Each mutating file
   operation writes an operation journal (per-item states: planned → applied →
@@ -252,33 +280,57 @@ progress, checkpoint, owner, timestamps, error and permission domain.
 
 - **Foreground by default** for interactive CLI use: progress on stderr,
   Ctrl-C cancels cooperatively between items.
-- **`--detach`** runs the job in a background worker process that holds the
-  library operation lock and survives CLI exit and MCP client disconnect. The
-  command returns the job ID immediately.
+- **`--detach`** runs the job in a background worker process that survives CLI
+  exit and MCP client disconnect. The command returns the job ID immediately.
+  A job holds only the lock its work class needs (Section 4.4): file-mutating
+  jobs take the file-operation lock while working; inference/indexing jobs
+  never take it and commit in bounded batches.
+- **Cancellation and status use a dedicated control channel.** `jobs cancel`
+  and state updates write the job record/cancel flag in their own short
+  transaction; they are never queued behind the job's data locks or a long
+  batch. Workers check the cancel flag between items/batches and stop
+  promptly; a running batch may finish before the job reports `cancelled`.
 - **MCP tools** that can run long return a job handle by default; an optional
   `wait` with a bounded timeout lets a client wait inline. Disconnecting the
   MCP client does not kill a detached job.
 - States: `queued`, `running`, `succeeded`, `failed`, `cancelled`,
-  `interrupted`. Cancellation is cooperative between items. A worker that dies
-  leaves the job `interrupted` (detected by owner liveness); `jobs resume`
-  restarts it from the last checkpoint where the job type is resumable.
+  `interrupted`. A worker that dies leaves the job `interrupted` (detected by
+  owner liveness); `jobs resume` restarts it from the last checkpoint where the
+  job type is resumable.
 - Resumability is declared per job type: scan (re-fingerprints, idempotent),
   embeddings index (skips already-indexed files), auto-tag (checkpointed),
   export/transform (skips verified outputs), import (duplicate detection makes
   re-run safe). Jobs that cannot checkpoint are marked restart-only and say so.
 - CLI: `jobs list`, `jobs status <id>`, `jobs cancel <id>`, `jobs resume <id>`.
-  MCP: `list_jobs`, `get_job`, `cancel_job`, `resume_job`. Cancelling or
-  resuming a job requires the permission of the job's domain (Section 6.1).
+  MCP: `list_jobs`, `get_job`, `cancel_job`, `resume_job`.
+- **Job permissions are part of the job record.** A job records the complete
+  permission set and library identity it required at creation. `cancel_job`
+  and `resume_job` require that full set in the calling MCP session (and the
+  same pinned library); a later, lower-privilege session cannot resume or
+  cancel a higher-privilege job (Section 6.1).
 
 ### 4.6 Dry-run plans for destructive operations
 
+**Dry-run definition.** Dry-run means: no source media, no destination file
+and no business metadata (files, tags, albums, ratings) is modified. Writing a
+dedicated execution-plan record is allowed bookkeeping and is the one thing a
+dry run persists. (Preview cache writes follow the same rule as previews,
+Section 5.3.)
+
 Previewing a destructive operation and then executing it later must not act on
-a different set of files. Destructive commands (`move`, `trash`, `cull`,
-`import` with move/overwrite implications) therefore use a two-step plan:
+a different set of files or with different parameters. Destructive commands
+(`move`, `trash`, `cull`, `import`) and export/transform destinations that
+would overwrite existing files therefore use a two-step plan:
 
 ```json
 {
   "plan_id": "plan_01J...",
+  "operation": "cull",
+  "library_id": "huayuqi",
+  "target_root_ids": ["berry-visual-assets"],
+  "target_dir": null,
+  "params": { "stack_id": "stack_01J...", "min_rating": 3 },
+  "required_permissions": ["trash"],
   "matched": 10,
   "expires_in": 300,
   "affected_ids": [101, 102, 103],
@@ -286,17 +338,26 @@ a different set of files. Destructive commands (`move`, `trash`, `cull`,
 }
 ```
 
-- `--dry-run` (CLI) / `dry_run: true` (MCP) resolves the target set once and
-  persists a plan bound to the library, with a default 300 s TTL and one-time
-  use. The plan stores the exact target IDs plus their expected state
-  (size/mtime/hash where available).
+- `--dry-run` (CLI) / `dry_run: true` (MCP) is how a plan is requested for
+  destructive commands. It resolves the target set once and persists a plan
+  bound to the library identity, the exact operation type, the target
+  directory/root IDs, the execution parameters, the required permission set,
+  the exact target IDs and their expected state (size/mtime/hash where
+  available). Default TTL is 300 s; plans are single-use. For an export or
+  transform that would overwrite existing destination files, a plan is
+  created from the conflict preview and executed with `--overwrite`.
 - Execution passes `--plan <plan_id>` / `plan_id`. The executor re-validates
-  that every target still exists, matches the expected state and is still
-  eligible; it never re-runs the original query. Any mismatch, missing file or
-  changed condition returns `plan_stale` (exit code 4) and requires a new
-  preview. Expired or already-used plans return `plan_expired` /
-  `plan_used`.
+  every bound attribute: library identity, operation type, target directory,
+  a hash of the execution parameters, the caller's permission set (must still
+  cover `required_permissions`) and every target's existence/state. It never
+  re-runs the original query and never accepts changed parameters. Any
+  mismatch returns `plan_stale` (exit code 4); parameter/permission mismatch
+  returns `plan_mismatch`; expired or already-used plans return `plan_expired`
+  / `plan_used`.
 - Metadata writes (tags, albums, ratings) are reversible and do not need plans.
+- Export/transform destinations are never overwritten silently: an existing
+  destination requires an explicit `--overwrite` / `overwrite: true` flag plus
+  a plan naming the conflicting destination files (Section 6.1).
 
 ### 4.7 Versioning and compatibility
 
@@ -318,7 +379,8 @@ M1, even where some are null until later milestones populate them:
   "file_id": 12345,
   "asset_id": "persistent-uuid",
   "library_id": "huayuqi",
-  "relative_path": "Avatars/GitHub/B-Square.png",
+  "root_id": "berry-visual-assets",
+  "relative_path": "Huayuqi/Avatars/GitHub/B-Square.png",
   "content_sha256": "...",
   "availability": "local",
   "storage_backend": "local"
@@ -331,9 +393,15 @@ M1, even where some are null until later milestones populate them:
   of the same ID arrives with the synced manifest in M6.
 - `library_id` — stable identifier of the library (registry name/ID; a
   deterministic default until the registry exists).
-- `relative_path` — path relative to the registered folder root (null for
-  unfiled items); combined with the library's root mapping it locates the file
-  on any device.
+- `root_id` — stable identifier of the registered folder root the file belongs
+  to (null for unfiled items). One library can register several roots, so
+  `relative_path` alone is ambiguous when two roots contain the same relative
+  path; `(library_id, root_id, relative_path)` identifies the file's location
+  unambiguously and is the key that per-device path mapping (Windows, macOS,
+  NAS) translates.
+- `relative_path` — path relative to that registered folder root (null for
+  unfiled items); combined with `root_id` and the library's root mapping it
+  locates the file on any device.
 - `content_sha256` — maps to the existing `files.content_hash` SHA-256.
   It is `null` until the file has been hashed (existing lazy hashing or a
   hashing job); agents must handle null.
@@ -422,7 +490,7 @@ the preview cache and the explicit `--out` path are written.
 | --- | --- |
 | `folders add <path> --mode link\|managed\|pipeline …` | Same validation as the app. |
 | `scan [--folder <id>] [--wait] [--detach]` | Reconciliation scan; progress bounded; creates a job when detached. |
-| `import <paths…> --folder <id> [--copy\|--move] [--transform-spec …]` | Uses the existing managed-vault ingest rules, duplicate policy and transform handling; destructive forms use plans. |
+| `import <paths…> --folder <id> [--copy\|--move] [--transform-spec …]` | Uses the existing managed-vault ingest rules, duplicate policy and transform handling; plan required; in MCP, move-import additionally needs the `move` permission (`ingest` + `move`). |
 | `move <ids…> --to <folder-id>` | Linked-folder and shared-sidecar protection; plan required. |
 | `trash <ids…>` | OS trash only, never permanent delete; plan required. |
 | `cull --stack <id> --min-rating <1..=10>` | Stack draft culling mirroring the app's `cull_stack_drafts`: selects draft candidates below the rating threshold via `get_stack_cull_candidate_ids` (never the hero or files at/above the threshold), applies the same trash plan and protections, and removes DB rows only after confirmed trashing. Dry-run by default; plan required. Not a gallery-wide rating cull. |
@@ -433,11 +501,12 @@ below a rating" operation. For a custom selection, use `search` to choose IDs
 and then `trash --ids` with a plan. Stack *manipulation* (`stack`/`unstack`)
 remains deferred (D12).
 
-All file-mutating commands support `--dry-run` (preview per-item actions and
-outcomes without touching disk) and return a per-item outcome list. The desktop
-behaviour stays the source of truth for safety rules; the CLI calls the same
-`omera-scan` functions and its tests mirror the existing linked-folder and
-sidecar regression tests.
+All file-mutating commands support `--dry-run` (Section 4.6: no source media,
+destination file or business metadata is modified; only the plan record is
+written) and return a per-item outcome list. The desktop behaviour stays the
+source of truth for safety rules; the CLI calls the same `omera-scan`
+functions and its tests mirror the existing linked-folder and sidecar
+regression tests.
 
 ### 5.5 Semantic search, auto-tagging and models (M5)
 
@@ -460,8 +529,8 @@ it with `models download` or the desktop app.
 
 | Command | Notes |
 | --- | --- |
-| `transform <ids…> --format <fmt> --out <dir> [--max-edge N] [--dry-run]` | Library batch transform using the existing transform validation/staging rules; never overwrites originals. An explicit `--out` is required. |
-| `export <ids…> --format <fmt> --out <dir> [--dry-run]` | Batch export using the existing export filename/format rules; returns per-item output paths and totals. An explicit `--out` is required. |
+| `transform <ids…> --format <fmt> --out <dir> [--max-edge N] [--dry-run] [--overwrite]` | Library batch transform using the existing transform validation/staging rules; never overwrites originals. An explicit `--out` is required. Existing destination files are never overwritten without `--overwrite` and a conflict plan (Section 4.6); otherwise `destination_exists`. |
+| `export <ids…> --format <fmt> --out <dir> [--dry-run] [--overwrite]` | Batch export using the existing export filename/format rules; returns per-item output paths and totals. An explicit `--out` is required. Existing destination files require `--overwrite` and a conflict plan; otherwise `destination_exists`. |
 | `estimate-export <id> …` | Pre-flight size/format estimate mirroring the IPC command `estimate_export_file`; the core function to call is `omera_scan::export::estimate_export_single_image`. |
 | `export-manifest` | See 5.1. |
 
@@ -486,7 +555,8 @@ Errors:
 
 Exit codes: `0` success, `1` domain error, `2` usage error, `3` not found,
 `4` conflict/busy/locked/stale plan (`operation_in_progress`, `plan_stale`,
-`plan_expired`, `plan_used`), `5` refused (`read_only`, `permission_denied`,
+`plan_mismatch`, `plan_expired`, `plan_used`, `destination_exists`), `5`
+refused (`read_only`, `permission_denied`,
 `library_not_allowed`, `nsfw_opt_in_required`, `schema_upgrade_required`,
 `schema_too_new`, `library_not_found`, `model_not_installed`, pending
 recovery). `payload_too_large` is exit `2`.
@@ -517,17 +587,41 @@ omera-cli mcp --allow organize,export --library Huayuqi
 | Permission | Capabilities | Default |
 | --- | --- | --- |
 | `read` | search, metadata reads, lists, stats, resolve, jobs status, duplicate/compare/related/availability/manifest reads | on |
-| `preview` | thumbnails and contact sheets (image content) | off |
+| `preview` | thumbnails and contact sheets (image content); image-returning compare | off |
 | `organize` | tags, albums, ratings, favorites, NSFW flags | off |
-| `ingest` | add folder, scan, import | off |
-| `export` | transform, export, export manifest to disk | off |
-| `move` | move files | off |
+| `ingest` | add folder, scan, import (copy; move-import also needs `move`) | off |
+| `export` | transform, export, export manifest to disk (overwrite also needs explicit authorization and a plan) | off |
+| `move` | move files; `import_files` with `--move` (combined with `ingest`) | off |
 | `trash` | trash files, cull | off |
 | `models` | download models, index embeddings, run auto-tag inference (writing tags also needs `organize`) | off |
 
 - `--allow` takes a comma-separated list; `read` is always implied. There is
   no implicit "write" switch: allowing `organize` never enables `move` or
   `trash`.
+- **Combined permissions.** Operations that cross capability boundaries
+  require every applicable permission; a single granted capability never
+  implies another:
+
+  | Operation | Required permissions |
+  | --- | --- |
+  | Search, read metadata, list, resolve | `read` |
+  | `compare_files` returning an image | `read` + `preview` |
+  | Copy import | `ingest` |
+  | Move import (`import --move` / `import_files` with move) | `ingest` + `move` |
+  | Auto-tag with `--write` / writing tags | `models` + `organize` |
+  | Embeddings indexing | `models` |
+  | Transform/export | `export` |
+  | Export/transform overwriting an existing destination | `export` + explicit `--overwrite` / `overwrite: true` + an execution plan naming the conflicting destinations; without it `destination_exists` |
+  | Move files | `move` |
+  | Trash / cull | `trash` |
+  | Job status/list | `read` |
+  | Cancel or resume a job | the job's full recorded permission set (and the same pinned library) |
+
+- **No permission escalation through jobs.** A job records its complete
+  required permission set at creation. A new MCP session with fewer permissions
+  cannot cancel or resume it (`permission_denied`), and a CLI-created job
+  resumed through MCP must meet that recorded set; a job never runs with more
+  authority than its record.
 - `tools/list` returns only tools whose permission is granted (unpermitted
   tools are not registered, so no `readOnlyHint`/`destructiveHint` mismatch
   can arise). An agent call to a known but unpermitted tool name returns
@@ -541,8 +635,8 @@ omera-cli mcp --allow organize,export --library Huayuqi
   `library_not_allowed`. Serving several libraries requires a server started
   with an explicit allowed-library set (M6).
 - Read-only operations use `Database::open_read_only`; write tools open
-  `Database::open_read_write` under the library lock only for the duration of
-  the call.
+  `Database::open_read_write` and use the concurrency controls for their
+  operation class (Section 4.4), not one lock for every call.
 
 ### 6.2 Tools
 
@@ -570,14 +664,14 @@ rating cull.
 | `find_duplicates` | read | P1 | M2/M4 |
 | `get_related_files` | read | P1 | M2 (stacks) / M7 (relations) |
 | `list_jobs`, `get_job` | read | P1 | M4 |
-| `cancel_job`, `resume_job` | domain of the job | P1 | M4 |
+| `cancel_job`, `resume_job` | job's full recorded permission set | P1 | M4 |
 | `tag_files`, `untag_files` | organize | P0 | M3 |
 | `create_album`, `rename_album`, `delete_album`, `add_files_to_album`, `remove_files_from_album` | organize | P0 | M3 |
 | `set_rating`, `set_favorite`, `set_nsfw` | organize | P0 | M3 |
-| `add_folder`, `scan_folder`, `import_files` | ingest | P0 | M4 |
+| `add_folder`, `scan_folder`, `import_files` | ingest (move-import: ingest + move) | P0 | M4 |
 | `move_files` | move | P0 | M4 |
 | `trash_files`, `cull_files` | trash | P0 | M4 |
-| `transform_files`, `export_files`, `export_manifest` | export | P0 | M4 |
+| `transform_files`, `export_files`, `export_manifest` | export (overwrite: export + explicit overwrite + plan) | P0 | M4 |
 | `semantic_search`, `similar_files` | read | P0 | M5 |
 | `embeddings_status` | read | P1 | M5 |
 | `index_embeddings`, `autotag_files` | models (+organize to write tags) | P0 | M5 |
@@ -667,12 +761,20 @@ in Berry Workspace while later stages build on it.
 
 | Milestone | Deliverables |
 | --- | --- |
-| **M1** | CLI crate/binary, library resolution, `open_read_only` / `open_read_write`, JSON contract and exit codes, read commands, asset identity fields reserved, migrations for asset IDs and jobs/plans/journal tables. **Desktop-side new work:** the `PRAGMA data_version` change monitor (dedicated short-lived read-only connection) and the shared library-lock plumbing in `omera`; neither exists today. |
-| **M2** | MCP server with permission model and pinned library, search/metadata tools, thumbnails, contact sheets, compare/duplicates, read-only boundary. Usable from Claude Code/Codex. |
+| **M1** | CLI crate/binary, library resolution, `open_read_only` / `open_read_write`, JSON contract and exit codes, read commands, asset identity fields reserved (`root_id` included), migrations for asset IDs, jobs/plans/journal tables. **Desktop-side new work:** the `PRAGMA data_version` change monitor (dedicated long-lived read-only monitor connection, fresh statement per check, reconnect/reset on library switch/restore/replace) and the lock-class plumbing in `omera`; neither exists today. |
+| **M2** | MCP server with permission model, combined-permission rules and pinned library, search/metadata tools, thumbnails, contact sheets, compare/duplicates, read-only boundary. Usable from Claude Code/Codex. **M2 ends with a Preview release and field acceptance** (below). |
 | **M3** | Tags, albums, ratings, favorites, NSFW flags (CLI + MCP `organize`); desktop-side coherence and write-path lock integration landed so external writes refresh the UI. |
 | **M4** | Folder registration, scan, import, move, trash, cull, jobs lifecycle, dry-run plans, operation journal/recovery, transform, export, manifest. |
 | **M5** | Semantic search, visual similarity, embeddings indexing, WD14 auto-tagging, model list/download (`models`). **Named work item:** move the model download/verification code out of `src-tauri` (`clip_download.rs`, tagger download paths) into core crates so desktop and CLI share one implementation. |
 | **M6** | Multi-library registry and MCP allowed-library sets, Git LFS awareness (pointer detection, `availability: remote_only`, on-demand fetch), cross-device asset identity/manifest, Windows/macOS/NAS path remapping. |
+
+**M2 Preview release and field acceptance.** After M2, publish a Preview build
+and use it in Berry Workspace against the Huayuqi library to validate real
+agent workflows: find all programmer-style avatars; generate a 25-image
+numbered contact sheet; locate the first draft of the pixel smile avatar;
+compare different generated versions of the same character; inspect duplicate
+assets; and confirm the agent can identify and select the standard reference
+image. M2 is not considered done until these scenarios pass.
 
 ## 9. Acceptance criteria
 
@@ -680,20 +782,27 @@ in Berry Workspace while later stages build on it.
    creates a missing database, changes `journal_mode`/`synchronous`, or runs a
    migration; an older schema returns `schema_upgrade_required`, a newer one
    `schema_too_new`. Write-enabled commands on an older schema migrate it under
-   the library lock before serving. Tests assert the database file and
-   `user_version` are unchanged after read commands.
-2. **Coherence (executable desktop test)**: with the desktop app running in
+   the exclusive schema/recovery lock before serving. Tests assert the
+   database file and `user_version` are unchanged after read commands.
+2. **Coherence (executable desktop test)**: the monitor uses a dedicated
+   long-lived read-only monitor connection and runs a fresh standalone
+   `PRAGMA data_version` statement on it per check (no long-lived read
+   transaction; never a new connection per check). A test performs at least
+   three separate external commits and observes three distinct increasing
+   values on that same monitor connection. With the desktop app running in
    the foreground, a CLI metadata write becomes visible in the UI within 5
    seconds (or on the next focus check), and a desktop write becomes visible
-   to the CLI immediately. The monitor uses a dedicated short-lived read-only
-   connection; the test must prove the refresh path works without restarting
-   the app.
-3. With the desktop app closed, read commands and file operations work against
-   the same library. With the app open, reads run concurrently (WAL);
-   metadata writes are last-write-wins as documented; and the library-scoped
-   lock blocks conflicting file operations with exit `4` even when processes
-   use different `--data-dir` values, while a killed lock owner does not leave
-   a permanent stale lock.
+   to the CLI immediately. After a library switch, restore or database
+   replacement the monitor reconnects, resets its baseline and forces a full
+   refresh. The test proves the refresh path works without restarting the app.
+3. **Concurrency lanes**: with the desktop app closed, read commands and file
+   operations work against the same library. With the app open, reads run
+   concurrently (WAL); metadata writes are last-write-wins as documented and
+   are not blocked by a running indexing/auto-tag/scan job; job status and
+   cancellation work while a long job is running; file-mutating operations
+   exclude each other through the file-operation lock (exit `4`) even with
+   different `--data-dir` values; migrations/recovery take the exclusive
+   schema lock; a killed lock owner does not leave a permanent stale lock.
 4. Search and filter semantics match the app for the same query on the same
    database, except the documented CLI/MCP NSFW default: default `total` +
    `nsfw_excluded` equals all matches, `include_nsfw` includes NSFW rows with
@@ -710,11 +819,16 @@ in Berry Workspace while later stages build on it.
    caps such as 100 for `get_files` / 25 for contact sheets) return
    `payload_too_large` without partial writes; `--json` and MCP paging respect
    the limits.
-7. **MCP permissions**: the default server exposes only `read` tools;
-   `library_info` reports granted capabilities; each `--allow` capability
-   unlocks exactly its tools and no more; unpermitted calls return
-   `permission_denied`; tools cannot access a library other than the pinned
-   one (`library_not_allowed`); annotations (`readOnlyHint`,
+7. **MCP permissions and combinations**: the default server exposes only
+   `read` tools; `library_info` reports granted capabilities; each `--allow`
+   capability unlocks exactly its tools and no more; unpermitted calls return
+   `permission_denied`; combined operations enforce every required permission
+   (copy import `ingest`, move import `ingest`+`move`, auto-tag write
+   `models`+`organize`, image-returning compare `read`+`preview`, overwrite
+   `export` + explicit flag + plan); a job can only be cancelled/resumed by a
+   session holding its full recorded permission set (a lower-privilege
+   session cannot resume it); tools cannot access a library other than the
+   pinned one (`library_not_allowed`); annotations (`readOnlyHint`,
    `destructiveHint`) match the registered tools; stdout contains only
    protocol messages; malformed or oversized arguments return protocol-level
    errors without panicking.
@@ -723,18 +837,23 @@ in Berry Workspace while later stages build on it.
    and do not mutate the library database or media.
 9. **Jobs and plans**: detached jobs survive CLI exit and MCP disconnect,
    report state/progress, cancel cooperatively and resume from checkpoints;
-   executing a stale/expired/used plan returns `plan_stale` / `plan_expired` /
-   `plan_used` and changes nothing.
+   dry-run changes no source media, destination file or business metadata
+   (only the plan record is written); executing a stale/expired/used plan
+   returns `plan_stale` / `plan_expired` / `plan_used`, and changing the
+   operation, target directory, parameters or permissions returns
+   `plan_mismatch`, all without changes.
 10. **File safety**: file-mutating commands reproduce the existing
     linked-folder, shared-sidecar and per-item-outcome safety tests, support
-    dry-run plans, take the library lock, journal and reconcile interrupted
-    operations, and never permanently delete files. `cull` selects exactly
+    dry-run plans, take the file-operation lock, journal and reconcile
+    interrupted operations, and never permanently delete files. `cull` selects exactly
     the `cull_stack_drafts` candidates (never the hero or files at/above the
     threshold) and is not a gallery-wide cull.
 11. **Identity**: `asset_id` is stable across rescans, moves and renames;
-    `content_sha256`, `relative_path`, `availability` and `storage_backend`
-    appear in file DTOs with documented nullability; duplicate detection groups
-    by hash.
+    `library_id`, `root_id`, `relative_path`, `content_sha256`,
+    `availability` and `storage_backend` appear in file DTOs with documented
+    nullability; two roots with the same relative path are distinguished by
+    `(library_id, root_id, relative_path)`; duplicate detection groups by
+    hash.
 12. **Model download** runs through the shared core implementation (the same
     code path as the desktop app), requires explicit invocation and the
     `models` permission in MCP, and is blocked in read-only mode.
@@ -759,13 +878,13 @@ implementation.
 | **Version management** | View historical versions of an asset, mark a final, compare changes. | Builds on asset relations + `asset_id`; version list/mark-final/compare commands and tools; manifests record the final version. | M7/M8 |
 | **Project file management** | Treat a multi-file project (e.g. Live2D model: `.moc3`, textures, motions, physics) as one asset. | Project asset grouping with member files; `show`/`get_file` returns members; scan must recognize project manifests; CLI/MCP operate on the project as a unit. | M8+ |
 | **IP character management** | Classify by character, costume, expression, action and art style. | Structured attributes alongside tags/smart albums; search filters and MCP tools for character taxonomy; manifests export them. | M8+ |
-| **Multi-device library** | Remap Windows, macOS and NAS paths for the same library. | Existing `storage_roots` plus library registry; `relative_path` + per-device root mapping; `availability` reflects the local mapping; MCP pinned library resolves mapped paths. | M6 |
+| **Multi-device library** | Remap Windows, macOS and NAS paths for the same library. | Existing `storage_roots` plus library registry; `(root_id, relative_path)` + per-device root mapping; `availability` reflects the local mapping; MCP pinned library resolves mapped paths. | M6 |
 | **External generation record import** | Import generation records from external JSON for images without embedded prompts. | Explicit metadata import command/tool (e.g. `metadata import <json>`), matching by file ID/asset ID/content hash; extracted metadata then searchable like embedded metadata. | M7 |
 
 Git LFS awareness and asset relations are the two priorities because they
 connect most directly to the planned private storage architecture (Git LFS /
 TrueNAS) and the visual studio workflow. The CLI/MCP contract already reserves
-`asset_id`, `content_sha256`, `relative_path`, `availability` and
+`asset_id`, `root_id`, `content_sha256`, `relative_path`, `availability` and
 `storage_backend`, and `get_related_files` is part of the M2/M7 tool surface,
 so these capabilities can land without breaking agent integrations.
 
@@ -781,16 +900,23 @@ so these capabilities can land without breaking agent integrations.
   model management, transform/export/manifest) is delivered in milestones
   M1–M6 (Section 8), not all at once.
 - **D3 Coherence and locking (new desktop-side work)**: neither
-  `PRAGMA data_version` monitoring nor a lock exists today. The desktop app
-  will use a dedicated short-lived read-only connection reading
-  `PRAGMA data_version` on focus and on a short idle timer (focus +
-  ~3 s validated by the acceptance test) to trigger its existing refresh.
-  Locks are whole-library exclusive OS locks bound to the canonicalized
-  database identity (not app-data), held for all mutating work by both
-  desktop and CLI, non-blocking by default (exit 4; `--wait <s>` optional),
-  and released by the OS on crash. Metadata writes are last-write-wins in v1
-  with no conflict detection; interrupted file operations are journaled and
-  reconciled.
+  `PRAGMA data_version` monitoring nor lock files exist today.
+  `data_version` is comparable only over time on the same connection (fresh
+  connections always report a new baseline), so the desktop app uses one
+  dedicated **long-lived read-only monitor connection**, with a fresh
+  standalone `PRAGMA data_version` statement per check (no long-lived read
+  transaction), comparing successive values on that connection; on library
+  switch, restore/replace or reconnect it reconnects, resets the baseline and
+  forces a full refresh. Checks run on focus and on a short idle timer (~3 s,
+  validated by acceptance). Concurrency is split into lanes: reads lock-free;
+  metadata writes short SQLite transactions (last-write-wins, no conflict
+  detection in v1); job status/cancel via an independent control channel;
+  inference/indexing bounded concurrency with batched commits; file-mutating
+  operations under an exclusive file-operation OS lock; migrations/restore
+  under an exclusive whole-library lock. Locks are bound to the canonicalized
+  database identity (not app-data), non-blocking by default (exit 4;
+  `--wait <s>` optional), and released by the OS on crash. Interrupted file
+  operations are journaled and reconciled.
 - **D4 Preview (revised)**: thumbnails and numbered contact sheets are in the
   first generation (M2), disabled by default behind the `preview` permission.
   MCP returns image content blocks with bounded dimensions/bytes.
@@ -827,13 +953,23 @@ so these capabilities can land without breaking agent integrations.
   read-only; `schema_upgrade_required` / `schema_too_new` instead.
 - **D14 Job lifecycle**: persisted jobs with `list/status/cancel/resume`;
   foreground default, `--detach` survives CLI exit and MCP disconnect;
-  resumability declared per job type.
-- **D15 Dry-run plans**: destructive operations produce a persisted,
-  library-bound, single-use plan with TTL; execution re-validates and returns
-  `plan_stale` on any change.
-- **D16 Asset identity**: `asset_id`, `library_id`, `relative_path`,
+  resumability declared per job type; long jobs never hold the whole-library
+  lock, cancellation uses an independent control channel, and a job records
+  its full required permission set — cancel/resume require that full set in
+  the calling session (no escalation or de-escalation through new sessions).
+- **D15 Dry-run and plans**: dry-run modifies no source media, destination
+  file or business metadata; it may write only the plan record. Destructive
+  operations produce a persisted, single-use, library-bound plan with TTL
+  bound to operation type, target directory/root IDs, parameter hash,
+  required permission set and affected items; execution re-validates all of
+  them (`plan_stale` / `plan_mismatch` / `plan_expired` / `plan_used`).
+  Overwriting an existing export/transform destination additionally requires
+  explicit `--overwrite` / `overwrite: true` and a conflict plan.
+- **D16 Asset identity**: `asset_id`, `library_id`, `root_id`, `relative_path`,
   `content_sha256`, `availability`, `storage_backend` are part of the file DTO
-  from M1; cross-device sharing arrives with the M6 manifest.
+  from M1; `(library_id, root_id, relative_path)` is the unambiguous location
+  key for cross-device mapping; cross-device sharing arrives with the M6
+  manifest.
 - **D17 Additional product capabilities**: Git LFS awareness and asset
   relations are priorities, followed by version management, project files, IP
   character management, multi-device remapping and external generation record
@@ -852,6 +988,14 @@ so these capabilities can land without breaking agent integrations.
   `tools/list`; known-but-unpermitted calls return `permission_denied` and
   `library_info` publishes granted capabilities so agents can discover what
   is allowed.
+- **D22 Combined permissions**: operations require every applicable
+  permission — move import `ingest`+`move`, auto-tag write `models`+`organize`,
+  image compare `read`+`preview`, destination overwrite `export` + explicit
+  overwrite flag + conflict plan, cancel/resume the job's full recorded
+  permission set.
+- **D23 M2 Preview release**: after M2, publish a Preview build and pass the
+  Huayuqi-library field-acceptance scenarios in Berry Workspace before M2 is
+  considered done (Section 8).
 
 ### Deferred beyond the first generation (M1–M6)
 
