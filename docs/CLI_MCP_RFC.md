@@ -1,15 +1,17 @@
 # CLI and MCP Access for AI Agents (RFC)
 
-Status: **Final draft v4 for review** — not implemented yet.
+Status: **Final draft v5 for review** — not implemented yet.
 Date: 2026-12-21
 Scope: a local command-line interface and a Model Context Protocol (MCP) server
 that let third-party AI agents (Claude Code, Codex, MCP clients, workflow
 scripts) search, inspect, organize, import, preview and process an Omera
-library. v4 incorporates the A-team review (read-only database access,
+library. v5 incorporates the A-team review (read-only database access,
 granular MCP permissions, library-scoped locks, job lifecycle, dry-run plans,
-visual preview, asset identity) and the additional Omera capability
-requirements (Git LFS awareness, asset relations and related product features,
-Section 10).
+visual preview, asset identity), the additional Omera capability requirements
+(Git LFS awareness, asset relations and related product features, Section 10),
+and the second review in `docs/CLI_MCP_RFC_REVIEW.md` (factual corrections,
+new-work labelling, CLI-specific NSFW default, lock/cull definitions and
+work-item accounting).
 
 ## 1. Problem
 
@@ -28,11 +30,12 @@ an MCP client such as Claude Desktop) cannot:
 - look at images (thumbnails, contact sheets) while selecting assets.
 
 Today the only external automation surface is the loopback capture endpoint,
-which only accepts new images from the browser extension. The 205 Tauri IPC
-commands are explicitly not network or external surfaces
-(`docs/API_CONTRACTS.md`), and the capture endpoint's security model (loopback
-only, pairing token in the OS credential store, opt-in) shows the shape a safe
-external surface should take.
+which only accepts new images from the browser extension. The registered
+Tauri IPC surface (see `docs/IPC_REFERENCE.md`; the count changes with every
+command and is not pinned here) is explicitly not a network or external
+surface (`docs/API_CONTRACTS.md`), and the capture endpoint's security model
+(loopback only, pairing token in the OS credential store, opt-in) shows the
+shape a safe external surface should take.
 
 ## 2. Goals
 
@@ -54,9 +57,9 @@ external surface should take.
    (`--json`, stable exit codes, versioned schema); agents can use it either as
    a CLI (shell tool) or through the MCP server.
 7. The MCP server is a curated facade over the same code path as the CLI; we
-   do not mirror all 205 IPC commands one-for-one. It is least-privilege by
-   default: only `read` is granted, and every other capability is an explicit
-   permission.
+   do not mirror the full IPC command list one-for-one. It is least-privilege
+   by default: only `read` is granted, and every other capability is an
+   explicit permission.
 8. It is **ready for multiple libraries and cross-device assets**: every
    command names the target library (implicitly the active one until the
    multi-library registry lands), and file DTOs carry stable asset identity
@@ -177,31 +180,57 @@ Database::open_read_write(path) -> Result<Database, DatabaseError>
   forces `open_read_only` and rejects write commands with `read_only`.
 
 The desktop app keeps `connect` semantics. Read-only mode still permits
-generating previews into the app's cache directory (Section 5.4), because that
+generating previews into the app's cache directory (Section 5.3), because that
 does not mutate the library database or media.
 
 ### 4.4 Coherence, library-scoped locks and crash recovery
 
+**Status: new desktop-side work, not existing behaviour.** The desktop app
+today has no external-commit detection and no operation lock anywhere in the
+codebase; both must be added for the CLI/MCP integration. They are tracked
+work items in M1 (lock plumbing, change monitor) and are required before any
+write tools ship in M3/M4. The CLI side alone is not sufficient.
+
 - **Writes are immediate and atomic.** CLI connections use a busy timeout and
   short transactions; the app already re-queries SQLite, so no in-memory state
   is authoritative.
-- **Desktop refresh without restart.** The app's database connection checks
-  SQLite's `PRAGMA data_version`, which changes only when a *different*
-  connection commits. On window focus and on a short idle interval (about 3 s)
-  the app compares the value and triggers its existing library refresh when it
-  changed. No schema change and no polling of file content.
-- **Locks are bound to the library, not the app-data directory.** The lock
-  identity is derived from the canonicalized database path (plus platform file
-  identity where available), not from `--data-dir`. The lock file lives in the
-  OS temp directory keyed by a hash of that identity, so two processes using
-  different `--data-dir` values against the same `omera.db` still share one
-  lock, while different libraries proceed independently. It is an OS advisory
-  file lock (released automatically if a process dies) with owner metadata
-  (pid, start time, operation) for diagnostics. A busy lock yields exit code
-  `4` (`operation_in_progress`).
-- **One coordinator for all mutating work.** Migrations, restore/recovery,
-  scans, imports, file operations, transforms/exports and background jobs take
-  the same library lock. Reads do not take it. A pending restore or migration
+- **Metadata write conflicts are last-write-wins in v1.** Tag, album, rating,
+  favorite and NSFW writes from the CLI and the desktop app are atomic single
+  transactions with no optimistic-concurrency check. If an agent bulk-rates
+  while a user edits the same file, the later commit wins without conflict
+  reporting. This is accepted for v1 and must not be treated as a bug later;
+  optimistic version checks (`*_occ` storage helpers) are a later enhancement.
+- **Desktop refresh without restart (new desktop code).** The app watches for
+  external commits using SQLite's `PRAGMA data_version`, which changes only
+  when a *different* connection commits — the app's own commits do not trigger
+  it. The subtlety: `data_version` is refreshed on a connection only when a
+  new statement/transaction starts, and in WAL mode a long-lived connection
+  with an open snapshot can keep seeing an old value, and WAL commits are only
+  visible to a fresh read transaction. The monitor therefore opens a
+  **dedicated short-lived read-only connection** for each check, reads
+  `PRAGMA data_version`, and closes it (never reuses the app's main
+  connection), so each check sees committed WAL data without waiting for a
+  checkpoint. Checks run when the window gains focus and on an idle timer
+  (initial hypothesis: about 3 s; the interval is confirmed by the acceptance
+  test, not assumed). A changed value triggers the app's existing library
+  refresh. No schema change and no file-content polling.
+- **Locks are bound to the library, not the app-data directory.** Lock
+  identity is the canonicalized database path plus platform file identity
+  where available. The lock file lives in the OS temp directory keyed by a
+  hash of that identity (for example `omera-op-<hash>.lock`), so two processes
+  using different `--data-dir` values against the same `omera.db` still share
+  one lock, while different libraries proceed independently.
+- **Lock semantics (new infrastructure).** One exclusive whole-library
+  advisory lock covers all mutating work in v1: migrations, restore/recovery,
+  scans, imports, file operations, transforms/exports and job runners. Reads
+  are lock-free. Acquisition is non-blocking by default and returns exit code
+  `4` (`operation_in_progress`) with the current owner; `--wait <seconds>`
+  waits up to that bound. The lock is an OS file lock (`flock`/`LockFileEx`)
+  so the OS releases it automatically if a process dies; owner metadata (pid,
+  process start time, operation, library) is advisory diagnostics only, and a
+  stale-looking metadata file is ignored whenever the OS lock can be acquired.
+  Every desktop mutating path must acquire the same lock before this ships.
+- **One coordinator for all mutating work.** A pending restore or migration
   marker blocks CLI writes with a clear error rather than racing recovery.
 - **Filesystem operations are not transactional.** SQLite transactions cannot
   roll back files that were already moved or trashed. Each mutating file
@@ -325,7 +354,7 @@ file paths on the command line or from stdin.
 | Command | Purpose |
 | --- | --- |
 | `info` | Library path, schema version, versions, counts, model dirs, app-running hint. |
-| `search <query…>` | The app's structured query grammar (`model:`, `rating:>=4`, `tag:`, ranges, quoted text, etc.) with filters (`--folder`, `--album`, `--tag`, `--favorite`, `--nsfw`, `--stack`) and paging (`--limit`, `--cursor` / `--offset`), sort options. Returns bounded summaries and an exact total, matching desktop results. |
+| `search <query…>` | The app's structured query grammar (`model:`, `rating:>=4`, `tag:`, ranges, quoted text, etc.) with filters (`--folder`, `--album`, `--tag`, `--favorite`, `--nsfw`, `--stack`) and paging (`--limit`, `--cursor` / `--offset`), sort options. Returns bounded summaries (`items`, `total`, `nsfw_excluded`, `next_cursor`), query semantics matching the app except for the CLI/MCP-specific NSFW default below. |
 | `show <file-id…>` | Full metadata: paths, prompt, negative prompt, model/sampler/steps/CFG/seed/size, LoRA list, format, tags, album membership, rating/favorite/NSFW, stack info, plus the asset identity fields (Section 4.8). `--raw` includes parameters/workflow. |
 | `resolve <id-or-path>` | Stable lookup both ways: ID → absolute path(s), path/name → file ID(s). |
 | `folders` / `tags` / `albums` / `models` | List with counts. `models` covers checkpoint models and installed inference models. |
@@ -337,15 +366,44 @@ file paths on the command line or from stdin.
 | `availability <id…>` | Whether each file exists locally and its storage backend. |
 | `export-manifest <ids…> --out <file>` | JSON/CSV manifest of asset identity fields for the selected files. |
 
+**CLI/MCP-specific NSFW default (differs from the desktop app).** The desktop
+app does not hide NSFW files from results: it blurs them in the gallery
+(`blur_nsfw`) and applies `is:nsfw` / `is:sfw` / `nsfw:` filters only when the
+user asks. An agent has no blur as a safety net, so the CLI and MCP apply a
+more conservative default: matching NSFW rows are **excluded** from search and
+semantic results unless the caller passes `--include-nsfw` /
+`include_nsfw: true`. This is a new CLI/MCP default, not desktop parity; the
+desktop behaviour is not changed.
+
+- Default result: `items` are non-NSFW matches only; `total` is the exact
+  count of that returned eligible set; `nsfw_excluded` is the count of matching
+  NSFW rows omitted (`total` + `nsfw_excluded` = all matches). The same
+  numbers are returned by semantic search.
+- With `include_nsfw`: `items` and `total` include matching NSFW rows (each
+  row carries `is_nsfw`), and `nsfw_excluded` is `0`.
+- An explicit NSFW filter (`--nsfw`, `nsfw:true`, `is:nsfw`) requires
+  `include_nsfw`; without it the call fails with `nsfw_opt_in_required`
+  (exit 5) rather than silently returning zero rows. `is:sfw` works in the
+  default mode.
+- `stats` and list counts report `nsfw_total` separately.
+- `show <id>` / `get_file` by ID is allowed; previews require `include_nsfw`
+  and the `preview` permission.
+
 ### 5.2 Metadata write commands (M3)
 
 | Command | Notes |
 | --- | --- |
 | `tags create/delete`, `files tag/untag` | Batch by IDs; idempotent results per item. |
 | `albums create/rename/delete`, `albums add/remove` | `--files <ids…>` or stdin list; deleting an album never deletes files. |
-| `rate <ids…> <0–10>` | Ten-point scale matching the app: 1–10 set a score, 0 clears it; values outside the range are rejected. |
+| `rate <ids…> <1–10\|0>` | Ten-point scale matching the app: 1–10 set a score; values outside 0–10 are rejected. `0` is a CLI convenience meaning "clear": storage stores `None` (`set_file_rating` accepts only `Some(1..=10)` or `None`). Note `rating:0` is not a query grammar value — see below. |
 | `favorite <ids…> on/off` | |
 | `nsfw <ids…> on/off` | |
+
+The query grammar (`search`) supports `rating:` only as 1–10 values/ranges
+(`rating:>=4`, `rating:7..10`, `rating:8`); it has no `rating:0` and no
+"unrated" predicate today. Agents must not use `rating:0` to find unrated
+files (it matches nothing useful); filtering unrated files is deferred until a
+dedicated storage predicate exists.
 
 ### 5.3 Preview and visual selection (M2)
 
@@ -367,8 +425,13 @@ the preview cache and the explicit `--out` path are written.
 | `import <paths…> --folder <id> [--copy\|--move] [--transform-spec …]` | Uses the existing managed-vault ingest rules, duplicate policy and transform handling; destructive forms use plans. |
 | `move <ids…> --to <folder-id>` | Linked-folder and shared-sidecar protection; plan required. |
 | `trash <ids…>` | OS trash only, never permanent delete; plan required. |
-| `cull [scope]` | Same rules as the app's draft culling; dry-run by default; plan required. |
+| `cull --stack <id> --min-rating <1..=10>` | Stack draft culling mirroring the app's `cull_stack_drafts`: selects draft candidates below the rating threshold via `get_stack_cull_candidate_ids` (never the hero or files at/above the threshold), applies the same trash plan and protections, and removes DB rows only after confirmed trashing. Dry-run by default; plan required. Not a gallery-wide rating cull. |
 | `recover [--dry-run]` | Reconcile an interrupted operation journal. |
+
+`cull` is specifically stack draft cleanup, not a general "trash everything
+below a rating" operation. For a custom selection, use `search` to choose IDs
+and then `trash --ids` with a plan. Stack *manipulation* (`stack`/`unstack`)
+remains deferred (D12).
 
 All file-mutating commands support `--dry-run` (preview per-item actions and
 outcomes without touching disk) and return a per-item outcome list. The desktop
@@ -386,7 +449,7 @@ sidecar regression tests.
 | `embeddings status` | Configured model, indexed/unindexed counts per model. |
 | `autotag <ids…> [--model <path-or-id>] [--threshold] [--write] [--detach]` | WD14/Danbooru predictions. Without `--write` it only reports predictions; with `--write` it adds tags using the app's mapping rules. |
 | `models list` | Installed inference models (CLIP/SigLIP variants, WD14 taggers) with paths and availability. |
-| `models download <id>` | Explicit model download reusing the app's existing download logic (progress, checksums, cancel), writing into the same model directories. Downloads never start implicitly. |
+| `models download <id>` | Explicit model download reusing the app's download logic (progress, checksums, cancel), writing into the same model directories. Downloads never start implicitly. **Named work item:** the download/verification code currently lives in `src-tauri` (`clip_download.rs`, tagger download paths); it must move into the core crates so the desktop app and CLI share one implementation, not be duplicated in the CLI. |
 
 When `--model` is omitted, commands use the app's configured model; if none is
 configured, the first installed compatible model; if none is installed, they
@@ -399,7 +462,7 @@ it with `models download` or the desktop app.
 | --- | --- |
 | `transform <ids…> --format <fmt> --out <dir> [--max-edge N] [--dry-run]` | Library batch transform using the existing transform validation/staging rules; never overwrites originals. An explicit `--out` is required. |
 | `export <ids…> --format <fmt> --out <dir> [--dry-run]` | Batch export using the existing export filename/format rules; returns per-item output paths and totals. An explicit `--out` is required. |
-| `estimate-export <id> …` | Pre-flight size/format estimate mirroring `estimate_export_file`. |
+| `estimate-export <id> …` | Pre-flight size/format estimate mirroring the IPC command `estimate_export_file`; the core function to call is `omera_scan::export::estimate_export_single_image`. |
 | `export-manifest` | See 5.1. |
 
 ### 5.7 Jobs (M4)
@@ -422,14 +485,20 @@ Errors:
 ```
 
 Exit codes: `0` success, `1` domain error, `2` usage error, `3` not found,
-`4` conflict/busy/locked/stale plan (`operation_in_progress`, `plan_stale`),
-`5` refused (`read_only`, `permission_denied`, `schema_upgrade_required`,
+`4` conflict/busy/locked/stale plan (`operation_in_progress`, `plan_stale`,
+`plan_expired`, `plan_used`), `5` refused (`read_only`, `permission_denied`,
+`library_not_allowed`, `nsfw_opt_in_required`, `schema_upgrade_required`,
 `schema_too_new`, `library_not_found`, `model_not_installed`, pending
-recovery).
+recovery). `payload_too_large` is exit `2`.
 
-Search output is bounded by default (e.g. 50 items, max 200) and includes
-`total`, `next_cursor` / `has_more`; it never dumps raw parameter blobs unless
-asked.
+**Batch and payload limits (hard caps).** Search results are bounded by
+default (50 items, max 200 per page) and include `total`, `nsfw_excluded`,
+`next_cursor` / `has_more`; they never dump raw parameter blobs unless asked.
+Every command/tool that accepts a list of IDs or paths is capped at **10,000
+items per call** (stdin counts as one call); `get_files` and manifest reads are
+capped at 100 IDs per call; contact sheets at 25 images. Over-limit requests
+fail with `payload_too_large` rather than being silently truncated; callers
+chunk and page. Argument sizes follow the same per-call bounds in MCP.
 
 ## 6. MCP server surface
 
@@ -459,8 +528,12 @@ omera-cli mcp --allow organize,export --library Huayuqi
 - `--allow` takes a comma-separated list; `read` is always implied. There is
   no implicit "write" switch: allowing `organize` never enables `move` or
   `trash`.
-- `tools/list` only advertises permitted tools (or marks unpermitted ones
-  unavailable); calling an unpermitted tool returns `permission_denied`.
+- `tools/list` returns only tools whose permission is granted (unpermitted
+  tools are not registered, so no `readOnlyHint`/`destructiveHint` mismatch
+  can arise). An agent call to a known but unpermitted tool name returns
+  `permission_denied`; `library_info` reports the granted permissions and
+  capabilities so agents can discover what the server allows. Tools that are
+  not known at all return the protocol's unknown-tool error.
 - **The library is pinned at startup and is the access boundary.** The server
   resolves `--library` / `--db` / `--data-dir` / active library once at
   startup. Tool arguments may not switch to another library in v1: a `library`
@@ -477,8 +550,12 @@ Tools are curated, not one-per-IPC. Each accepts the optional library selector
 (bound to the pinned library in v1) and returns structured JSON in a text
 content block, plus `structuredContent` when supported; preview tools also
 return MCP image content blocks. Errors map to the same codes as the CLI and
-never leak stack traces. Tools declare MCP annotations; every file-mutating
-tool defaults to `dry_run: true` and returns a plan (Section 4.6).
+never leak stack traces. Tools declare MCP annotations: read/search tools set
+`readOnlyHint: true`; file-mutating tools set `readOnlyHint: false` and
+`destructiveHint: true` where files can be moved or trashed; `dry_run` is the
+default for destructive tools, which return a plan (Section 4.6). `cull_files`
+mirrors `cull_stack_drafts` (stack id + minimum rating), not a gallery-wide
+rating cull.
 
 | Tool | Permission | Priority | Milestone |
 | --- | --- | --- | --- |
@@ -557,11 +634,15 @@ Read-only is the default; enabling more capabilities adds
   destination directory and never overwrite source media.
 - **Destructive operations use plans.** Preview freezes the exact targets;
   execution re-validates and returns `plan_stale` on any change.
-- **NSFW.** Search results carry an `nsfw` flag. By default NSFW items are
-  excluded from search, semantic and preview results unless the caller passes
-  `--include-nsfw` / `include_nsfw: true`; counts report them separately.
-  `get_file` by ID is allowed. Preview images are only returned with the
-  `preview` permission.
+- **NSFW (CLI/MCP-specific default, not desktop parity).** The desktop app
+  blurs NSFW in the gallery and applies NSFW filters only on request; it does
+  not exclude rows. The CLI/MCP default is more conservative because agents
+  have no blur: matching NSFW items are excluded from search, semantic and
+  preview results unless the caller passes `--include-nsfw` /
+  `include_nsfw: true`. Results report `nsfw_excluded` and counts report
+  `nsfw_total` separately (Section 5.1). An explicit NSFW filter requires the
+  opt-in (`nsfw_opt_in_required`). `get_file` by ID is allowed; preview images
+  require `include_nsfw` and the `preview` permission.
 - **File operations.** Linked folders, shared sidecars, read-only sources, name
   collisions and per-item outcomes follow the desktop implementation
   (`src-tauri`/`omera-scan` file-operations code and its regression tests).
@@ -586,11 +667,11 @@ in Berry Workspace while later stages build on it.
 
 | Milestone | Deliverables |
 | --- | --- |
-| **M1** | CLI crate/binary, library resolution, `open_read_only` / `open_read_write`, JSON contract and exit codes, read commands, asset identity fields reserved, migrations for asset IDs and jobs/plans/journal tables. |
+| **M1** | CLI crate/binary, library resolution, `open_read_only` / `open_read_write`, JSON contract and exit codes, read commands, asset identity fields reserved, migrations for asset IDs and jobs/plans/journal tables. **Desktop-side new work:** the `PRAGMA data_version` change monitor (dedicated short-lived read-only connection) and the shared library-lock plumbing in `omera`; neither exists today. |
 | **M2** | MCP server with permission model and pinned library, search/metadata tools, thumbnails, contact sheets, compare/duplicates, read-only boundary. Usable from Claude Code/Codex. |
-| **M3** | Tags, albums, ratings, favorites, NSFW flags (CLI + MCP `organize`). |
+| **M3** | Tags, albums, ratings, favorites, NSFW flags (CLI + MCP `organize`); desktop-side coherence and write-path lock integration landed so external writes refresh the UI. |
 | **M4** | Folder registration, scan, import, move, trash, cull, jobs lifecycle, dry-run plans, operation journal/recovery, transform, export, manifest. |
-| **M5** | Semantic search, visual similarity, embeddings indexing, WD14 auto-tagging, model list/download (`models`). |
+| **M5** | Semantic search, visual similarity, embeddings indexing, WD14 auto-tagging, model list/download (`models`). **Named work item:** move the model download/verification code out of `src-tauri` (`clip_download.rs`, tagger download paths) into core crates so desktop and CLI share one implementation. |
 | **M6** | Multi-library registry and MCP allowed-library sets, Git LFS awareness (pointer detection, `availability: remote_only`, on-demand fetch), cross-device asset identity/manifest, Windows/macOS/NAS path remapping. |
 
 ## 9. Acceptance criteria
@@ -598,45 +679,71 @@ in Berry Workspace while later stages build on it.
 1. **Read-only safety**: with `--read-only` or an MCP read tool, no command
    creates a missing database, changes `journal_mode`/`synchronous`, or runs a
    migration; an older schema returns `schema_upgrade_required`, a newer one
-   `schema_too_new`. Tests assert the database file and `user_version` are
-   unchanged after read commands.
-2. With the desktop app closed, read commands and file operations work against
-   the same library; with the desktop app open, reads work concurrently (WAL),
-   metadata writes by either side are visible within the coherence window, and
-   the library-scoped lock prevents file-operation races even when processes
-   use different `--data-dir` values.
-3. Search and filter semantics match the app for the same query on the same
-   database; semantic search, similarity, auto-tag, transform and export
-   results match the app's implementations for the same model/options.
-4. `--json` output for every command validates against the documented shape,
-   includes `schema_version`, and returns the asset identity fields; exit codes
-   are covered by tests.
-5. **MCP permissions**: the default server exposes only `read` tools; each
-   `--allow` capability unlocks exactly its tools and no more; unpermitted
-   calls return `permission_denied`; tools cannot access a library other than
-   the pinned one (`library_not_allowed`); stdout contains only protocol
-   messages; malformed or oversized arguments return protocol-level errors
-   without panicking.
-6. **Preview**: `get_thumbnail` / `get_contact_sheet` return bounded image
+   `schema_too_new`. Write-enabled commands on an older schema migrate it under
+   the library lock before serving. Tests assert the database file and
+   `user_version` are unchanged after read commands.
+2. **Coherence (executable desktop test)**: with the desktop app running in
+   the foreground, a CLI metadata write becomes visible in the UI within 5
+   seconds (or on the next focus check), and a desktop write becomes visible
+   to the CLI immediately. The monitor uses a dedicated short-lived read-only
+   connection; the test must prove the refresh path works without restarting
+   the app.
+3. With the desktop app closed, read commands and file operations work against
+   the same library. With the app open, reads run concurrently (WAL);
+   metadata writes are last-write-wins as documented; and the library-scoped
+   lock blocks conflicting file operations with exit `4` even when processes
+   use different `--data-dir` values, while a killed lock owner does not leave
+   a permanent stale lock.
+4. Search and filter semantics match the app for the same query on the same
+   database, except the documented CLI/MCP NSFW default: default `total` +
+   `nsfw_excluded` equals all matches, `include_nsfw` includes NSFW rows with
+   `nsfw_excluded = 0`, an explicit NSFW filter without opt-in returns
+   `nsfw_opt_in_required`, and the desktop app's own behavior is unchanged.
+   Semantic search, similarity, auto-tag, transform and export results match
+   the app's implementations for the same model/options.
+5. `rate 0` clears a rating to `NULL` while `rate` rejects values above 10 and
+   `rating:0` is not accepted/documented as a query value; `--json` output for
+   every command validates against the documented shape, includes
+   `schema_version`, and returns the asset identity fields; exit codes are
+   covered by tests.
+6. **Caps**: over-limit batch calls (above 10,000 items, or above per-tool
+   caps such as 100 for `get_files` / 25 for contact sheets) return
+   `payload_too_large` without partial writes; `--json` and MCP paging respect
+   the limits.
+7. **MCP permissions**: the default server exposes only `read` tools;
+   `library_info` reports granted capabilities; each `--allow` capability
+   unlocks exactly its tools and no more; unpermitted calls return
+   `permission_denied`; tools cannot access a library other than the pinned
+   one (`library_not_allowed`); annotations (`readOnlyHint`,
+   `destructiveHint`) match the registered tools; stdout contains only
+   protocol messages; malformed or oversized arguments return protocol-level
+   errors without panicking.
+8. **Preview**: `get_thumbnail` / `get_contact_sheet` return bounded image
    content and index mappings, honor NSFW gating and the `preview` permission,
    and do not mutate the library database or media.
-7. **Jobs and plans**: detached jobs survive CLI exit and MCP disconnect,
+9. **Jobs and plans**: detached jobs survive CLI exit and MCP disconnect,
    report state/progress, cancel cooperatively and resume from checkpoints;
    executing a stale/expired/used plan returns `plan_stale` / `plan_expired` /
    `plan_used` and changes nothing.
-8. **File safety**: file-mutating commands reproduce the existing
-   linked-folder, shared-sidecar and per-item-outcome safety tests, support
-   dry-run plans, take the library lock, journal and reconcile interrupted
-   operations, and never permanently delete files.
-9. **Identity**: `asset_id` is stable across rescans, moves and renames;
-   `content_sha256`, `relative_path`, `availability` and `storage_backend`
-   appear in file DTOs with documented nullability; duplicate detection groups
-   by hash.
-10. Tests run in `cargo test --workspace`, `pnpm run test:stack` is unaffected,
+10. **File safety**: file-mutating commands reproduce the existing
+    linked-folder, shared-sidecar and per-item-outcome safety tests, support
+    dry-run plans, take the library lock, journal and reconcile interrupted
+    operations, and never permanently delete files. `cull` selects exactly
+    the `cull_stack_drafts` candidates (never the hero or files at/above the
+    threshold) and is not a gallery-wide cull.
+11. **Identity**: `asset_id` is stable across rescans, moves and renames;
+    `content_sha256`, `relative_path`, `availability` and `storage_backend`
+    appear in file DTOs with documented nullability; duplicate detection groups
+    by hash.
+12. **Model download** runs through the shared core implementation (the same
+    code path as the desktop app), requires explicit invocation and the
+    `models` permission in MCP, and is blocked in read-only mode.
+13. Tests run in `cargo test --workspace`, `pnpm run test:stack` is unaffected,
     and `cargo clippy --workspace --all-targets -- -D warnings` and
     `cargo fmt --all -- --check` stay clean. Docs: this RFC updated to final,
     plus a user-facing `docs/CLI.md` (or `docs/CLI_AND_MCP.md`) and release
-    packaging notes.
+    packaging notes (including how `omera-cli` is made reachable on `PATH` or
+    referenced by absolute path in MCP client configs).
 
 ## 10. Related Omera capabilities (additional product requirements)
 
@@ -673,23 +780,37 @@ so these capabilities can land without breaking agent integrations.
   writes, preview, folders/scan/import/file ops, semantic search, auto-tagging,
   model management, transform/export/manifest) is delivered in milestones
   M1–M6 (Section 8), not all at once.
-- **D3 Coherence and locking**: desktop app detects external commits via
-  `PRAGMA data_version`; locks are bound to the canonicalized database
-  identity (not app-data); one coordinator covers migrations, recovery, scans
-  and file operations; interrupted file operations are journaled and
+- **D3 Coherence and locking (new desktop-side work)**: neither
+  `PRAGMA data_version` monitoring nor a lock exists today. The desktop app
+  will use a dedicated short-lived read-only connection reading
+  `PRAGMA data_version` on focus and on a short idle timer (focus +
+  ~3 s validated by the acceptance test) to trigger its existing refresh.
+  Locks are whole-library exclusive OS locks bound to the canonicalized
+  database identity (not app-data), held for all mutating work by both
+  desktop and CLI, non-blocking by default (exit 4; `--wait <s>` optional),
+  and released by the OS on crash. Metadata writes are last-write-wins in v1
+  with no conflict detection; interrupted file operations are journaled and
   reconciled.
 - **D4 Preview (revised)**: thumbnails and numbered contact sheets are in the
   first generation (M2), disabled by default behind the `preview` permission.
   MCP returns image content blocks with bounded dimensions/bytes.
-- **D5 NSFW default**: excluded from search, semantic and preview results
-  unless explicitly included; counts report them separately.
+- **D5 NSFW default (CLI/MCP-specific, not desktop parity)**: excluded from
+  search, semantic and preview results unless `include_nsfw` is passed;
+  `total` covers returned rows, `nsfw_excluded`/`nsfw_total` report the rest;
+  explicit NSFW filters require the opt-in. The desktop app's blur behavior is
+  unchanged.
 - **D6 MCP mode**: stdio-only in v1; least-privilege permissions (`read` by
   default; `preview`, `organize`, `ingest`, `export`, `move`, `trash`, `models`
-  are opt-in via `--allow`); the library is pinned at startup.
+  are opt-in via `--allow`); the library is pinned at startup; only permitted
+  tools are registered in `tools/list`, annotations reflect read/destructive
+  nature, and `library_info` reports granted capabilities.
 - **D7 Packaging**: separate crate/binary `omera-cli`, shipped alongside the
-  desktop release.
+  desktop release. Whether the installer adds it to `PATH` is not decided;
+  docs must state either the PATH setup or the absolute-path MCP config
+  (especially on Windows), and release notes track it.
 - **D8 Model installation**: `omera-cli models download <id>` is in scope (M5),
-  reusing the app's download logic; downloads are explicit only and require the
+  reusing the app's download logic, which is a named work item to move from
+  `src-tauri` into core crates; downloads are explicit only and require the
   `models` permission in MCP.
 - **D9 Default model**: when `--model` is omitted, use the app's configured
   model, else the first installed compatible model, else return
@@ -717,6 +838,20 @@ so these capabilities can land without breaking agent integrations.
   relations are priorities, followed by version management, project files, IP
   character management, multi-device remapping and external generation record
   import (Section 10).
+- **D18 Rating mapping**: `rate 0` is CLI convenience for clearing to `NULL`
+  (`set_file_rating` accepts `Some(1..=10)` or `None`); `rating:0` is not a
+  valid query value and no "unrated" query predicate exists yet (deferred).
+- **D19 `cull` semantics**: `cull` is stack draft culling mirroring
+  `cull_stack_drafts(stack_id, min_rating)` (hero and files at/above the
+  threshold are never selected); it is not a gallery-wide rating cull. Other
+  selections use `search` + `trash` with a plan.
+- **D20 Batch caps**: 10,000 items per command/tool call, 100 IDs for
+  `get_files`/manifest reads, 25 images per contact sheet, search pages 50 by
+  default / 200 max; over-limit requests fail with `payload_too_large`.
+- **D21 Tool registration**: v1 registers only permitted tools in
+  `tools/list`; known-but-unpermitted calls return `permission_denied` and
+  `library_info` publishes granted capabilities so agents can discover what
+  is allowed.
 
 ### Deferred beyond the first generation (M1–M6)
 
