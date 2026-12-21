@@ -409,6 +409,93 @@ pub const MIGRATIONS: &[&str] = &[
     SELECT '__omera_missing_media__', NULL, 'missing'
     WHERE NOT EXISTS (SELECT 1 FROM albums WHERE system_kind = 'missing');
     "#,
+    // v24: CLI/MCP foundation. A per-library stable identity, per-root and
+    // per-asset persistent identities (surviving rescans, renames and moves),
+    // plus the persisted tables for background jobs, dry-run execution plans
+    // and the file-operation journal. Existing rows are backfilled in place;
+    // new rows receive identities from triggers so every insert path agrees.
+    r#"
+    INSERT OR IGNORE INTO meta (key, value)
+    VALUES ('library_id', lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))));
+
+    ALTER TABLE folders ADD COLUMN root_id TEXT;
+    UPDATE folders SET root_id = lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))) WHERE root_id IS NULL;
+    CREATE UNIQUE INDEX idx_folders_root_id ON folders(root_id);
+    CREATE TRIGGER folders_assign_root_id
+    AFTER INSERT ON folders
+    FOR EACH ROW
+    WHEN NEW.root_id IS NULL
+    BEGIN
+        UPDATE folders SET root_id = lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))
+        WHERE id = NEW.id;
+    END;
+
+    ALTER TABLE files ADD COLUMN asset_id TEXT;
+    UPDATE files SET asset_id = lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))) WHERE asset_id IS NULL;
+    CREATE UNIQUE INDEX idx_files_asset_id ON files(asset_id);
+    CREATE TRIGGER files_assign_asset_id
+    AFTER INSERT ON files
+    FOR EACH ROW
+    WHEN NEW.asset_id IS NULL
+    BEGIN
+        UPDATE files SET asset_id = lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))
+        WHERE id = NEW.id;
+    END;
+
+    CREATE TABLE jobs (
+        id                   TEXT PRIMARY KEY,
+        job_type             TEXT NOT NULL,
+        state                TEXT NOT NULL DEFAULT 'queued'
+                             CHECK (state IN ('queued', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+        progress_json        TEXT,
+        checkpoint_json      TEXT,
+        required_permissions TEXT NOT NULL DEFAULT '[]',
+        owner_pid            INTEGER,
+        owner_started_at     INTEGER,
+        created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        started_at           TEXT,
+        finished_at          TEXT,
+        error                TEXT
+    ) STRICT;
+
+    CREATE INDEX idx_jobs_state ON jobs(state);
+    CREATE INDEX idx_jobs_created_at ON jobs(created_at);
+
+    CREATE TABLE operation_plans (
+        plan_id              TEXT PRIMARY KEY,
+        operation            TEXT NOT NULL,
+        library_id           TEXT,
+        target_root_ids      TEXT NOT NULL DEFAULT '[]',
+        target_dir           TEXT,
+        params_hash          TEXT NOT NULL,
+        params_json          TEXT,
+        required_permissions TEXT NOT NULL DEFAULT '[]',
+        matched              INTEGER NOT NULL,
+        affected_ids         TEXT NOT NULL,
+        items_json           TEXT NOT NULL,
+        expires_at           INTEGER NOT NULL,
+        created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        used_at              TEXT
+    ) STRICT;
+
+    CREATE INDEX idx_operation_plans_expires_at ON operation_plans(expires_at);
+
+    CREATE TABLE operation_journal (
+        id            INTEGER PRIMARY KEY,
+        operation     TEXT NOT NULL,
+        plan_id       TEXT REFERENCES operation_plans(plan_id) ON DELETE SET NULL,
+        state         TEXT NOT NULL,
+        item_index    INTEGER NOT NULL DEFAULT 0,
+        item_json     TEXT NOT NULL,
+        expected_json TEXT,
+        created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        finished_at   TEXT
+    ) STRICT;
+
+    CREATE INDEX idx_operation_journal_state ON operation_journal(state);
+    "#,
 ];
 
 /// The schema version the current code migrates databases to.
@@ -468,5 +555,70 @@ mod tests {
             .next()
             .unwrap()
             .is_none());
+    }
+}
+
+#[cfg(test)]
+mod cli_foundation_tests {
+    use super::*;
+    use crate::Database;
+    use rusqlite::Connection;
+
+    #[test]
+    fn v24_backfills_and_assigns_asset_and_root_identities() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omera.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for migration in &MIGRATIONS[..23] {
+                conn.execute_batch(migration).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 23).unwrap();
+            conn.execute_batch(
+                "INSERT INTO folders(id, path) VALUES (1, '/lib/one');
+                 INSERT INTO files(id, folder_id, path, container, size_bytes, modified_at)
+                 VALUES (10, 1, '/lib/one/a.png', 'png', 10, 20);",
+            )
+            .unwrap();
+        }
+
+        let db = Database::connect(&path).unwrap();
+        assert_eq!(db.user_version().unwrap(), LATEST_VERSION);
+        let library_id = db.meta_get("library_id").unwrap().unwrap();
+        assert_eq!(library_id.len(), 36);
+
+        let roots = db.folder_root_ids().unwrap();
+        let root_id = roots.get(&1).unwrap();
+        assert_eq!(root_id.len(), 36);
+
+        let ids = db.file_asset_identities(&[10]).unwrap();
+        let asset_id = ids[&10].asset_id.clone().unwrap();
+        assert_eq!(asset_id.len(), 36);
+        assert_eq!(ids[&10].root_id.as_deref(), Some(root_id.as_str()));
+
+        // New rows receive identities from the triggers.
+        db.connection()
+            .execute_batch(
+                "INSERT INTO folders(id, path) VALUES (2, '/lib/two');
+                 INSERT INTO files(id, folder_id, path, container, size_bytes, modified_at)
+                 VALUES (11, 2, '/lib/two/b.png', 'png', 11, 21);",
+            )
+            .unwrap();
+        let roots = db.folder_root_ids().unwrap();
+        assert_ne!(roots[&2], *root_id);
+        let ids = db.file_asset_identities(&[10, 11]).unwrap();
+        assert_ne!(ids[&10].asset_id, ids[&11].asset_id);
+        assert!(ids[&11].asset_id.is_some());
+
+        // Foundation tables exist.
+        let tables: i64 = db
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('jobs', 'operation_plans', 'operation_journal')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 3);
     }
 }

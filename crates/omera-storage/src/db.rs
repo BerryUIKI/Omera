@@ -28,6 +28,21 @@ pub struct ThumbnailCacheEntry {
     pub last_accessed_at: i64,
 }
 
+/// Identity fields the CLI/MCP layer adds to file DTOs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileAssetIdentity {
+    /// Persistent asset UUID stored on the `files` row.
+    pub asset_id: Option<String>,
+    /// Stable identifier of the registered folder root, if the file is filed.
+    pub root_id: Option<String>,
+    /// Absolute path of the registered folder root, if the file is filed.
+    pub folder_path: Option<String>,
+    /// Stored SHA-256 of the file's bytes, if known.
+    pub content_hash: Option<String>,
+    /// Missing marker timestamp, if the indexed path vanished.
+    pub missing_at: Option<String>,
+}
+
 /// Errors produced by the storage layer.
 #[derive(Debug, thiserror::Error)]
 pub enum DatabaseError {
@@ -104,6 +119,10 @@ pub enum DatabaseError {
     CorruptStoredVectorValue { file_id: i64 },
     #[error("stored embedding for file {file_id} has zero norm")]
     CorruptStoredZeroNorm { file_id: i64 },
+    #[error("library database not found at {0}")]
+    LibraryNotFound(PathBuf),
+    #[error("database schema version {found} requires an upgrade to {latest}; open it with the desktop app or a write-enabled command")]
+    SchemaUpgradeRequired { found: i64, latest: i64 },
     #[error("unsupported database schema version {found}, latest supported is {latest}")]
     UnsupportedSchema { found: i64, latest: i64 },
     #[error("migration to schema version {0} left dangling foreign-key references")]
@@ -283,6 +302,76 @@ impl Database {
     /// Open an in-memory database, primarily for tests.
     pub fn connect_in_memory() -> Result<Self, DatabaseError> {
         Self::init(Connection::open_in_memory()?, None)
+    }
+
+    /// Open an existing library **read-only** without creating, migrating or
+    /// changing persistent pragmas.
+    ///
+    /// Uses `SQLITE_OPEN_READ_ONLY` and `PRAGMA query_only = ON`; only
+    /// connection-local settings are applied. A missing file is
+    /// [`DatabaseError::LibraryNotFound`], an older schema is
+    /// [`DatabaseError::SchemaUpgradeRequired`] and a newer one is
+    /// [`DatabaseError::UnsupportedSchema`].
+    pub fn open_read_only(path: &Path) -> Result<Self, DatabaseError> {
+        if !path.is_file() {
+            return Err(DatabaseError::LibraryNotFound(path.to_path_buf()));
+        }
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|source| DatabaseError::Open {
+            path: path.to_path_buf(),
+            source,
+        })?;
+
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version < LATEST_VERSION {
+            return Err(DatabaseError::SchemaUpgradeRequired {
+                found: version,
+                latest: LATEST_VERSION,
+            });
+        }
+        if version > LATEST_VERSION {
+            return Err(DatabaseError::UnsupportedSchema {
+                found: version,
+                latest: LATEST_VERSION,
+            });
+        }
+
+        // Connection-local only; never touch journal_mode/synchronous or any
+        // other persistent setting on a read-only connection.
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "cache_size", -16000)?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "busy_timeout", 5000)?;
+        conn.pragma_update(None, "query_only", "ON")?;
+
+        Ok(Self {
+            conn,
+            path: Some(path.to_path_buf()),
+        })
+    }
+
+    /// Open an **existing** library for writing and apply pending migrations.
+    ///
+    /// Unlike [`Database::connect`], this never creates a missing database
+    /// file; a missing path is [`DatabaseError::LibraryNotFound`]. A newer
+    /// schema is rejected before any mutation.
+    pub fn open_read_write(path: &Path) -> Result<Self, DatabaseError> {
+        if !path.is_file() {
+            return Err(DatabaseError::LibraryNotFound(path.to_path_buf()));
+        }
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|source| DatabaseError::Open {
+            path: path.to_path_buf(),
+            source,
+        })?;
+
+        Self::init(conn, Some(path.to_path_buf()))
     }
 
     fn init(conn: Connection, path: Option<PathBuf>) -> Result<Self, DatabaseError> {
@@ -534,6 +623,57 @@ impl Database {
         let rows = stmt.query_map([], Self::map_folder)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(Into::into)
+    }
+
+    /// Stable root identifiers keyed by folder id.
+    pub fn folder_root_ids(&self) -> Result<HashMap<i64, String>, DatabaseError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT id, root_id FROM folders WHERE root_id IS NOT NULL")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut roots = HashMap::new();
+        for row in rows {
+            let (id, root_id) = row?;
+            roots.insert(id, root_id);
+        }
+        Ok(roots)
+    }
+
+    /// Identity fields for the given file ids. Unknown ids are simply absent.
+    pub fn file_asset_identities(
+        &self,
+        ids: &[i64],
+    ) -> Result<HashMap<i64, FileAssetIdentity>, DatabaseError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let placeholders = vec!["?"; ids.len()].join(",");
+        let sql = format!(
+            "SELECT f.id, f.asset_id, fo.root_id, fo.path, f.content_hash, f.missing_at
+             FROM files f LEFT JOIN folders fo ON fo.id = f.folder_id
+             WHERE f.id IN ({placeholders})"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                FileAssetIdentity {
+                    asset_id: row.get(1)?,
+                    root_id: row.get(2)?,
+                    folder_path: row.get(3)?,
+                    content_hash: row.get(4)?,
+                    missing_at: row.get(5)?,
+                },
+            ))
+        })?;
+        let mut identities = HashMap::new();
+        for row in rows {
+            let (id, identity) = row?;
+            identities.insert(id, identity);
+        }
+        Ok(identities)
     }
 
     /// Insert a folder at an explicit place in the materialized tree.
@@ -8597,5 +8737,129 @@ mod tests {
             reloaded4.metadata.as_ref().unwrap().prompt.as_deref(),
             Some("masterpiece, best quality")
         );
+    }
+}
+
+#[cfg(test)]
+mod open_mode_tests {
+    use super::*;
+    use crate::migrations::{LATEST_VERSION, MIGRATIONS};
+    use rusqlite::Connection;
+
+    fn old_database(path: &Path, migrations: usize, journal_mode: &str) {
+        let conn = Connection::open(path).unwrap();
+        conn.pragma_update(None, "journal_mode", journal_mode)
+            .unwrap();
+        for migration in &MIGRATIONS[..migrations] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.pragma_update(None, "user_version", migrations as i64)
+            .unwrap();
+    }
+
+    #[test]
+    fn read_only_never_creates_a_missing_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.db");
+        let error = Database::open_read_only(&path).err().unwrap();
+        assert!(matches!(error, DatabaseError::LibraryNotFound(_)));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn read_only_rejects_writes_and_keeps_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omera.db");
+        {
+            let db = Database::connect(&path).unwrap();
+            db.meta_set("fixture", "preserved").unwrap();
+        }
+        let db = Database::open_read_only(&path).unwrap();
+        assert_eq!(db.user_version().unwrap(), LATEST_VERSION);
+        assert_eq!(
+            db.meta_get("fixture").unwrap().as_deref(),
+            Some("preserved")
+        );
+        let write = db.meta_set("fixture", "changed");
+        assert!(write.is_err());
+        let query_only: i64 = db
+            .connection()
+            .pragma_query_value(None, "query_only", |row| row.get(0))
+            .unwrap();
+        assert_eq!(query_only, 1);
+        assert_eq!(
+            db.meta_get("fixture").unwrap().as_deref(),
+            Some("preserved")
+        );
+    }
+
+    #[test]
+    fn read_only_rejects_older_and_newer_schemas_without_modifying_them() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let old_path = dir.path().join("old.db");
+        old_database(&old_path, 12, "DELETE");
+        let error = Database::open_read_only(&old_path).err().unwrap();
+        assert!(matches!(
+            error,
+            DatabaseError::SchemaUpgradeRequired { found: 12, latest } if latest == LATEST_VERSION
+        ));
+        let conn = Connection::open(&old_path).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 12);
+        let journal: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal.to_ascii_lowercase(), "delete");
+
+        let new_path = dir.path().join("new.db");
+        {
+            let conn = Connection::open(&new_path).unwrap();
+            conn.pragma_update(None, "user_version", LATEST_VERSION + 1)
+                .unwrap();
+        }
+        let error = Database::open_read_only(&new_path).err().unwrap();
+        assert!(matches!(
+            error,
+            DatabaseError::UnsupportedSchema { found, latest }
+                if found == LATEST_VERSION + 1 && latest == LATEST_VERSION
+        ));
+        let conn = Connection::open(&new_path).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, LATEST_VERSION + 1);
+    }
+
+    #[test]
+    fn read_only_preserves_existing_journal_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("delete-mode.db");
+        old_database(&path, MIGRATIONS.len(), "DELETE");
+        let db = Database::open_read_only(&path).unwrap();
+        let journal: String = db
+            .connection()
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal.to_ascii_lowercase(), "delete");
+    }
+
+    #[test]
+    fn read_write_requires_existing_database_and_migrates() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.db");
+        assert!(matches!(
+            Database::open_read_write(&missing).err().unwrap(),
+            DatabaseError::LibraryNotFound(_)
+        ));
+        assert!(!missing.exists());
+
+        let old_path = dir.path().join("old.db");
+        old_database(&old_path, 12, "DELETE");
+        let db = Database::open_read_write(&old_path).unwrap();
+        assert_eq!(db.user_version().unwrap(), LATEST_VERSION);
+        assert!(db.meta_get("library_id").unwrap().is_some());
     }
 }
