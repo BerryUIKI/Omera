@@ -7,6 +7,11 @@ use omera_domain::{FileSortField, PageCursor, SortDirection};
 
 use crate::error::CliError;
 use crate::permissions::{parse_allow_values, Permission};
+use crate::preview::{
+    validate_contact_sheet_columns, validate_contact_sheet_edge, validate_thumbnail_edge,
+    DEFAULT_CONTACT_SHEET_COLUMNS, DEFAULT_CONTACT_SHEET_EDGE, DEFAULT_THUMBNAIL_EDGE,
+    MAX_CONTACT_SHEET_IMAGES,
+};
 
 pub const DEFAULT_LIMIT: usize = 50;
 pub const MAX_LIMIT: usize = 200;
@@ -37,7 +42,26 @@ pub enum Command {
     Models,
     Stats(StatsArgs),
     LibrariesList,
+    Thumbnail(ThumbnailArgs),
+    ContactSheet(ContactSheetArgs),
     Mcp(McpArgs),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThumbnailArgs {
+    pub file_id: i64,
+    pub out: PathBuf,
+    pub max_edge: u32,
+    pub include_nsfw: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContactSheetArgs {
+    pub ids: Vec<i64>,
+    pub out: PathBuf,
+    pub columns: usize,
+    pub max_edge: u32,
+    pub include_nsfw: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +195,8 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
             }
         }
         "mcp" => Command::Mcp(parse_mcp(command_args)?),
+        "thumbnail" => Command::Thumbnail(parse_thumbnail(command_args)?),
+        "contact-sheet" => Command::ContactSheet(parse_contact_sheet(command_args)?),
         "help" => Command::Help,
         unknown => {
             return Err(CliError::usage(format!(
@@ -392,6 +418,138 @@ fn parse_stats(args: &[String]) -> Result<StatsArgs, CliError> {
     Ok(StatsArgs { limit })
 }
 
+fn parse_edge_value(raw: &str, flag: &str) -> Result<u32, CliError> {
+    raw.parse::<u32>()
+        .map_err(|_| CliError::usage(format!("{flag} expects a positive integer, got '{raw}'")))
+}
+
+fn take_value<'a>(args: &'a [String], index: &mut usize, flag: &str) -> Result<&'a str, CliError> {
+    *index += 1;
+    args.get(*index)
+        .map(String::as_str)
+        .ok_or_else(|| CliError::usage(format!("{flag} requires a value")))
+}
+
+fn parse_thumbnail(args: &[String]) -> Result<ThumbnailArgs, CliError> {
+    let mut file_id = None;
+    let mut out = None;
+    let mut max_edge = DEFAULT_THUMBNAIL_EDGE;
+    let mut include_nsfw = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "--out" => out = Some(PathBuf::from(take_value(args, &mut index, "--out")?)),
+            "--max-edge" => {
+                max_edge =
+                    parse_edge_value(take_value(args, &mut index, "--max-edge")?, "--max-edge")?
+            }
+            "--include-nsfw" => include_nsfw = true,
+            other if other.starts_with("--out=") => {
+                out = Some(PathBuf::from(&other["--out=".len()..]))
+            }
+            other if other.starts_with("--max-edge=") => {
+                max_edge = parse_edge_value(&other["--max-edge=".len()..], "--max-edge")?
+            }
+            other if other.starts_with("--") => {
+                return Err(CliError::usage(format!(
+                    "unknown option '{other}' for thumbnail"
+                )));
+            }
+            other => {
+                if file_id.is_some() {
+                    return Err(CliError::usage("thumbnail accepts exactly one file id"));
+                }
+                file_id = Some(parse_id(other, "thumbnail")?);
+            }
+        }
+        index += 1;
+    }
+    let file_id = file_id.ok_or_else(|| CliError::usage("thumbnail requires a file id"))?;
+    let out = out.ok_or_else(|| CliError::usage("thumbnail requires --out <path>"))?;
+    if out.as_os_str().is_empty() {
+        return Err(CliError::usage("--out requires a non-empty path"));
+    }
+    let max_edge = validate_thumbnail_edge(max_edge)?;
+    Ok(ThumbnailArgs {
+        file_id,
+        out,
+        max_edge,
+        include_nsfw,
+    })
+}
+
+fn parse_contact_sheet(args: &[String]) -> Result<ContactSheetArgs, CliError> {
+    let mut ids = Vec::new();
+    let mut out = None;
+    let mut columns = DEFAULT_CONTACT_SHEET_COLUMNS;
+    let mut max_edge = DEFAULT_CONTACT_SHEET_EDGE;
+    let mut include_nsfw = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "--out" => out = Some(PathBuf::from(take_value(args, &mut index, "--out")?)),
+            "--columns" => {
+                let raw = take_value(args, &mut index, "--columns")?;
+                columns = raw.parse::<usize>().map_err(|_| {
+                    CliError::usage(format!("--columns expects a positive integer, got '{raw}'"))
+                })?;
+                columns = validate_contact_sheet_columns(columns)?;
+            }
+            "--max-edge" => {
+                max_edge =
+                    parse_edge_value(take_value(args, &mut index, "--max-edge")?, "--max-edge")?
+            }
+            "--include-nsfw" => include_nsfw = true,
+            other if other.starts_with("--out=") => {
+                out = Some(PathBuf::from(&other["--out=".len()..]))
+            }
+            other if other.starts_with("--columns=") => {
+                let raw = &other["--columns=".len()..];
+                columns = raw.parse::<usize>().map_err(|_| {
+                    CliError::usage(format!("--columns expects a positive integer, got '{raw}'"))
+                })?;
+                columns = validate_contact_sheet_columns(columns)?;
+            }
+            other if other.starts_with("--max-edge=") => {
+                max_edge = parse_edge_value(&other["--max-edge=".len()..], "--max-edge")?
+            }
+            other if other.starts_with("--") => {
+                return Err(CliError::usage(format!(
+                    "unknown option '{other}' for contact-sheet"
+                )));
+            }
+            other => {
+                ids.push(parse_id(other, "contact-sheet")?);
+                if ids.len() > MAX_CONTACT_SHEET_IMAGES {
+                    return Err(CliError::payload_too_large(format!(
+                        "contact sheets accept at most {MAX_CONTACT_SHEET_IMAGES} images per call"
+                    )));
+                }
+            }
+        }
+        index += 1;
+    }
+    if ids.is_empty() {
+        return Err(CliError::usage(
+            "contact-sheet requires at least one file id",
+        ));
+    }
+    let out = out.ok_or_else(|| CliError::usage("contact-sheet requires --out <path>"))?;
+    if out.as_os_str().is_empty() {
+        return Err(CliError::usage("--out requires a non-empty path"));
+    }
+    let max_edge = validate_contact_sheet_edge(max_edge)?;
+    Ok(ContactSheetArgs {
+        ids,
+        out,
+        columns,
+        max_edge,
+        include_nsfw,
+    })
+}
+
 fn parse_mcp(args: &[String]) -> Result<McpArgs, CliError> {
     let mut allow_values = Vec::new();
     let mut index = 0;
@@ -431,6 +589,10 @@ COMMANDS:
     models                  List checkpoint models and installed inference models
     stats [--limit N]       Library counts and prompt insights
     libraries list          List resolvable libraries
+    thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]
+                            Render a bounded thumbnail (default/max edge 512 px)
+    contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]
+                            Render a numbered contact sheet (default 4 columns, max 25 images)
     mcp [--allow <LIST>]    Run a local stdio MCP server (read-only by default)
 
 SEARCH OPTIONS:

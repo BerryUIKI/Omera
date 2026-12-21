@@ -254,6 +254,37 @@ fn emit_human(command: &Command, data: &Value) {
                 }
             }
         }
+        Command::Thumbnail(_) => {
+            println!(
+                "{}\t{}x{}\t{} bytes\t{}",
+                data.get("out").and_then(Value::as_str).unwrap_or(""),
+                data.get("width").and_then(Value::as_u64).unwrap_or(0),
+                data.get("height").and_then(Value::as_u64).unwrap_or(0),
+                data.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+                data.get("mime_type").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+        Command::ContactSheet(_) => {
+            println!(
+                "{}\t{}x{}\t{} bytes\t{}x{} grid",
+                data.get("out").and_then(Value::as_str).unwrap_or(""),
+                data.get("width").and_then(Value::as_u64).unwrap_or(0),
+                data.get("height").and_then(Value::as_u64).unwrap_or(0),
+                data.get("bytes").and_then(Value::as_u64).unwrap_or(0),
+                data.get("columns").and_then(Value::as_u64).unwrap_or(0),
+                data.get("rows").and_then(Value::as_u64).unwrap_or(0)
+            );
+            if let Some(items) = data.get("items").and_then(Value::as_array) {
+                for item in items {
+                    println!(
+                        "{}\t{}\t{}",
+                        item.get("index").and_then(Value::as_u64).unwrap_or(0),
+                        item.get("file_id").and_then(Value::as_i64).unwrap_or(0),
+                        item.get("label").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+            }
+        }
         _ => {
             println!("{}", serde_json::to_string_pretty(data).unwrap_or_default());
         }
