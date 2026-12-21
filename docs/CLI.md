@@ -1,12 +1,14 @@
-# Omera CLI (M1 read-only foundation)
+# Omera CLI and MCP (M1 read-only + M2 MCP server)
 
-`omera-cli` is a local command-line front-end for an Omera library. It opens
-`omera.db` directly through `omera-storage`; the desktop app does not need to
-be running. This is the M1 delivery of the
-[CLI/MCP RFC](CLI_MCP_RFC.md) ([#501](https://github.com/BerryUIKI/Omera/issues/501)):
-read-only commands and the shared storage foundation. MCP tools, previews,
-writes, jobs and file operations follow in later milestones
-([#505](https://github.com/BerryUIKI/Omera/issues/505) onward).
+`omera-cli` is a local command-line and stdio MCP front-end for an Omera
+library. It opens `omera.db` directly through `omera-storage`; the desktop app
+does not need to be running. M1 delivered the read-only CLI commands and shared
+storage foundation; M2 adds the stdio MCP server with granular permissions,
+library pinning and read/search tools. This implements the
+[CLI/MCP RFC](CLI_MCP_RFC.md) ([#501](https://github.com/BerryUIKI/Omera/issues/501)).
+Preview image tools, writes, jobs and file operations follow in later
+milestones ([#506](https://github.com/BerryUIKI/Omera/issues/506),
+[#507](https://github.com/BerryUIKI/Omera/issues/507) onward).
 
 ## Build and run
 
@@ -53,9 +55,113 @@ write-enabled CLI command applies pending migrations.
 | `models` | Checkpoint model statistics and installed inference-model directories. |
 | `stats [--limit N]` | Library counts, missing-media count and prompt insights. |
 | `libraries list` | Resolvable libraries (active/default until the M6 registry). |
+| `mcp [--allow <LIST>]` | Run the local stdio MCP server (read-only by default; see below). |
 
 Global options: `--json`, `--compact`, `--quiet`, `--read-only`, `--db`,
 `--data-dir`, `--library`, `-h/--help`, `-V/--version`.
+
+## MCP server (M2)
+
+```bash
+omera-cli mcp
+omera-cli --library active mcp
+omera-cli mcp --allow preview,organize --library Huayuqi
+```
+
+`omera-cli mcp` speaks newline-delimited JSON-RPC 2.0 / MCP over stdio. It
+opens no network listener. stdout carries only protocol messages; diagnostics
+and startup failures go to stderr with the CLI exit codes. It supports
+`initialize` (protocol versions `2025-06-18`, `2025-03-26`, `2024-11-05`),
+`ping`, `tools/list`, `tools/call`, notifications and structured tool errors.
+
+Example client configuration (MCP clients that launch stdio servers):
+
+```json
+{
+  "mcpServers": {
+    "omera": {
+      "command": "omera-cli",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Enable additional capabilities by extending `args`, e.g.
+`["mcp", "--allow", "organize,export", "--library", "Huayuqi"]`.
+
+### Permissions
+
+MCP is least-privilege by default: only `read` is granted. `--allow` takes a
+comma-separated list, may be repeated, and `read` is always implied. There is
+no blanket write switch; capabilities are independent:
+
+| Permission | Capabilities in the RFC |
+| --- | --- |
+| `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files. |
+| `preview` | Thumbnails and contact sheets (image content); image-returning compare (M2 Preview, #506). |
+| `organize` | Tags, albums, ratings, favorites, NSFW flags (M3). |
+| `ingest` | Add folder, scan, copy import; move-import also needs `move` (M4). |
+| `export` | Transform, export, export manifest; overwrite also needs explicit opt-in and a plan (M4). |
+| `move` | Move files; `import --move` also needs `ingest` (M4). |
+| `trash` | Trash files and cull (M4). |
+| `models` | Model downloads, embedding indexing, auto-tag inference; writing tags also needs `organize` (M5). |
+
+Combined operations require every applicable permission (`ingest` + `move`
+for move-import, `models` + `organize` for auto-tag writes, `read` +
+`preview` for image compare); a single permission never implies another.
+`--read-only` restricts the MCP session to `read` even if `--allow` also
+lists other permissions. `tools/list` exposes only permitted, implemented
+tools; calling a known tool without its permission returns a tool error with
+code `permission_denied`; unknown tool names return JSON-RPC invalid-params
+(`-32602`).
+
+### Library pinning
+
+The server resolves `--library` / `--db` / `--data-dir` / active library once
+at startup and pins that library for the session. Every tool accepts an
+optional `library` argument, but it is accepted only when it names the pinned
+library (`active`, `default` or its `library_id`); any other library returns a
+tool error with code `library_not_allowed`. Serving multiple libraries is
+planned for M6.
+
+### M2 tools
+
+All M2 tools are read-only (`readOnlyHint: true`, `destructiveHint: false`).
+Each takes the optional `library` selector and returns structured JSON both as
+a text content block and as `structuredContent`.
+
+- `library_info` — library path/schema/counts plus `granted_permissions`,
+  `allowed_tools` and `library_pinned`.
+- `library_stats` — counts, missing count and prompt insights (`limit` 1–100).
+- `list_folders`, `list_tags`, `list_albums`, `list_models`.
+- `search_files` — structured query plus `folder_id`, `album_id`, `tag`,
+  `favorite`, `nsfw`, `include_nsfw`, `stack_id`, `limit` (default 50, max
+  200), `offset`, `cursor`, `sort`, `direction`. NSFW items are excluded by
+  default (`nsfw_excluded` reports omitted matches); an explicit `nsfw: true`
+  without `include_nsfw: true` returns `nsfw_opt_in_required`.
+- `get_file` — one file with identity fields (`raw: true` includes raw
+  parameters/workflow).
+- `get_files` — bounded batch of 1–100 file ids.
+- `resolve_path` — resolve a file id, exact path, or path/name query.
+- `find_duplicates` — groups present files by `content_sha256`, reports files
+  without a hash separately (`unhashed_file_ids`, `unhashed_count`), and
+  honors `include_nsfw`. Groups are bounded (`limit` default 50, max 200;
+  max 100 files listed per group; max 100 unhashed ids).
+- `compare_files` — compare 2–10 files, returning `differences`,
+  `equal_fields` and `all_equal` over attributes and flattened metadata
+  (`content_sha256`, `container`, `size_bytes`, `rating`, `is_favorite`,
+  `is_nsfw` and `metadata.*`). Parameters are compared by default; `raw`
+  metadata is included with `include_raw: true`.
+- `get_related_files` — stack members for a file in stack order, honoring
+  `include_nsfw` and reporting `nsfw_excluded` and `truncated`.
+
+Malformed or oversized tool arguments return JSON-RPC invalid-params
+(`-32602`) without terminating the server. Domain errors map to the CLI error
+codes inside a tool result with `isError: true`. Previews/contact sheets
+(`get_thumbnail`, `get_contact_sheet`) arrive with M2 Preview
+([#506](https://github.com/BerryUIKI/Omera/issues/506)); write tools arrive in
+their milestones with the same permission checks.
 
 ## JSON output contract
 
@@ -108,10 +214,12 @@ File objects returned by `search`, `show` and `resolve` include:
 `(library_id, root_id, relative_path)` is the unambiguous location key when a
 library has several roots.
 
-## Known M1 limitations
+## Known limitations
 
-- Only read commands; writes, jobs, plans, MCP (stdio), previews and file
-  operations are delivered in M2–M4.
+- M2 provides read/search MCP tools only; preview image content, writes, jobs,
+  plans and file operations are delivered in M2 Preview and M3–M4.
+- MCP serves a single pinned library per process; the allowed-library set and
+  multi-library registry arrive in M6.
 - The schema foundation for jobs, operation plans and the operation journal is
   migrated in v24 but not yet used by commands.
 - The `app_running_hint` is a best-effort process-name check and may be `null`

@@ -1,10 +1,12 @@
 //! Minimal, dependency-free argument parsing for the M1 command set.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use omera_domain::{FileSortField, PageCursor, SortDirection};
 
 use crate::error::CliError;
+use crate::permissions::{parse_allow_values, Permission};
 
 pub const DEFAULT_LIMIT: usize = 50;
 pub const MAX_LIMIT: usize = 200;
@@ -35,6 +37,12 @@ pub enum Command {
     Models,
     Stats(StatsArgs),
     LibrariesList,
+    Mcp(McpArgs),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpArgs {
+    pub requested_permissions: BTreeSet<Permission>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +170,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
                 return Err(CliError::usage("usage: omera-cli libraries list"));
             }
         }
+        "mcp" => Command::Mcp(parse_mcp(command_args)?),
         "help" => Command::Help,
         unknown => {
             return Err(CliError::usage(format!(
@@ -383,8 +392,30 @@ fn parse_stats(args: &[String]) -> Result<StatsArgs, CliError> {
     Ok(StatsArgs { limit })
 }
 
+fn parse_mcp(args: &[String]) -> Result<McpArgs, CliError> {
+    let mut allow_values = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if arg == "--allow" {
+            allow_values.push(value_after(args, &mut index, "--allow")?);
+        } else if let Some(value) = arg.strip_prefix("--allow=") {
+            allow_values.push(value.to_string());
+        } else {
+            return Err(CliError::usage(format!(
+                "unknown argument '{arg}' for mcp; only --allow is supported"
+            )));
+        }
+        index += 1;
+    }
+    let requested_permissions = parse_allow_values(&allow_values)?;
+    Ok(McpArgs {
+        requested_permissions,
+    })
+}
+
 pub const HELP_TEXT: &str = "\
-omera-cli — local CLI access to an Omera library
+omera-cli — local CLI and MCP access to an Omera library
 
 USAGE:
     omera-cli [GLOBAL OPTIONS] <COMMAND> [ARGS]
@@ -400,12 +431,17 @@ COMMANDS:
     models                  List checkpoint models and installed inference models
     stats [--limit N]       Library counts and prompt insights
     libraries list          List resolvable libraries
+    mcp [--allow <LIST>]    Run a local stdio MCP server (read-only by default)
 
 SEARCH OPTIONS:
     --folder <ID>  --album <ID>  --tag <ID|NAME>  --favorite
     --nsfw  --sfw  --include-nsfw  --stack <ID>
     --limit <N> (default 50, max 200)  --offset <N>
     --cursor <JSON>  --sort <FIELD>  --direction <asc|desc>
+
+MCP OPTIONS:
+    --allow <LIST>          Comma-separated opt-in permissions: preview, organize,
+                            ingest, export, move, trash, models (read is always on)
 
 GLOBAL OPTIONS:
     --json                  Print the versioned JSON envelope
