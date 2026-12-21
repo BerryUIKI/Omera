@@ -1,0 +1,1589 @@
+//! Local stdio MCP server (`omera-cli mcp`).
+//!
+//! Speaks newline-delimited JSON-RPC 2.0 on stdout and writes diagnostics only
+//! to stderr. The library resolved at startup is pinned for the whole session;
+//! only explicitly permitted tools are listed and callable.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::{self, BufRead, Write};
+
+use omera_domain::{FileSortField, ImageFile, PageCursor, SortDirection};
+use omera_storage::{Database, DatabaseError};
+use serde_json::{json, Map, Value};
+
+use crate::args::{
+    Command, GlobalOptions, McpArgs, ResolveArgs, SearchArgs, ShowArgs, StatsArgs, DEFAULT_LIMIT,
+    MAX_LIMIT,
+};
+use crate::commands;
+use crate::error::CliError;
+use crate::library::{library_id, resolve};
+use crate::permissions::{missing_permissions_text, Permission, PermissionSet};
+
+pub const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
+pub const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+
+const MAX_GET_FILES: usize = 100;
+const MAX_COMPARE_FILES: usize = 10;
+const MAX_DUPLICATE_GROUP_FILES: usize = 100;
+const MAX_UNHASHED_IDS: usize = 100;
+
+const JSONRPC_PARSE_ERROR: i64 = -32700;
+const JSONRPC_INVALID_REQUEST: i64 = -32600;
+const JSONRPC_METHOD_NOT_FOUND: i64 = -32601;
+const JSONRPC_INVALID_PARAMS: i64 = -32602;
+
+type ToolHandler = fn(&ServerState, &ToolArgs) -> Result<Value, ToolError>;
+type ConditionalPermissionFn = fn(&ToolArgs) -> Result<Vec<Permission>, ToolError>;
+
+#[derive(Debug)]
+enum ToolError {
+    InvalidParams(String),
+    Domain(CliError),
+}
+
+impl From<CliError> for ToolError {
+    fn from(error: CliError) -> Self {
+        ToolError::Domain(error)
+    }
+}
+
+impl From<DatabaseError> for ToolError {
+    fn from(error: DatabaseError) -> Self {
+        ToolError::Domain(error.into())
+    }
+}
+
+struct ProtocolError {
+    code: i64,
+    message: String,
+}
+
+impl ProtocolError {
+    fn invalid_params(message: impl Into<String>) -> Self {
+        Self {
+            code: JSONRPC_INVALID_PARAMS,
+            message: message.into(),
+        }
+    }
+}
+
+enum CallError {
+    Protocol(ProtocolError),
+    Tool(CliError),
+}
+
+impl From<ToolError> for CallError {
+    fn from(error: ToolError) -> Self {
+        match error {
+            ToolError::InvalidParams(message) => {
+                CallError::Protocol(ProtocolError::invalid_params(message))
+            }
+            ToolError::Domain(error) => CallError::Tool(error),
+        }
+    }
+}
+
+struct ToolSpec {
+    name: &'static str,
+    description: &'static str,
+    base_permissions: &'static [Permission],
+    conditional_permissions: Option<ConditionalPermissionFn>,
+    read_only: bool,
+    destructive: bool,
+    input_schema: fn() -> Value,
+    handler: ToolHandler,
+}
+
+impl ToolSpec {
+    fn annotation_json(&self) -> Value {
+        json!({
+            "readOnlyHint": self.read_only,
+            "destructiveHint": self.destructive,
+        })
+    }
+
+    fn definition_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "description": self.description,
+            "inputSchema": (self.input_schema)(),
+            "annotations": self.annotation_json(),
+        })
+    }
+}
+
+struct ServerState {
+    global: GlobalOptions,
+    library_id: String,
+    permissions: PermissionSet,
+}
+
+impl ServerState {
+    fn start(global: &GlobalOptions, mcp_args: &McpArgs) -> Result<Self, CliError> {
+        let resolved = resolve(global)?;
+        let db = resolved.open_read_only()?;
+        let pinned_library_id = library_id(&db);
+        drop(db);
+
+        let mut pinned_global = global.clone();
+        pinned_global.library = Some(pinned_library_id.clone());
+        pinned_global.json = false;
+        pinned_global.quiet = true;
+
+        let permissions = if global.read_only {
+            PermissionSet::read_only()
+        } else {
+            PermissionSet::from_requested(&mcp_args.requested_permissions)
+        };
+
+        Ok(Self {
+            global: pinned_global,
+            library_id: pinned_library_id,
+            permissions,
+        })
+    }
+
+    fn open_pinned_db(&self) -> Result<Database, CliError> {
+        let resolved = resolve(&self.global)?;
+        let db = resolved.open_read_only()?;
+        let current = library_id(&db);
+        if current != self.library_id {
+            return Err(CliError::refused(
+                "library_not_allowed",
+                format!(
+                    "the pinned library '{}' changed in {} (now '{}'); restart the MCP server",
+                    self.library_id,
+                    resolved.db_path.display(),
+                    current
+                ),
+            ));
+        }
+        Ok(db)
+    }
+
+    fn allowed_tools(&self) -> Vec<&'static str> {
+        TOOLS
+            .iter()
+            .filter(|spec| self.permissions.allows_all(spec.base_permissions))
+            .map(|spec| spec.name)
+            .collect()
+    }
+
+    fn serve<R: BufRead, W: Write>(&self, input: &mut R, output: &mut W) -> io::Result<()> {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = input.read_line(&mut line)?;
+            if read == 0 {
+                break;
+            }
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Some(response) = self.handle_line(line.trim()) {
+                let serialized = serde_json::to_string(&response)
+                    .map_err(|error| io::Error::other(error.to_string()))?;
+                output.write_all(serialized.as_bytes())?;
+                output.write_all(b"\n")?;
+                output.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn handle_line(&self, line: &str) -> Option<Value> {
+        let message = match serde_json::from_str::<Value>(line) {
+            Ok(message) => message,
+            Err(error) => {
+                return Some(error_response(
+                    Value::Null,
+                    JSONRPC_PARSE_ERROR,
+                    format!("Parse error: {error}"),
+                ))
+            }
+        };
+        self.handle_message(message, TOOLS)
+    }
+
+    fn handle_message(&self, message: Value, registry: &[ToolSpec]) -> Option<Value> {
+        let Some(object) = message.as_object() else {
+            return Some(error_response(
+                Value::Null,
+                JSONRPC_INVALID_REQUEST,
+                "Invalid Request: expected a JSON object",
+            ));
+        };
+
+        // Notifications (no id) never produce a response.
+        let id = object.get("id").cloned()?;
+        if id.is_array() || id.is_object() {
+            return Some(error_response(
+                Value::Null,
+                JSONRPC_INVALID_REQUEST,
+                "Invalid Request: id must be a string, number or null",
+            ));
+        }
+
+        if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            return Some(error_response(
+                id,
+                JSONRPC_INVALID_REQUEST,
+                "Invalid Request: jsonrpc must be \"2.0\"",
+            ));
+        }
+        let Some(method) = object.get("method").and_then(Value::as_str) else {
+            return Some(error_response(
+                id,
+                JSONRPC_INVALID_REQUEST,
+                "Invalid Request: method must be a string",
+            ));
+        };
+
+        let params = object.get("params").cloned().unwrap_or(Value::Null);
+
+        let result = match method {
+            "initialize" => self.initialize(&params),
+            "ping" => Ok(json!({})),
+            "notifications/initialized" => Ok(json!({})),
+            "tools/list" => Ok(list_tools_result(registry, &self.permissions)),
+            "tools/call" => self.tools_call(registry, &params),
+            _ => Err(ProtocolError {
+                code: JSONRPC_METHOD_NOT_FOUND,
+                message: format!("Method not found: {method}"),
+            }),
+        };
+
+        Some(match result {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+            Err(error) => error_response(id, error.code, error.message),
+        })
+    }
+
+    fn initialize(&self, params: &Value) -> Result<Value, ProtocolError> {
+        if !params.is_null() && !params.is_object() {
+            return Err(ProtocolError::invalid_params(
+                "initialize params must be an object",
+            ));
+        }
+        let requested = params
+            .get("protocolVersion")
+            .and_then(Value::as_str)
+            .unwrap_or(DEFAULT_PROTOCOL_VERSION);
+        let protocol_version = if PROTOCOL_VERSIONS.contains(&requested) {
+            requested
+        } else {
+            DEFAULT_PROTOCOL_VERSION
+        };
+        Ok(json!({
+            "protocolVersion": protocol_version,
+            "capabilities": { "tools": { "listChanged": false } },
+            "serverInfo": {
+                "name": "omera-cli",
+                "title": "Omera local asset library",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+            "instructions": "Catalog and search a pinned local Omera asset library. Read-only tools are exposed by default; enable additional capabilities with --allow. NSFW items are excluded unless include_nsfw is true.",
+        }))
+    }
+
+    fn tools_call(&self, registry: &[ToolSpec], params: &Value) -> Result<Value, ProtocolError> {
+        let Some(params) = params.as_object() else {
+            return Err(ProtocolError::invalid_params(
+                "tools/call params must be an object",
+            ));
+        };
+        let Some(name) = params.get("name").and_then(Value::as_str) else {
+            return Err(ProtocolError::invalid_params(
+                "tools/call params.name must be a string",
+            ));
+        };
+        let empty = Map::new();
+        let arguments = match params.get("arguments") {
+            None | Some(Value::Null) => &empty,
+            Some(Value::Object(arguments)) => arguments,
+            Some(_) => {
+                return Err(ProtocolError::invalid_params(
+                    "tools/call params.arguments must be an object",
+                ))
+            }
+        };
+
+        match dispatch_tool_call(registry, self, name, arguments.clone()) {
+            Ok(result) => Ok(result),
+            Err(CallError::Protocol(error)) => Err(error),
+            Err(CallError::Tool(error)) => Ok(tool_error_result(&error)),
+        }
+    }
+}
+
+/// Entry point for `omera-cli mcp`.
+pub fn run(global: &GlobalOptions, mcp_args: &McpArgs) -> Result<(), CliError> {
+    let state = ServerState::start(global, mcp_args)?;
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut input = stdin.lock();
+    let mut output = stdout.lock();
+    state
+        .serve(&mut input, &mut output)
+        .map_err(|error| CliError::domain("io_error", error.to_string()))
+}
+
+fn dispatch_tool_call(
+    registry: &[ToolSpec],
+    state: &ServerState,
+    name: &str,
+    arguments: Map<String, Value>,
+) -> Result<Value, CallError> {
+    let Some(spec) = registry.iter().find(|spec| spec.name == name) else {
+        return Err(CallError::Protocol(ProtocolError::invalid_params(format!(
+            "Unknown tool: '{name}'"
+        ))));
+    };
+
+    let missing = state.permissions.missing(spec.base_permissions);
+    if !missing.is_empty() {
+        return Err(CallError::Tool(CliError::refused(
+            "permission_denied",
+            format!(
+                "tool '{name}' requires permission(s): {}; this server was started without {}",
+                missing_permissions_text(spec.base_permissions),
+                missing_permissions_text(&missing)
+            ),
+        )));
+    }
+
+    let args = ToolArgs { raw: arguments };
+    validate_library_selector(state, &args)?;
+
+    if let Some(conditional) = spec.conditional_permissions {
+        let required = conditional(&args)?;
+        let missing = state.permissions.missing(&required);
+        if !missing.is_empty() {
+            return Err(CallError::Tool(CliError::refused(
+                "permission_denied",
+                format!(
+                    "tool '{name}' for these arguments requires permission(s): {}; this server was started without {}",
+                    missing_permissions_text(&required),
+                    missing_permissions_text(&missing)
+                ),
+            )));
+        }
+    }
+
+    let result = (spec.handler)(state, &args)?;
+    Ok(tool_success_result(result))
+}
+
+fn validate_library_selector(state: &ServerState, args: &ToolArgs) -> Result<(), ToolError> {
+    let Some(selector) = args.optional_string("library")? else {
+        return Ok(());
+    };
+    if selector.eq_ignore_ascii_case("active")
+        || selector.eq_ignore_ascii_case("default")
+        || selector == state.library_id
+    {
+        return Ok(());
+    }
+    Err(ToolError::Domain(CliError::refused(
+        "library_not_allowed",
+        format!(
+            "tool arguments may not switch to library '{selector}'; this server is pinned to '{}'",
+            state.library_id
+        ),
+    )))
+}
+
+fn list_tools_result(registry: &[ToolSpec], permissions: &PermissionSet) -> Value {
+    let tools: Vec<Value> = registry
+        .iter()
+        .filter(|spec| permissions.allows_all(spec.base_permissions))
+        .map(ToolSpec::definition_json)
+        .collect();
+    json!({ "tools": tools })
+}
+
+fn tool_success_result(data: Value) -> Value {
+    let text = serde_json::to_string(&data).unwrap_or_else(|_| "{}".to_string());
+    json!({
+        "content": [{ "type": "text", "text": text }],
+        "structuredContent": data,
+    })
+}
+
+fn tool_error_result(error: &CliError) -> Value {
+    let envelope = json!({
+        "schema_version": 1,
+        "ok": false,
+        "error": {
+            "code": error.code,
+            "message": error.message,
+        },
+    });
+    json!({
+        "content": [{ "type": "text", "text": envelope.to_string() }],
+        "isError": true,
+    })
+}
+
+fn error_response(id: Value, code: i64, message: impl Into<String>) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message.into(),
+        },
+    })
+}
+
+struct ToolArgs {
+    raw: Map<String, Value>,
+}
+
+impl ToolArgs {
+    fn check_allowed(&self, allowed: &[&str]) -> Result<(), ToolError> {
+        for key in self.raw.keys() {
+            if key != "library" && !allowed.contains(&key.as_str()) {
+                return Err(ToolError::InvalidParams(format!(
+                    "unknown argument '{key}'"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn optional_string(&self, key: &str) -> Result<Option<String>, ToolError> {
+        match self.raw.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(value)) => Ok(Some(value.clone())),
+            Some(_) => Err(ToolError::InvalidParams(format!(
+                "'{key}' must be a string"
+            ))),
+        }
+    }
+
+    fn required_string(&self, key: &str) -> Result<String, ToolError> {
+        self.optional_string(key)?
+            .ok_or_else(|| ToolError::InvalidParams(format!("missing required argument '{key}'")))
+    }
+
+    fn optional_bool(&self, key: &str) -> Result<Option<bool>, ToolError> {
+        match self.raw.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Bool(value)) => Ok(Some(*value)),
+            Some(_) => Err(ToolError::InvalidParams(format!(
+                "'{key}' must be a boolean"
+            ))),
+        }
+    }
+
+    fn optional_i64(&self, key: &str) -> Result<Option<i64>, ToolError> {
+        match self.raw.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value
+                .as_i64()
+                .map(Some)
+                .ok_or_else(|| ToolError::InvalidParams(format!("'{key}' must be an integer"))),
+        }
+    }
+
+    fn required_i64(&self, key: &str) -> Result<i64, ToolError> {
+        self.optional_i64(key)?
+            .ok_or_else(|| ToolError::InvalidParams(format!("missing required argument '{key}'")))
+    }
+
+    fn optional_usize(&self, key: &str) -> Result<Option<usize>, ToolError> {
+        let Some(value) = self.optional_i64(key)? else {
+            return Ok(None);
+        };
+        if value < 0 {
+            return Err(ToolError::InvalidParams(format!(
+                "'{key}' must be a non-negative integer"
+            )));
+        }
+        usize::try_from(value)
+            .map(Some)
+            .map_err(|_| ToolError::InvalidParams(format!("'{key}' is out of range")))
+    }
+
+    fn optional_cursor(&self, key: &str) -> Result<Option<PageCursor>, ToolError> {
+        match self.raw.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => serde_json::from_value::<PageCursor>(value.clone())
+                .map(Some)
+                .map_err(|error| {
+                    ToolError::InvalidParams(format!(
+                        "'{key}' must be a page cursor object emitted by search_files: {error}"
+                    ))
+                }),
+        }
+    }
+
+    fn optional_id_array(&self, key: &str) -> Result<Option<Vec<i64>>, ToolError> {
+        match self.raw.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Array(values)) => {
+                let mut ids = Vec::with_capacity(values.len());
+                for value in values {
+                    let Some(id) = value.as_i64() else {
+                        return Err(ToolError::InvalidParams(format!(
+                            "'{key}' must contain only integer file ids"
+                        )));
+                    };
+                    ids.push(id);
+                }
+                Ok(Some(ids))
+            }
+            Some(_) => Err(ToolError::InvalidParams(format!(
+                "'{key}' must be an array of integer file ids"
+            ))),
+        }
+    }
+
+    fn required_id_array(
+        &self,
+        key: &str,
+        min_len: usize,
+        max_len: usize,
+    ) -> Result<Vec<i64>, ToolError> {
+        let Some(ids) = self.optional_id_array(key)? else {
+            return Err(ToolError::InvalidParams(format!(
+                "missing required argument '{key}'"
+            )));
+        };
+        if ids.len() < min_len {
+            return Err(ToolError::InvalidParams(format!(
+                "'{key}' must contain at least {min_len} file id(s)"
+            )));
+        }
+        if ids.len() > max_len {
+            return Err(ToolError::InvalidParams(format!(
+                "'{key}' accepts at most {max_len} file ids per call"
+            )));
+        }
+        Ok(ids)
+    }
+}
+
+fn parse_limit(args: &ToolArgs, key: &str, default: usize, max: usize) -> Result<usize, ToolError> {
+    match args.optional_usize(key)? {
+        None => Ok(default),
+        Some(0) => Err(ToolError::InvalidParams(format!(
+            "'{key}' must be between 1 and {max}"
+        ))),
+        Some(value) if value > max => Err(ToolError::InvalidParams(format!(
+            "'{key}' accepts at most {max}"
+        ))),
+        Some(value) => Ok(value),
+    }
+}
+
+fn parse_sort_arg(value: &str) -> Result<FileSortField, ToolError> {
+    match value.to_ascii_lowercase().as_str() {
+        "modified_at" | "modified" | "mtime" => Ok(FileSortField::ModifiedAt),
+        "path" => Ok(FileSortField::Path),
+        "size_bytes" | "size" => Ok(FileSortField::SizeBytes),
+        "rating" => Ok(FileSortField::Rating),
+        "aesthetic_score" | "aesthetic" => Ok(FileSortField::AestheticScore),
+        "missing_at" | "missing" => Ok(FileSortField::MissingAt),
+        _ => Err(ToolError::InvalidParams(format!(
+            "'sort' expects one of modified_at, path, size_bytes, rating, aesthetic_score, missing_at; got '{value}'"
+        ))),
+    }
+}
+
+fn parse_direction_arg(value: &str) -> Result<SortDirection, ToolError> {
+    match value.to_ascii_lowercase().as_str() {
+        "asc" => Ok(SortDirection::Asc),
+        "desc" => Ok(SortDirection::Desc),
+        _ => Err(ToolError::InvalidParams(format!(
+            "'direction' expects 'asc' or 'desc'; got '{value}'"
+        ))),
+    }
+}
+
+fn no_arguments_schema() -> Value {
+    object_schema(Map::new(), &[])
+}
+
+fn object_schema(mut properties: Map<String, Value>, required: &[&str]) -> Value {
+    properties.insert(
+        "library".to_string(),
+        json!({
+            "type": "string",
+            "description": "Optional library selector. Only the server's pinned library ('active', 'default' or its library id) is accepted in v1.",
+        }),
+    );
+    json!({
+        "type": "object",
+        "properties": Value::Object(properties),
+        "required": required,
+        "additionalProperties": false,
+    })
+}
+
+fn string_property(description: &str) -> Value {
+    json!({ "type": "string", "description": description })
+}
+
+fn integer_property(description: &str) -> Value {
+    json!({ "type": "integer", "description": description })
+}
+
+fn boolean_property(description: &str) -> Value {
+    json!({ "type": "boolean", "description": description })
+}
+
+fn id_array_property(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "description": description,
+        "items": { "type": "integer" },
+    })
+}
+
+fn schema_library_stats() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "limit".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20,
+            "description": "Maximum number of prompt keyword/value insights to return.",
+        }),
+    );
+    object_schema(properties, &[])
+}
+
+fn schema_search_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "query".into(),
+        string_property(
+            "Search query using the app's structured grammar (keywords, field filters).",
+        ),
+    );
+    properties.insert(
+        "folder_id".into(),
+        integer_property("Restrict to a folder id."),
+    );
+    properties.insert(
+        "album_id".into(),
+        integer_property("Restrict to an album id."),
+    );
+    properties.insert(
+        "tag".into(),
+        string_property("Restrict to a tag id or exact tag name."),
+    );
+    properties.insert(
+        "favorite".into(),
+        boolean_property("Restrict to favorites."),
+    );
+    properties.insert(
+        "nsfw".into(),
+        boolean_property(
+            "Explicit NSFW filter; nsfw=true requires include_nsfw=true. Omit for default SFW results.",
+        ),
+    );
+    properties.insert(
+        "include_nsfw".into(),
+        boolean_property("Include NSFW items instead of excluding them by default."),
+    );
+    properties.insert(
+        "stack_id".into(),
+        string_property("Restrict to members of a stack id."),
+    );
+    properties.insert(
+        "limit".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": MAX_LIMIT,
+            "default": DEFAULT_LIMIT,
+            "description": "Page size.",
+        }),
+    );
+    properties.insert(
+        "offset".into(),
+        json!({
+            "type": "integer",
+            "minimum": 0,
+            "description": "Offset paging; mutually exclusive with cursor.",
+        }),
+    );
+    properties.insert(
+        "cursor".into(),
+        json!({
+            "type": "object",
+            "description": "Cursor returned by a previous search_files call; mutually exclusive with offset.",
+        }),
+    );
+    properties.insert(
+        "sort".into(),
+        json!({
+            "type": "string",
+            "enum": ["modified_at", "path", "size_bytes", "rating", "aesthetic_score", "missing_at"],
+            "default": "modified_at",
+        }),
+    );
+    properties.insert(
+        "direction".into(),
+        json!({
+            "type": "string",
+            "enum": ["asc", "desc"],
+        }),
+    );
+    object_schema(properties, &[])
+}
+
+fn schema_get_file() -> Value {
+    let mut properties = Map::new();
+    properties.insert("file_id".into(), integer_property("File id."));
+    properties.insert(
+        "raw".into(),
+        boolean_property("Include raw generation parameters and workflow metadata."),
+    );
+    object_schema(properties, &["file_id"])
+}
+
+fn schema_get_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids to fetch (1 to 100 per call)."),
+    );
+    properties.insert(
+        "raw".into(),
+        boolean_property("Include raw generation parameters and workflow metadata."),
+    );
+    object_schema(properties, &["file_ids"])
+}
+
+fn schema_resolve_path() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "query".into(),
+        string_property("A file id, an absolute file path, or a path/name search query."),
+    );
+    object_schema(properties, &["query"])
+}
+
+fn schema_find_duplicates() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "include_nsfw".into(),
+        boolean_property("Include NSFW files instead of excluding them by default."),
+    );
+    properties.insert(
+        "limit".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": MAX_LIMIT,
+            "default": DEFAULT_LIMIT,
+            "description": "Maximum number of duplicate groups to return.",
+        }),
+    );
+    object_schema(properties, &[])
+}
+
+fn schema_compare_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids to compare (2 to 10 per call)."),
+    );
+    properties.insert(
+        "include_raw".into(),
+        boolean_property("Include raw workflow metadata in output and comparison."),
+    );
+    object_schema(properties, &["file_ids"])
+}
+
+fn schema_get_related_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert("file_id".into(), integer_property("File id."));
+    properties.insert(
+        "include_nsfw".into(),
+        boolean_property("Include NSFW stack members instead of excluding them by default."),
+    );
+    object_schema(properties, &["file_id"])
+}
+
+fn tool_library_info(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[])?;
+    let mut data = commands::execute(&state.global, &Command::Info)?;
+    if let Some(object) = data.as_object_mut() {
+        object.insert(
+            "granted_permissions".into(),
+            json!(state.permissions.names()),
+        );
+        object.insert("allowed_tools".into(), json!(state.allowed_tools()));
+        object.insert("library_pinned".into(), json!(true));
+    }
+    Ok(data)
+}
+
+fn tool_library_stats(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["limit"])?;
+    let limit = parse_limit(args, "limit", 20, 100)?;
+    commands::execute(&state.global, &Command::Stats(StatsArgs { limit })).map_err(Into::into)
+}
+
+fn tool_list_folders(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[])?;
+    commands::execute(&state.global, &Command::Folders).map_err(Into::into)
+}
+
+fn tool_list_tags(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[])?;
+    commands::execute(&state.global, &Command::Tags).map_err(Into::into)
+}
+
+fn tool_list_albums(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[])?;
+    commands::execute(&state.global, &Command::Albums).map_err(Into::into)
+}
+
+fn tool_list_models(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[])?;
+    commands::execute(&state.global, &Command::Models).map_err(Into::into)
+}
+
+fn tool_search_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[
+        "query",
+        "folder_id",
+        "album_id",
+        "tag",
+        "favorite",
+        "nsfw",
+        "include_nsfw",
+        "stack_id",
+        "limit",
+        "offset",
+        "cursor",
+        "sort",
+        "direction",
+    ])?;
+    let query = args.optional_string("query")?.unwrap_or_default();
+    let folder_id = args.optional_i64("folder_id")?;
+    let album_id = args.optional_i64("album_id")?;
+    let tag = args.optional_string("tag")?;
+    let favorite = args.optional_bool("favorite")?.unwrap_or(false);
+    let nsfw = args.optional_bool("nsfw")?;
+    let include_nsfw = args.optional_bool("include_nsfw")?.unwrap_or(false);
+    let stack_id = args.optional_string("stack_id")?;
+    let limit = parse_limit(args, "limit", DEFAULT_LIMIT, MAX_LIMIT)?;
+    let offset = args.optional_usize("offset")?;
+    let cursor = args.optional_cursor("cursor")?;
+    if cursor.is_some() && offset.is_some() {
+        return Err(ToolError::InvalidParams(
+            "'cursor' and 'offset' cannot be combined".into(),
+        ));
+    }
+    let sort = match args.optional_string("sort")? {
+        Some(value) => Some(parse_sort_arg(&value)?),
+        None => None,
+    };
+    let direction = match args.optional_string("direction")? {
+        Some(value) => Some(parse_direction_arg(&value)?),
+        None => None,
+    };
+
+    commands::execute(
+        &state.global,
+        &Command::Search(SearchArgs {
+            query,
+            folder_id,
+            album_id,
+            tag,
+            favorite,
+            nsfw,
+            include_nsfw,
+            stack_id,
+            limit,
+            offset,
+            cursor,
+            sort,
+            direction,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_get_file(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_id", "raw"])?;
+    let file_id = args.required_i64("file_id")?;
+    let raw = args.optional_bool("raw")?.unwrap_or(false);
+    let data = commands::execute(
+        &state.global,
+        &Command::Show(ShowArgs {
+            ids: vec![file_id],
+            raw,
+        }),
+    )?;
+    let file = data
+        .get("files")
+        .and_then(Value::as_array)
+        .and_then(|files| files.first())
+        .cloned()
+        .ok_or_else(|| {
+            ToolError::Domain(CliError::domain(
+                "serialization_error",
+                "show command returned no file",
+            ))
+        })?;
+    Ok(json!({ "file": file }))
+}
+
+fn tool_get_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_ids", "raw"])?;
+    let file_ids = args.required_id_array("file_ids", 1, MAX_GET_FILES)?;
+    let raw = args.optional_bool("raw")?.unwrap_or(false);
+    commands::execute(
+        &state.global,
+        &Command::Show(ShowArgs { ids: file_ids, raw }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_resolve_path(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["query"])?;
+    let query = args.required_string("query")?;
+    if query.trim().is_empty() {
+        return Err(ToolError::InvalidParams("'query' must not be empty".into()));
+    }
+    commands::execute(&state.global, &Command::Resolve(ResolveArgs { query })).map_err(Into::into)
+}
+
+fn tool_find_duplicates(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["include_nsfw", "limit"])?;
+    let include_nsfw = args.optional_bool("include_nsfw")?.unwrap_or(false);
+    let limit = parse_limit(args, "limit", DEFAULT_LIMIT, MAX_LIMIT)?;
+    let db = state.open_pinned_db()?;
+
+    let states = db.list_present_file_hash_states()?;
+    let mut nsfw_excluded = 0usize;
+    let mut by_hash: HashMap<String, Vec<i64>> = HashMap::new();
+    let mut unhashed_ids = Vec::new();
+    for row in states {
+        if row.is_nsfw && !include_nsfw {
+            nsfw_excluded += 1;
+            continue;
+        }
+        match row.content_hash.filter(|hash| !hash.trim().is_empty()) {
+            Some(hash) => by_hash.entry(hash).or_default().push(row.file_id),
+            None => unhashed_ids.push(row.file_id),
+        }
+    }
+
+    let mut groups: Vec<(String, Vec<i64>)> = by_hash
+        .into_iter()
+        .filter(|(_, ids)| ids.len() > 1)
+        .collect();
+    groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+
+    let total_groups = groups.len();
+    let groups_truncated = total_groups > limit;
+    let unhashed_count = unhashed_ids.len();
+    let unhashed_truncated = unhashed_count > MAX_UNHASHED_IDS;
+    unhashed_ids.truncate(MAX_UNHASHED_IDS);
+
+    let mut group_values = Vec::new();
+    for (hash, ids) in groups.into_iter().take(limit) {
+        let file_count = ids.len();
+        let files_truncated = file_count > MAX_DUPLICATE_GROUP_FILES;
+        let mut files = Vec::with_capacity(file_count.min(MAX_DUPLICATE_GROUP_FILES));
+        for id in ids.iter().take(MAX_DUPLICATE_GROUP_FILES) {
+            if let Some(file) = db.get_file_by_id(*id)? {
+                files.push(file);
+            }
+        }
+        let files = commands::build_dtos(&db, files, false)?;
+        group_values.push(json!({
+            "content_sha256": hash,
+            "file_count": file_count,
+            "files": files,
+            "files_truncated": files_truncated,
+        }));
+    }
+
+    Ok(json!({
+        "groups": group_values,
+        "total_groups": total_groups,
+        "groups_truncated": groups_truncated,
+        "unhashed_file_ids": unhashed_ids,
+        "unhashed_count": unhashed_count,
+        "unhashed_truncated": unhashed_truncated,
+        "nsfw_excluded": nsfw_excluded,
+    }))
+}
+
+fn tool_compare_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_ids", "include_raw"])?;
+    let file_ids = args.required_id_array("file_ids", 2, MAX_COMPARE_FILES)?;
+    let include_raw = args.optional_bool("include_raw")?.unwrap_or(false);
+    let db = state.open_pinned_db()?;
+
+    let mut files: Vec<ImageFile> = Vec::with_capacity(file_ids.len());
+    for id in &file_ids {
+        let file = db.get_file_by_id(*id)?.ok_or_else(|| {
+            CliError::not_found("file_not_found", format!("no file with id {id}"))
+        })?;
+        files.push(file);
+    }
+
+    let mut dtos = commands::build_dtos(&db, files, true)?;
+    if !include_raw {
+        for dto in &mut dtos {
+            if let Some(metadata) = dto.file.metadata.as_mut() {
+                metadata.raw = None;
+            }
+        }
+    }
+    let json_files: Vec<Value> = dtos
+        .iter()
+        .map(serde_json::to_value)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+            ToolError::Domain(CliError::domain("serialization_error", error.to_string()))
+        })?;
+
+    const TOP_LEVEL_FIELDS: &[&str] = &[
+        "container",
+        "size_bytes",
+        "rating",
+        "is_favorite",
+        "is_nsfw",
+        "content_sha256",
+    ];
+    let mut per_file: Vec<BTreeMap<String, Value>> = Vec::with_capacity(json_files.len());
+    for file in &json_files {
+        let mut fields = BTreeMap::new();
+        for key in TOP_LEVEL_FIELDS {
+            fields.insert(
+                (*key).to_string(),
+                file.get(*key).cloned().unwrap_or(Value::Null),
+            );
+        }
+        if let Some(metadata) = file.get("metadata").and_then(Value::as_object) {
+            for (key, value) in metadata {
+                fields.insert(format!("metadata.{key}"), value.clone());
+            }
+        }
+        per_file.push(fields);
+    }
+
+    let keys: BTreeSet<String> = per_file
+        .iter()
+        .flat_map(|fields| fields.keys().cloned())
+        .collect();
+    let mut differences = Map::new();
+    let mut equal_fields = Vec::new();
+    for key in keys {
+        let values: Vec<Value> = per_file
+            .iter()
+            .map(|fields| fields.get(&key).cloned().unwrap_or(Value::Null))
+            .collect();
+        let equal = values.windows(2).all(|pair| pair[0] == pair[1]);
+        if equal {
+            equal_fields.push(key);
+        } else {
+            differences.insert(key, Value::Array(values));
+        }
+    }
+
+    let all_equal = differences.is_empty();
+    Ok(json!({
+        "files": json_files,
+        "differences": Value::Object(differences),
+        "equal_fields": equal_fields,
+        "all_equal": all_equal,
+    }))
+}
+
+fn tool_get_related_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_id", "include_nsfw"])?;
+    let file_id = args.required_i64("file_id")?;
+    let include_nsfw = args.optional_bool("include_nsfw")?.unwrap_or(false);
+    let db = state.open_pinned_db()?;
+
+    let file = db.get_file_by_id(file_id)?.ok_or_else(|| {
+        CliError::not_found("file_not_found", format!("no file with id {file_id}"))
+    })?;
+    let Some(stack_id) = file.stack_id.clone() else {
+        return Ok(json!({
+            "file_id": file_id,
+            "stack_id": Value::Null,
+            "stack_order": file.stack_order,
+            "members": [],
+            "total": 0,
+            "nsfw_excluded": 0,
+            "truncated": false,
+        }));
+    };
+
+    let all_members = db.get_stack_members(&stack_id)?;
+    let mut visible = Vec::new();
+    let mut nsfw_excluded = 0usize;
+    for member in all_members {
+        if member.is_nsfw && !include_nsfw {
+            nsfw_excluded += 1;
+        } else {
+            visible.push(member);
+        }
+    }
+    let total = visible.len();
+    let truncated = total > MAX_LIMIT;
+    visible.truncate(MAX_LIMIT);
+    let members = commands::build_dtos(&db, visible, false)?;
+
+    Ok(json!({
+        "file_id": file_id,
+        "stack_id": stack_id,
+        "stack_order": file.stack_order,
+        "members": members,
+        "total": total,
+        "nsfw_excluded": nsfw_excluded,
+        "truncated": truncated,
+    }))
+}
+
+static TOOLS: &[ToolSpec] = &[
+    ToolSpec {
+        name: "library_info",
+        description: "Show the pinned library's path, schema version, counts, model directories and the permissions/tools granted to this MCP server.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: no_arguments_schema,
+        handler: tool_library_info,
+    },
+    ToolSpec {
+        name: "library_stats",
+        description: "Library counts, missing file count and prompt keyword/value insights.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_library_stats,
+        handler: tool_library_stats,
+    },
+    ToolSpec {
+        name: "list_folders",
+        description: "List registered folders with root ids and file counts.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: no_arguments_schema,
+        handler: tool_list_folders,
+    },
+    ToolSpec {
+        name: "list_tags",
+        description: "List tags with file counts.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: no_arguments_schema,
+        handler: tool_list_tags,
+    },
+    ToolSpec {
+        name: "list_albums",
+        description: "List albums with file counts.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: no_arguments_schema,
+        handler: tool_list_albums,
+    },
+    ToolSpec {
+        name: "list_models",
+        description: "List checkpoint models recorded in metadata and installed local inference model directories.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: no_arguments_schema,
+        handler: tool_list_models,
+    },
+    ToolSpec {
+        name: "search_files",
+        description: "Search files with the structured query grammar, filters, cursor/offset paging and sorting. NSFW files are excluded by default; use include_nsfw=true to opt in.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_search_files,
+        handler: tool_search_files,
+    },
+    ToolSpec {
+        name: "get_file",
+        description: "Get full metadata and stable asset identity fields for one file.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_get_file,
+        handler: tool_get_file,
+    },
+    ToolSpec {
+        name: "get_files",
+        description: "Get metadata and stable asset identity fields for a bounded batch of up to 100 files.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_get_files,
+        handler: tool_get_files,
+    },
+    ToolSpec {
+        name: "resolve_path",
+        description: "Resolve a file id, absolute path, or path/name query to matching file records.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_resolve_path,
+        handler: tool_resolve_path,
+    },
+    ToolSpec {
+        name: "find_duplicates",
+        description: "Group present files by content_sha256, report duplicate groups and list files without a hash. NSFW files are excluded unless include_nsfw=true.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_find_duplicates,
+        handler: tool_find_duplicates,
+    },
+    ToolSpec {
+        name: "compare_files",
+        description: "Compare metadata, generation parameters and file attributes across 2 to 10 files.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_compare_files,
+        handler: tool_compare_files,
+    },
+    ToolSpec {
+        name: "get_related_files",
+        description: "List files related to a file; currently returns the members of its stack in stack order.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_get_related_files,
+        handler: tool_get_related_files,
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(read_only: bool) -> ServerState {
+        let global = GlobalOptions::default();
+        let permissions = if read_only {
+            PermissionSet::read_only()
+        } else {
+            PermissionSet::from_requested(&BTreeSet::new())
+        };
+        ServerState {
+            global,
+            library_id: "library-test".into(),
+            permissions,
+        }
+    }
+
+    fn mock_tool(
+        name: &'static str,
+        base_permissions: &'static [Permission],
+        conditional_permissions: Option<ConditionalPermissionFn>,
+        handler: ToolHandler,
+    ) -> ToolSpec {
+        ToolSpec {
+            name,
+            description: "mock",
+            base_permissions,
+            conditional_permissions,
+            read_only: true,
+            destructive: false,
+            input_schema: no_arguments_schema,
+            handler,
+        }
+    }
+
+    fn ok_handler(_: &ServerState, _: &ToolArgs) -> Result<Value, ToolError> {
+        Ok(json!({ "ok": true }))
+    }
+
+    fn no_args_handler(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+        args.check_allowed(&[])?;
+        ok_handler(state, args)
+    }
+
+    fn require_preview_when_images(args: &ToolArgs) -> Result<Vec<Permission>, ToolError> {
+        if args.optional_bool("include_images")?.unwrap_or(false) {
+            Ok(vec![Permission::Preview])
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    fn test_state_with(permissions: &[Permission]) -> ServerState {
+        ServerState {
+            global: GlobalOptions::default(),
+            library_id: "library-test".into(),
+            permissions: PermissionSet::with_permissions(permissions.iter().copied()),
+        }
+    }
+
+    #[test]
+    fn tools_list_filters_by_permissions_and_annotations_match() {
+        let registry = [
+            mock_tool("read_tool", &[Permission::Read], None, ok_handler),
+            mock_tool("preview_tool", &[Permission::Preview], None, ok_handler),
+            mock_tool(
+                "move_import",
+                &[Permission::Ingest, Permission::Move],
+                None,
+                ok_handler,
+            ),
+        ];
+        let read_only = PermissionSet::read_only();
+        let listed = list_tools_result(&registry, &read_only);
+        let names: Vec<&str> = listed["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["read_tool"]);
+        assert_eq!(listed["tools"][0]["annotations"]["readOnlyHint"], true);
+        assert_eq!(listed["tools"][0]["annotations"]["destructiveHint"], false);
+
+        let preview = PermissionSet::with_permissions([Permission::Preview]);
+        let listed = list_tools_result(&registry, &preview);
+        let names: Vec<&str> = listed["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["read_tool", "preview_tool"]);
+    }
+
+    #[test]
+    fn unpermitted_known_tool_returns_permission_denied_result() {
+        let registry = [mock_tool(
+            "preview_tool",
+            &[Permission::Preview],
+            None,
+            ok_handler,
+        )];
+        let state = test_state_with(&[Permission::Read]);
+        let outcome = dispatch_tool_call(&registry, &state, "preview_tool", Map::new());
+        let error = match outcome {
+            Err(CallError::Tool(error)) => error,
+            _ => panic!("expected permission_denied tool error"),
+        };
+        assert_eq!(error.code, "permission_denied");
+        assert!(error.message.contains("preview"));
+    }
+
+    #[test]
+    fn unknown_tool_is_a_protocol_invalid_params_error() {
+        let registry = [mock_tool(
+            "read_tool",
+            &[Permission::Read],
+            None,
+            ok_handler,
+        )];
+        let state = test_state_with(&[Permission::Read]);
+        let error = match dispatch_tool_call(&registry, &state, "secrets_tool", Map::new()) {
+            Err(CallError::Protocol(error)) => error,
+            _ => panic!("expected unknown-tool protocol error"),
+        };
+        assert_eq!(error.code, JSONRPC_INVALID_PARAMS);
+    }
+
+    #[test]
+    fn combined_permissions_are_enforced_on_tool_calls() {
+        let registry = [
+            mock_tool(
+                "move_import",
+                &[Permission::Ingest, Permission::Move],
+                None,
+                ok_handler,
+            ),
+            mock_tool(
+                "compare_images",
+                &[Permission::Read],
+                Some(require_preview_when_images),
+                ok_handler,
+            ),
+        ];
+
+        let ingest_only = test_state_with(&[Permission::Ingest]);
+        let error = match dispatch_tool_call(&registry, &ingest_only, "move_import", Map::new()) {
+            Err(CallError::Tool(error)) => error,
+            _ => panic!("expected missing move permission"),
+        };
+        assert_eq!(error.code, "permission_denied");
+        assert!(error.message.contains("move"));
+
+        let ingest_and_move = test_state_with(&[Permission::Ingest, Permission::Move]);
+        assert!(dispatch_tool_call(&registry, &ingest_and_move, "move_import", Map::new()).is_ok());
+
+        let read_only = test_state_with(&[Permission::Read]);
+        let mut arguments = Map::new();
+        arguments.insert("include_images".into(), json!(true));
+        let error =
+            match dispatch_tool_call(&registry, &read_only, "compare_images", arguments.clone()) {
+                Err(CallError::Tool(error)) => error,
+                _ => panic!("expected preview permission denial for image compare"),
+            };
+        assert_eq!(error.code, "permission_denied");
+        assert!(error.message.contains("preview"));
+
+        let with_preview = test_state_with(&[Permission::Preview]);
+        assert!(dispatch_tool_call(&registry, &with_preview, "compare_images", arguments).is_ok());
+    }
+
+    #[test]
+    fn library_selector_rejects_other_libraries_and_accepts_pinned_names() {
+        let registry = [mock_tool(
+            "read_tool",
+            &[Permission::Read],
+            None,
+            ok_handler,
+        )];
+        let state = test_state_with(&[Permission::Read]);
+
+        let mut arguments = Map::new();
+        arguments.insert("library".into(), json!("other"));
+        let error = match dispatch_tool_call(&registry, &state, "read_tool", arguments) {
+            Err(CallError::Tool(error)) => error,
+            _ => panic!("expected library_not_allowed"),
+        };
+        assert_eq!(error.code, "library_not_allowed");
+
+        for accepted in ["active", "default", "library-test"] {
+            let mut arguments = Map::new();
+            arguments.insert("library".into(), json!(accepted));
+            assert!(dispatch_tool_call(&registry, &state, "read_tool", arguments).is_ok());
+        }
+    }
+
+    #[test]
+    fn malformed_arguments_are_protocol_invalid_params_errors() {
+        let registry = [mock_tool(
+            "read_tool",
+            &[Permission::Read],
+            None,
+            no_args_handler,
+        )];
+        let state = test_state_with(&[Permission::Read]);
+        let mut arguments = Map::new();
+        arguments.insert("unexpected".into(), json!(1));
+        let error = match dispatch_tool_call(&registry, &state, "read_tool", arguments) {
+            Err(CallError::Protocol(error)) => error,
+            _ => panic!("expected invalid params protocol error"),
+        };
+        assert_eq!(error.code, JSONRPC_INVALID_PARAMS);
+    }
+
+    #[test]
+    fn read_only_flag_wins_over_allow_when_starting_permissions() {
+        // The permission set construction mirrors ServerState::start.
+        let requested = BTreeSet::from([Permission::Preview, Permission::Export]);
+        assert!(PermissionSet::from_requested(&requested).allows(Permission::Preview));
+        let read_only = PermissionSet::read_only();
+        assert!(!read_only.allows(Permission::Preview));
+        assert!(read_only.allows(Permission::Read));
+        let _ = state(true);
+    }
+
+    #[test]
+    fn parse_and_handle_unknown_method_and_notifications() {
+        let state = test_state_with(&[Permission::Read]);
+        let notification = json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized",
+        });
+        assert!(state.handle_message(notification, TOOLS).is_none());
+
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "does/not/exist",
+        });
+        let response = state.handle_message(request, TOOLS).unwrap();
+        assert_eq!(response["id"], 7);
+        assert_eq!(response["error"]["code"], JSONRPC_METHOD_NOT_FOUND);
+
+        let parse_error = state.handle_line("{not json").unwrap();
+        assert_eq!(parse_error["error"]["code"], JSONRPC_PARSE_ERROR);
+    }
+
+    #[test]
+    fn initialize_negotiates_supported_protocol_version() {
+        let state = test_state_with(&[Permission::Read]);
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": "init-1",
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name":"test","version":"1"} }
+        });
+        let response = state.handle_message(request, TOOLS).unwrap();
+        assert_eq!(response["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(
+            response["result"]["capabilities"]["tools"]["listChanged"],
+            false
+        );
+        assert_eq!(response["result"]["serverInfo"]["name"], "omera-cli");
+
+        let unknown_version = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "initialize",
+            "params": { "protocolVersion": "2099-01-01" }
+        });
+        let response = state.handle_message(unknown_version, TOOLS).unwrap();
+        assert_eq!(
+            response["result"]["protocolVersion"],
+            DEFAULT_PROTOCOL_VERSION
+        );
+    }
+
+    #[test]
+    fn compare_and_duplicate_search_helpers_validate_bounds() {
+        let args = ToolArgs {
+            raw: Map::from_iter([("file_ids".to_string(), json!([1, 2]))]),
+        };
+        assert_eq!(
+            args.required_id_array("file_ids", 2, 10).unwrap(),
+            vec![1, 2]
+        );
+        let too_many = ToolArgs {
+            raw: Map::from_iter([(
+                "file_ids".to_string(),
+                json!((1..=101).collect::<Vec<i64>>()),
+            )]),
+        };
+        assert!(too_many.required_id_array("file_ids", 1, 100).is_err());
+        let bad_type = ToolArgs {
+            raw: Map::from_iter([("file_ids".to_string(), json!(["x"]))]),
+        };
+        assert!(bad_type.required_id_array("file_ids", 1, 100).is_err());
+    }
+}

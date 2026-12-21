@@ -208,7 +208,9 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
             let db = resolved.open_read_only()?;
             to_value(libraries(&resolved, &db)?)
         }
-        Command::Help | Command::Version => Err(CliError::usage("not a data command")),
+        Command::Help | Command::Version | Command::Mcp(_) => {
+            Err(CliError::usage("not a data command"))
+        }
     }
 }
 
@@ -293,7 +295,7 @@ fn relative_path(file_path: &str, folder_path: Option<&str>) -> Option<String> {
     }
 }
 
-fn build_dtos(
+pub(crate) fn build_dtos(
     db: &Database,
     mut files: Vec<ImageFile>,
     include_raw: bool,

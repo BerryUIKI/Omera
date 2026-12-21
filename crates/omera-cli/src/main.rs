@@ -1,16 +1,12 @@
-//! `omera-cli` — local CLI access to an Omera library (M1 read commands).
-
-mod args;
-mod commands;
-mod error;
-mod library;
+//! `omera-cli` — local CLI and stdio MCP access to an Omera library.
 
 use std::process::ExitCode;
 
 use serde_json::{json, Value};
 
-use crate::args::{Command, GlobalOptions};
-use crate::error::CliError;
+use omera_cli::args::{self, Command, GlobalOptions};
+use omera_cli::error::CliError;
+use omera_cli::{commands, mcp};
 
 const OUTPUT_SCHEMA_VERSION: u32 = 1;
 
@@ -22,10 +18,12 @@ fn main() -> ExitCode {
 
 fn run(argv: &[String]) -> i32 {
     let json_requested = argv.iter().any(|arg| arg == "--json");
+    let mcp_invocation = argv.iter().any(|arg| arg == "mcp");
     let parsed = match args::parse(argv) {
         Ok(parsed) => parsed,
         Err(error) => {
-            emit_error(json_requested, false, &error);
+            // stdout is the MCP protocol stream; keep even usage errors off it.
+            emit_error(json_requested && !mcp_invocation, false, &error);
             return error.exit;
         }
     };
@@ -52,6 +50,14 @@ fn run(argv: &[String]) -> i32 {
             }
             0
         }
+        Command::Mcp(mcp_args) => match mcp::run(&parsed.global, mcp_args) {
+            Ok(()) => 0,
+            Err(error) => {
+                // stdout is the MCP protocol stream; startup diagnostics go to stderr.
+                eprintln!("error[{}]: {}", error.code, error.message);
+                error.exit
+            }
+        },
         command => match commands::execute(&parsed.global, command) {
             Ok(data) => {
                 if parsed.global.json {
