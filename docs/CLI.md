@@ -1,14 +1,14 @@
-# Omera CLI and MCP (M1 read-only + M2 MCP server)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
 does not need to be running. M1 delivered the read-only CLI commands and shared
 storage foundation; M2 adds the stdio MCP server with granular permissions,
-library pinning and read/search tools. This implements the
+library pinning, read/search tools and preview image tools (bounded thumbnails
+and numbered contact sheets). This implements the
 [CLI/MCP RFC](CLI_MCP_RFC.md) ([#501](https://github.com/BerryUIKI/Omera/issues/501)).
-Preview image tools, writes, jobs and file operations follow in later
-milestones ([#506](https://github.com/BerryUIKI/Omera/issues/506),
-[#507](https://github.com/BerryUIKI/Omera/issues/507) onward).
+Writes, jobs and file operations follow in later milestones
+([#507](https://github.com/BerryUIKI/Omera/issues/507) onward).
 
 ## Build and run
 
@@ -55,10 +55,41 @@ write-enabled CLI command applies pending migrations.
 | `models` | Checkpoint model statistics and installed inference-model directories. |
 | `stats [--limit N]` | Library counts, missing-media count and prompt insights. |
 | `libraries list` | Resolvable libraries (active/default until the M6 registry). |
+| `thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]` | Render one bounded thumbnail (default/max edge 512 px) and write it to an explicit path. |
+| `contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]` | Render up to 25 numbered thumbnails into one bounded grid (default 4 columns, max edge 2048 px) and return the index → file mapping. |
 | `mcp [--allow <LIST>]` | Run the local stdio MCP server (read-only by default; see below). |
 
 Global options: `--json`, `--compact`, `--quiet`, `--read-only`, `--db`,
 `--data-dir`, `--library`, `-h/--help`, `-V/--version`.
+
+## Preview commands (M2)
+
+```bash
+omera-cli thumbnail 42 --out thumb.png
+omera-cli thumbnail 42 --out thumb.jpg --max-edge 256 --include-nsfw
+omera-cli contact-sheet 42 43 44 --out sheet.png --columns 3 --max-edge 1024
+```
+
+- `thumbnail` accepts one file id; `--out` is required and the format is chosen
+  from its extension (`.png`, `.jpg`/`.jpeg`, `.webp`). `--max-edge` defaults to
+  and is capped at 512 px (`16–512`; larger values return `payload_too_large`).
+- `contact-sheet` accepts 1–25 file ids (more returns `payload_too_large`),
+  `--columns` 1–8 (default 4) and `--max-edge` 128–2048 (default 2048). The
+  sheet is a dark grid of numbered tiles with the 1-based index drawn in each
+  tile. JSON output includes `items`: `index`, `file_id`, `asset_id`,
+  `library_id`, `root_id`, `relative_path`, `is_nsfw`, `model`, `prompt`,
+  `label` (brief model/prompt label) and the tile rectangle (`x`, `y`,
+  `width`, `height`).
+- NSFW files require `--include-nsfw`; otherwise the command returns
+  `nsfw_opt_in_required` (exit 5) without writing output.
+- Previews are read-only with respect to the library database and source
+  media: the database is opened read-only, source images are only decoded, and
+  the only write is the explicit `--out` path. Existing desktop thumbnail-cache
+  files are reused read-only when present; the CLI does not create cache
+  entries. The command refuses to overwrite an input source file or the active
+  database (`preview_output_conflict`, exit 5).
+- Encoded output is byte-capped (thumbnail 2 MiB, contact sheet 6 MiB); an
+  over-cap image returns `payload_too_large` before any output is written.
 
 ## MCP server (M2)
 
@@ -99,7 +130,7 @@ no blanket write switch; capabilities are independent:
 | Permission | Capabilities in the RFC |
 | --- | --- |
 | `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files. |
-| `preview` | Thumbnails and contact sheets (image content); image-returning compare (M2 Preview, #506). |
+| `preview` | Thumbnails and contact sheets (image content); image-returning compare (M2, #506). |
 | `organize` | Tags, albums, ratings, favorites, NSFW flags (M3). |
 | `ingest` | Add folder, scan, copy import; move-import also needs `move` (M4). |
 | `export` | Transform, export, export manifest; overwrite also needs explicit opt-in and a plan (M4). |
@@ -155,12 +186,25 @@ a text content block and as `structuredContent`.
   metadata is included with `include_raw: true`.
 - `get_related_files` — stack members for a file in stack order, honoring
   `include_nsfw` and reporting `nsfw_excluded` and `truncated`.
+- `get_thumbnail` (permission `preview`) — render one bounded PNG thumbnail
+  (`file_id`, optional `max_edge` 16–512 default 512, optional `include_nsfw`)
+  and return an MCP `image/png` content block plus metadata in the text block
+  and `structuredContent` (`file_id`, `asset_id`, identity fields, `file` DTO
+  and `image` dimensions/bytes). NSFW media require `include_nsfw: true`.
+- `get_contact_sheet` (permission `preview`) — render up to 25 numbered
+  thumbnails (`file_ids`, optional `columns` 1–8 default 4, optional `max_edge`
+  128–2048 default 2048, optional `include_nsfw`) into one bounded JPEG
+  (`image/jpeg` content block, max 6 MiB) and return the index → file/asset
+  mapping in `items` (`index`, `file_id`, `asset_id`, `library_id`, `root_id`,
+  `relative_path`, `model`, `prompt`, `label`, tile rectangle). More than 25
+  ids or an over-cap edge returns a `payload_too_large` tool error.
 
-Malformed or oversized tool arguments return JSON-RPC invalid-params
-(`-32602`) without terminating the server. Domain errors map to the CLI error
-codes inside a tool result with `isError: true`. Previews/contact sheets
-(`get_thumbnail`, `get_contact_sheet`) arrive with M2 Preview
-([#506](https://github.com/BerryUIKI/Omera/issues/506)); write tools arrive in
+Malformed argument types/unknown arguments return JSON-RPC invalid-params
+(`-32602`) without terminating the server. Preview caps (more than 25 contact
+sheet ids, an edge above the cap, or encoded output above its byte cap) return
+tool error `payload_too_large`; other domain errors map to the CLI error codes
+inside a tool result with `isError: true`. Previews never write the library
+database or source media and take no output path in MCP. Write tools arrive in
 their milestones with the same permission checks.
 
 ## JSON output contract
@@ -177,10 +221,11 @@ Errors:
 { "schema_version": 1, "ok": false, "error": { "code": "library_not_found", "message": "…" } }
 ```
 
-Exit codes: `0` success, `1` domain error, `2` usage error / payload too large,
-`3` not found, `4` conflict (reserved), `5` refused (`library_not_found`,
+Exit codes: `0` success, `1` domain error (`preview_failed`), `2` usage error /
+payload too large, `3` not found (`file_not_found`, `source_missing`), `4`
+conflict (reserved), `5` refused (`library_not_found`,
 `schema_upgrade_required`, `schema_too_new`, `nsfw_opt_in_required`,
-`read_only`, `permission_denied`).
+`preview_output_conflict`, `read_only`, `permission_denied`).
 
 Batch calls accept at most 10,000 items (`show` in M1); `search` limits are 50
 by default and 200 maximum. Over-limit requests return `payload_too_large`.
@@ -193,8 +238,9 @@ blur. Search output reports `total` for the returned set and `nsfw_excluded`
 for matching NSFW rows omitted (`total + nsfw_excluded` = all matches). Pass
 `--include-nsfw` to include NSFW rows (`nsfw_excluded` becomes `0`). An
 explicit NSFW filter (`--nsfw`, `nsfw:true`, `is:nsfw`) without
-`--include-nsfw` returns `nsfw_opt_in_required` (exit 5). `show` by id is
-allowed.
+`--include-nsfw` returns `nsfw_opt_in_required` (exit 5). `show` and `get_file`
+by id are allowed; previews (`thumbnail`, `contact-sheet`, `get_thumbnail`,
+`get_contact_sheet`) require the explicit opt-in for NSFW items.
 
 ## Asset identity fields
 
@@ -216,8 +262,13 @@ library has several roots.
 
 ## Known limitations
 
-- M2 provides read/search MCP tools only; preview image content, writes, jobs,
-  plans and file operations are delivered in M2 Preview and M3–M4.
+- M2 provides read/search and preview MCP tools only; writes, jobs, plans and
+  file operations are delivered in M3–M4.
+- M2's Preview release still requires field acceptance against the Huayuqi
+  library in Berry Workspace (find programmer-style avatars, 25-image numbered
+  contact sheet, first pixel-smile draft, version compare, duplicate
+  inspection and standard-reference selection); tracked on
+  [#506](https://github.com/BerryUIKI/Omera/issues/506).
 - MCP serves a single pinned library per process; the allowed-library set and
   multi-library registry arrive in M6.
 - The schema foundation for jobs, operation plans and the operation journal is

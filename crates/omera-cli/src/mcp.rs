@@ -6,7 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
 
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine as _;
 use omera_domain::{FileSortField, ImageFile, PageCursor, SortDirection};
 use omera_storage::{Database, DatabaseError};
 use serde_json::{json, Map, Value};
@@ -19,6 +22,11 @@ use crate::commands;
 use crate::error::CliError;
 use crate::library::{library_id, resolve};
 use crate::permissions::{missing_permissions_text, Permission, PermissionSet};
+use crate::preview::{
+    self, PreviewFormat, DEFAULT_CONTACT_SHEET_COLUMNS, DEFAULT_CONTACT_SHEET_EDGE,
+    DEFAULT_THUMBNAIL_EDGE, MAX_CONTACT_SHEET_COLUMNS, MAX_CONTACT_SHEET_EDGE,
+    MAX_CONTACT_SHEET_IMAGES, MAX_THUMBNAIL_EDGE, MIN_CONTACT_SHEET_EDGE, MIN_THUMBNAIL_EDGE,
+};
 
 pub const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -33,8 +41,24 @@ const JSONRPC_INVALID_REQUEST: i64 = -32600;
 const JSONRPC_METHOD_NOT_FOUND: i64 = -32601;
 const JSONRPC_INVALID_PARAMS: i64 = -32602;
 
-type ToolHandler = fn(&ServerState, &ToolArgs) -> Result<Value, ToolError>;
+type JsonToolHandler = fn(&ServerState, &ToolArgs) -> Result<Value, ToolError>;
+type ImageToolHandler = fn(&ServerState, &ToolArgs) -> Result<ImageToolResponse, ToolError>;
 type ConditionalPermissionFn = fn(&ToolArgs) -> Result<Vec<Permission>, ToolError>;
+
+enum ToolHandler {
+    Json(JsonToolHandler),
+    Image(ImageToolHandler),
+}
+
+struct ImageToolResponse {
+    metadata: Value,
+    images: Vec<EncodedImage>,
+}
+
+struct EncodedImage {
+    bytes: Vec<u8>,
+    mime_type: &'static str,
+}
 
 #[derive(Debug)]
 enum ToolError {
@@ -116,6 +140,7 @@ impl ToolSpec {
 struct ServerState {
     global: GlobalOptions,
     library_id: String,
+    data_dir: PathBuf,
     permissions: PermissionSet,
 }
 
@@ -124,6 +149,7 @@ impl ServerState {
         let resolved = resolve(global)?;
         let db = resolved.open_read_only()?;
         let pinned_library_id = library_id(&db);
+        let data_dir = resolved.data_dir.clone();
         drop(db);
 
         let mut pinned_global = global.clone();
@@ -140,6 +166,7 @@ impl ServerState {
         Ok(Self {
             global: pinned_global,
             library_id: pinned_library_id,
+            data_dir,
             permissions,
         })
     }
@@ -371,8 +398,14 @@ fn dispatch_tool_call(
         }
     }
 
-    let result = (spec.handler)(state, &args)?;
-    Ok(tool_success_result(result))
+    let response = match spec.handler {
+        ToolHandler::Json(handler) => tool_success_result((handler)(state, &args)?, &[]),
+        ToolHandler::Image(handler) => {
+            let output = (handler)(state, &args)?;
+            tool_success_result(output.metadata, &output.images)
+        }
+    };
+    Ok(response)
 }
 
 fn validate_library_selector(state: &ServerState, args: &ToolArgs) -> Result<(), ToolError> {
@@ -403,10 +436,18 @@ fn list_tools_result(registry: &[ToolSpec], permissions: &PermissionSet) -> Valu
     json!({ "tools": tools })
 }
 
-fn tool_success_result(data: Value) -> Value {
+fn tool_success_result(data: Value, images: &[EncodedImage]) -> Value {
     let text = serde_json::to_string(&data).unwrap_or_else(|_| "{}".to_string());
+    let mut content = vec![json!({ "type": "text", "text": text })];
+    for image in images {
+        content.push(json!({
+            "type": "image",
+            "data": BASE64_STANDARD.encode(&image.bytes),
+            "mimeType": image.mime_type,
+        }));
+    }
     json!({
-        "content": [{ "type": "text", "text": text }],
+        "content": content,
         "structuredContent": data,
     })
 }
@@ -813,6 +854,59 @@ fn schema_get_related_files() -> Value {
     object_schema(properties, &["file_id"])
 }
 
+fn schema_get_thumbnail() -> Value {
+    let mut properties = Map::new();
+    properties.insert("file_id".into(), integer_property("File id."));
+    properties.insert(
+        "max_edge".into(),
+        json!({
+            "type": "integer",
+            "minimum": MIN_THUMBNAIL_EDGE,
+            "maximum": MAX_THUMBNAIL_EDGE,
+            "default": DEFAULT_THUMBNAIL_EDGE,
+            "description": "Maximum edge of the returned thumbnail in pixels (capped at 512).",
+        }),
+    );
+    properties.insert(
+        "include_nsfw".into(),
+        boolean_property("Allow previewing NSFW media (default false; NSFW requires opt-in)."),
+    );
+    object_schema(properties, &["file_id"])
+}
+
+fn schema_get_contact_sheet() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids to render numbered into one sheet (1 to 25 per call)."),
+    );
+    properties.insert(
+        "columns".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": MAX_CONTACT_SHEET_COLUMNS,
+            "default": DEFAULT_CONTACT_SHEET_COLUMNS,
+            "description": "Grid columns (default 4).",
+        }),
+    );
+    properties.insert(
+        "max_edge".into(),
+        json!({
+            "type": "integer",
+            "minimum": MIN_CONTACT_SHEET_EDGE,
+            "maximum": MAX_CONTACT_SHEET_EDGE,
+            "default": DEFAULT_CONTACT_SHEET_EDGE,
+            "description": "Maximum edge of the contact sheet image in pixels (capped at 2048).",
+        }),
+    );
+    properties.insert(
+        "include_nsfw".into(),
+        boolean_property("Allow previewing NSFW media (default false; NSFW requires opt-in)."),
+    );
+    object_schema(properties, &["file_ids"])
+}
+
 fn tool_library_info(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
     args.check_allowed(&[])?;
     let mut data = commands::execute(&state.global, &Command::Info)?;
@@ -1153,6 +1247,198 @@ fn tool_get_related_files(state: &ServerState, args: &ToolArgs) -> Result<Value,
     }))
 }
 
+fn preview_edge_arg(
+    args: &ToolArgs,
+    key: &str,
+    default: u32,
+    min: u32,
+    max: u32,
+    kind: &str,
+) -> Result<u32, ToolError> {
+    let Some(value) = args.optional_usize(key)? else {
+        return Ok(default);
+    };
+    let value = u32::try_from(value).unwrap_or(u32::MAX);
+    if value < min {
+        return Err(ToolError::InvalidParams(format!(
+            "'{key}' must be between {min} and {max}"
+        )));
+    }
+    if value > max {
+        return Err(ToolError::Domain(CliError::payload_too_large(format!(
+            "{kind} max edge is capped at {max} px"
+        ))));
+    }
+    Ok(value)
+}
+
+fn tool_get_thumbnail(
+    state: &ServerState,
+    args: &ToolArgs,
+) -> Result<ImageToolResponse, ToolError> {
+    args.check_allowed(&["file_id", "max_edge", "include_nsfw"])?;
+    let file_id = args.required_i64("file_id")?;
+    let include_nsfw = args.optional_bool("include_nsfw")?.unwrap_or(false);
+    let max_edge = preview_edge_arg(
+        args,
+        "max_edge",
+        DEFAULT_THUMBNAIL_EDGE,
+        MIN_THUMBNAIL_EDGE,
+        MAX_THUMBNAIL_EDGE,
+        "thumbnail",
+    )?;
+    let db = state.open_pinned_db()?;
+    let file = preview::require_file(&db, file_id)?;
+    preview::ensure_preview_nsfw_allowed(std::slice::from_ref(&file), include_nsfw)?;
+    let rendered = preview::render_thumbnail(&state.data_dir, &file, max_edge, PreviewFormat::Png)?;
+    let mime_type = rendered.mime_type();
+    let width = rendered.width;
+    let height = rendered.height;
+    let byte_len = rendered.bytes.len();
+    let file_dto = commands::build_dtos(&db, vec![file], false)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            ToolError::Domain(CliError::domain(
+                "serialization_error",
+                "thumbnail file DTO missing",
+            ))
+        })?;
+    let metadata = json!({
+        "file_id": file_dto.file.id,
+        "asset_id": file_dto.asset_id,
+        "library_id": file_dto.library_id,
+        "root_id": file_dto.root_id,
+        "relative_path": file_dto.relative_path,
+        "is_nsfw": file_dto.file.is_nsfw,
+        "file": file_dto,
+        "image": {
+            "mime_type": mime_type,
+            "format": PreviewFormat::Png.name(),
+            "width": width,
+            "height": height,
+            "bytes": byte_len,
+            "max_edge": max_edge,
+        },
+    });
+    Ok(ImageToolResponse {
+        metadata,
+        images: vec![EncodedImage {
+            bytes: rendered.bytes,
+            mime_type,
+        }],
+    })
+}
+
+fn tool_get_contact_sheet(
+    state: &ServerState,
+    args: &ToolArgs,
+) -> Result<ImageToolResponse, ToolError> {
+    args.check_allowed(&["file_ids", "columns", "max_edge", "include_nsfw"])?;
+    let ids = args.optional_id_array("file_ids")?.ok_or_else(|| {
+        ToolError::InvalidParams("missing required argument 'file_ids'".to_string())
+    })?;
+    if ids.is_empty() {
+        return Err(ToolError::InvalidParams(
+            "'file_ids' must contain at least 1 file id".to_string(),
+        ));
+    }
+    if ids.len() > MAX_CONTACT_SHEET_IMAGES {
+        return Err(ToolError::Domain(CliError::payload_too_large(format!(
+            "contact sheets accept at most {MAX_CONTACT_SHEET_IMAGES} images per call"
+        ))));
+    }
+    let columns = match args.optional_usize("columns")? {
+        None => DEFAULT_CONTACT_SHEET_COLUMNS,
+        Some(0) => {
+            return Err(ToolError::InvalidParams(format!(
+                "'columns' must be between 1 and {MAX_CONTACT_SHEET_COLUMNS}"
+            )))
+        }
+        Some(columns) if columns > MAX_CONTACT_SHEET_COLUMNS => {
+            return Err(ToolError::InvalidParams(format!(
+                "'columns' must be between 1 and {MAX_CONTACT_SHEET_COLUMNS}"
+            )))
+        }
+        Some(columns) => columns,
+    };
+    let max_edge = preview_edge_arg(
+        args,
+        "max_edge",
+        DEFAULT_CONTACT_SHEET_EDGE,
+        MIN_CONTACT_SHEET_EDGE,
+        MAX_CONTACT_SHEET_EDGE,
+        "contact sheet",
+    )?;
+    let include_nsfw = args.optional_bool("include_nsfw")?.unwrap_or(false);
+    let db = state.open_pinned_db()?;
+    let mut files = Vec::with_capacity(ids.len());
+    for id in &ids {
+        files.push(preview::require_file(&db, *id)?);
+    }
+    preview::ensure_preview_nsfw_allowed(&files, include_nsfw)?;
+    let sheet = preview::render_contact_sheet(
+        &state.data_dir,
+        &files,
+        columns,
+        max_edge,
+        PreviewFormat::Jpeg,
+    )?;
+    let dtos = commands::build_dtos(&db, files.clone(), false)?;
+    let mut items = Vec::with_capacity(files.len());
+    for ((file, dto), tile) in files.iter().zip(dtos).zip(sheet.tiles.iter()) {
+        let model = file
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.model_name.clone());
+        let prompt = preview::preview_prompt(file);
+        let label = preview::preview_label(file);
+        items.push(json!({
+            "index": tile.index,
+            "file_id": file.id,
+            "asset_id": dto.asset_id,
+            "library_id": dto.library_id,
+            "root_id": dto.root_id,
+            "relative_path": dto.relative_path,
+            "is_nsfw": file.is_nsfw,
+            "model": model,
+            "prompt": prompt,
+            "label": label,
+            "x": tile.x,
+            "y": tile.y,
+            "width": tile.width,
+            "height": tile.height,
+        }));
+    }
+    let mime_type = sheet.image.mime_type();
+    let width = sheet.image.width;
+    let height = sheet.image.height;
+    let byte_len = sheet.image.bytes.len();
+    let metadata = json!({
+        "image": {
+            "mime_type": mime_type,
+            "format": PreviewFormat::Jpeg.name(),
+            "width": width,
+            "height": height,
+            "bytes": byte_len,
+            "max_edge": max_edge,
+        },
+        "columns": sheet.columns,
+        "rows": sheet.rows,
+        "cell_size": sheet.cell_size,
+        "margin": sheet.margin,
+        "gap": sheet.gap,
+        "items": items,
+    });
+    Ok(ImageToolResponse {
+        metadata,
+        images: vec![EncodedImage {
+            bytes: sheet.image.bytes,
+            mime_type,
+        }],
+    })
+}
+
 static TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "library_info",
@@ -1162,7 +1448,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: no_arguments_schema,
-        handler: tool_library_info,
+        handler: ToolHandler::Json(tool_library_info),
     },
     ToolSpec {
         name: "library_stats",
@@ -1172,7 +1458,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: schema_library_stats,
-        handler: tool_library_stats,
+        handler: ToolHandler::Json(tool_library_stats),
     },
     ToolSpec {
         name: "list_folders",
@@ -1182,7 +1468,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: no_arguments_schema,
-        handler: tool_list_folders,
+        handler: ToolHandler::Json(tool_list_folders),
     },
     ToolSpec {
         name: "list_tags",
@@ -1192,7 +1478,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: no_arguments_schema,
-        handler: tool_list_tags,
+        handler: ToolHandler::Json(tool_list_tags),
     },
     ToolSpec {
         name: "list_albums",
@@ -1202,7 +1488,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: no_arguments_schema,
-        handler: tool_list_albums,
+        handler: ToolHandler::Json(tool_list_albums),
     },
     ToolSpec {
         name: "list_models",
@@ -1212,7 +1498,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: no_arguments_schema,
-        handler: tool_list_models,
+        handler: ToolHandler::Json(tool_list_models),
     },
     ToolSpec {
         name: "search_files",
@@ -1222,7 +1508,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: schema_search_files,
-        handler: tool_search_files,
+        handler: ToolHandler::Json(tool_search_files),
     },
     ToolSpec {
         name: "get_file",
@@ -1232,7 +1518,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: schema_get_file,
-        handler: tool_get_file,
+        handler: ToolHandler::Json(tool_get_file),
     },
     ToolSpec {
         name: "get_files",
@@ -1242,7 +1528,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: schema_get_files,
-        handler: tool_get_files,
+        handler: ToolHandler::Json(tool_get_files),
     },
     ToolSpec {
         name: "resolve_path",
@@ -1252,7 +1538,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: schema_resolve_path,
-        handler: tool_resolve_path,
+        handler: ToolHandler::Json(tool_resolve_path),
     },
     ToolSpec {
         name: "find_duplicates",
@@ -1262,7 +1548,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: schema_find_duplicates,
-        handler: tool_find_duplicates,
+        handler: ToolHandler::Json(tool_find_duplicates),
     },
     ToolSpec {
         name: "compare_files",
@@ -1272,7 +1558,7 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: schema_compare_files,
-        handler: tool_compare_files,
+        handler: ToolHandler::Json(tool_compare_files),
     },
     ToolSpec {
         name: "get_related_files",
@@ -1282,7 +1568,27 @@ static TOOLS: &[ToolSpec] = &[
         read_only: true,
         destructive: false,
         input_schema: schema_get_related_files,
-        handler: tool_get_related_files,
+        handler: ToolHandler::Json(tool_get_related_files),
+    },
+    ToolSpec {
+        name: "get_thumbnail",
+        description: "Render one bounded PNG thumbnail (max edge 512 px) and return MCP image content plus file metadata. Requires the preview permission; NSFW media requires include_nsfw=true.",
+        base_permissions: &[Permission::Preview],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_get_thumbnail,
+        handler: ToolHandler::Image(tool_get_thumbnail),
+    },
+    ToolSpec {
+        name: "get_contact_sheet",
+        description: "Render up to 25 numbered thumbnails into one bounded JPEG contact sheet (max edge 2048 px, default 4 columns) and return MCP image content plus the index-to-file/asset mapping. Requires the preview permission; NSFW media requires include_nsfw=true.",
+        base_permissions: &[Permission::Preview],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_get_contact_sheet,
+        handler: ToolHandler::Image(tool_get_contact_sheet),
     },
 ];
 
@@ -1300,6 +1606,7 @@ mod tests {
         ServerState {
             global,
             library_id: "library-test".into(),
+            data_dir: PathBuf::new(),
             permissions,
         }
     }
@@ -1308,7 +1615,7 @@ mod tests {
         name: &'static str,
         base_permissions: &'static [Permission],
         conditional_permissions: Option<ConditionalPermissionFn>,
-        handler: ToolHandler,
+        handler: JsonToolHandler,
     ) -> ToolSpec {
         ToolSpec {
             name,
@@ -1318,7 +1625,7 @@ mod tests {
             read_only: true,
             destructive: false,
             input_schema: no_arguments_schema,
-            handler,
+            handler: ToolHandler::Json(handler),
         }
     }
 
@@ -1343,6 +1650,7 @@ mod tests {
         ServerState {
             global: GlobalOptions::default(),
             library_id: "library-test".into(),
+            data_dir: PathBuf::new(),
             permissions: PermissionSet::with_permissions(permissions.iter().copied()),
         }
     }

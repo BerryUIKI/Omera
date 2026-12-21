@@ -1,7 +1,7 @@
 //! M1 read commands. Every command opens the library read-only.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use omera_domain::{
     Album, CheckpointModelStat, FileSortField, Folder, ImageFile, PageCursor, PromptInsights,
@@ -9,13 +9,15 @@ use omera_domain::{
 };
 use omera_storage::{Database, FileAssetIdentity};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::args::{
-    Command, GlobalOptions, ResolveArgs, SearchArgs, ShowArgs, StatsArgs, MAX_ITEMS_PER_CALL,
+    Command, ContactSheetArgs, GlobalOptions, ResolveArgs, SearchArgs, ShowArgs, StatsArgs,
+    ThumbnailArgs, MAX_ITEMS_PER_CALL,
 };
 use crate::error::CliError;
 use crate::library::{library_id, resolve, ResolvedLibrary};
+use crate::preview::{self, PreviewFormat};
 
 #[derive(Debug, Serialize)]
 pub struct FileDto {
@@ -208,6 +210,8 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
             let db = resolved.open_read_only()?;
             to_value(libraries(&resolved, &db)?)
         }
+        Command::Thumbnail(args) => preview_thumbnail(global, args),
+        Command::ContactSheet(args) => preview_contact_sheet(global, args),
         Command::Help | Command::Version | Command::Mcp(_) => {
             Err(CliError::usage("not a data command"))
         }
@@ -555,4 +559,102 @@ fn libraries(resolved: &ResolvedLibrary, db: &Database) -> Result<LibrariesOutpu
             active: true,
         }],
     })
+}
+
+fn preview_thumbnail(global: &GlobalOptions, args: &ThumbnailArgs) -> Result<Value, CliError> {
+    let resolved = resolve(global)?;
+    let db = resolved.open_read_only()?;
+    let file = preview::require_file(&db, args.file_id)?;
+    preview::ensure_preview_nsfw_allowed(std::slice::from_ref(&file), args.include_nsfw)?;
+    let format = PreviewFormat::from_path(&args.out)?;
+    let rendered = preview::render_thumbnail(&resolved.data_dir, &file, args.max_edge, format)?;
+    let source_path = Path::new(&file.path);
+    let out = preview::write_preview_output(
+        &args.out,
+        &rendered,
+        &[source_path, resolved.db_path.as_path()],
+    )?;
+    let dto = build_dtos(&db, vec![file], false)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| CliError::domain("serialization_error", "thumbnail file DTO missing"))?;
+    Ok(json!({
+        "out": out.to_string_lossy().to_string(),
+        "format": format.name(),
+        "mime_type": rendered.mime_type(),
+        "width": rendered.width,
+        "height": rendered.height,
+        "bytes": rendered.bytes.len(),
+        "max_edge": args.max_edge,
+        "file_id": dto.file.id,
+        "asset_id": dto.asset_id,
+        "file": dto,
+    }))
+}
+
+fn preview_contact_sheet(
+    global: &GlobalOptions,
+    args: &ContactSheetArgs,
+) -> Result<Value, CliError> {
+    let resolved = resolve(global)?;
+    let db = resolved.open_read_only()?;
+    let mut files = Vec::with_capacity(args.ids.len());
+    for id in &args.ids {
+        files.push(preview::require_file(&db, *id)?);
+    }
+    preview::ensure_preview_nsfw_allowed(&files, args.include_nsfw)?;
+    let format = PreviewFormat::from_path(&args.out)?;
+    let sheet = preview::render_contact_sheet(
+        &resolved.data_dir,
+        &files,
+        args.columns,
+        args.max_edge,
+        format,
+    )?;
+
+    let mut protected: Vec<PathBuf> = files.iter().map(|file| PathBuf::from(&file.path)).collect();
+    protected.push(resolved.db_path.clone());
+    let protected_refs: Vec<&Path> = protected.iter().map(PathBuf::as_path).collect();
+    let out = preview::write_preview_output(&args.out, &sheet.image, &protected_refs)?;
+
+    let dtos = build_dtos(&db, files.clone(), false)?;
+    let mut items = Vec::with_capacity(files.len());
+    for ((file, dto), tile) in files.iter().zip(dtos).zip(sheet.tiles.iter()) {
+        let metadata = file.metadata.as_ref();
+        let model = metadata.and_then(|metadata| metadata.model_name.clone());
+        let prompt = preview::preview_prompt(file);
+        let label = preview::preview_label(file);
+        items.push(json!({
+            "index": tile.index,
+            "file_id": file.id,
+            "asset_id": dto.asset_id,
+            "library_id": dto.library_id,
+            "root_id": dto.root_id,
+            "relative_path": dto.relative_path,
+            "is_nsfw": file.is_nsfw,
+            "model": model,
+            "prompt": prompt,
+            "label": label,
+            "x": tile.x,
+            "y": tile.y,
+            "width": tile.width,
+            "height": tile.height,
+        }));
+    }
+
+    Ok(json!({
+        "out": out.to_string_lossy().to_string(),
+        "format": format.name(),
+        "mime_type": sheet.image.mime_type(),
+        "width": sheet.image.width,
+        "height": sheet.image.height,
+        "bytes": sheet.image.bytes.len(),
+        "columns": sheet.columns,
+        "rows": sheet.rows,
+        "cell_size": sheet.cell_size,
+        "margin": sheet.margin,
+        "gap": sheet.gap,
+        "max_edge": args.max_edge,
+        "items": items,
+    }))
 }

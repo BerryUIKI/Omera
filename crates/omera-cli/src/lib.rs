@@ -6,3 +6,4 @@ pub mod error;
 pub mod library;
 pub mod mcp;
 pub mod permissions;
+pub mod preview;

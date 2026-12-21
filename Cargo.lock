@@ -3634,7 +3634,9 @@ dependencies = [
 name = "omera-cli"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
  "dirs",
+ "image",
  "omera-domain",
  "omera-storage",
  "serde",
