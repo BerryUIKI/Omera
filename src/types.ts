@@ -970,6 +970,7 @@ export interface LegacyCleanupResult {
 }
 
 export type FileOperationKind = "copy" | "move" | "trash";
+export type FileOperationMode = FileOperationKind;
 
 export interface ExcludedSidecar {
   path: string;
@@ -991,5 +992,23 @@ export interface FileOperationPlan {
   items: FileOperationItemPlan[];
   allowed_count: number;
   blocked_count: number;
+}
+
+export type FileOperationItemStatus = "succeeded" | "failed";
+
+export interface FileOperationItemOutcome {
+  path: string;
+  status: FileOperationItemStatus;
+  reason: string | null;
+  error: string | null;
+}
+
+export interface FileOperationReport {
+  operation: FileOperationKind;
+  target_folder_id: number | null;
+  items: FileOperationItemOutcome[];
+  succeeded_count: number;
+  failed_count: number;
+  recovery_journal: string | null;
 }
 

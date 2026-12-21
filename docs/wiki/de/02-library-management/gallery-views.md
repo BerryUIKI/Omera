@@ -28,7 +28,7 @@ Verwenden Sie die Schaltflächen in der oberen Symbolleiste oder das Menü (`Ans
   - Dimensionen (`Breite × Höhe`)
   - Dateigröße (formatiert in KB/MB)
   - Änderungszeitstempel
-  - Sterne-Bewertung (0–5 Sterne)
+  - Sterne-Bewertung (1–10)
   - Ästhetik-Score (Aesthetic Prediction)
 
 ### 4. Visuelle Ähnlichkeitsansicht
@@ -47,7 +47,7 @@ Unter **Einstellungen > Galerie** können Sie die Option **Karten-Badges anzeige
 - **Dimensions-Badge**: Native Pixelauflösung (z. B. `1024×1024` oder `832×1216`).
 - **Video-Dauer & FPS**: Zeigt bei Animationen und Videos die Spieldauer (z. B. `00:04`) und Bildrate (`24 fps`) an.
 - **Generator-Signatur**: Erkennt die Erzeuger-Signatur (z. B. `WebUI`, `ComfyUI`, `NovelAI`, `Fooocus`).
-- **Sterne-Bewertungs-Overlay**: Zeigt die aktive Sternebewertung (★ 1–5).
+- **Sterne-Bewertungs-Overlay**: Zeigt die aktive Bewertung (★ 1–10).
 - **Favoriten-Markierung**: Ein goldenes Sternsymbol in der oberen rechten Ecke für favorisierte Bilder.
 
 ---

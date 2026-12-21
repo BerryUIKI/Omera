@@ -17,6 +17,7 @@ import {
 import { loadAppConfig } from "../utils/config";
 import { useFileCuration, type CurationChange } from "../utils/file-curation";
 import { useNotification } from "../utils/notification";
+import { RATING_VALUES, ratingLabel, ratingPatchValue } from "../utils/rating";
 
 const WorkflowGraphModal = defineAsyncComponent(() => import("./WorkflowGraphModal.vue"));
 const workflowGraphOpen = ref(false);
@@ -167,7 +168,7 @@ async function removeTag(tagId: number) {
 
 const { busy: curationBusy, error: curationError, run: curate } = useFileCuration(() => props.file, change => emit("curated", change));
 function setRating(rating: number) {
-  return curate({ kind: "rating", value: rating === 0 || props.file?.rating === rating ? null : rating });
+  return curate({ kind: "rating", value: ratingPatchValue(props.file, rating) });
 }
 function toggleFavorite() { return curate({ kind: "favorite", value: !props.file?.is_favorite }); }
 function toggleNsfw() { return curate({ kind: "sensitive", value: !props.file?.is_nsfw }); }
@@ -377,19 +378,24 @@ function onWorkflowDragStart(e: DragEvent) {
 
       <!-- Quick Actions (Rating, Fav, NSFW, Album, Tag) -->
       <div class="quick-actions-bar">
-        <!-- Stars -->
-        <div class="rating-stars" :title="t.preview.ratingShortcut">
-          <button
-            v-for="star in 5"
-            :key="star"
-            type="button"
-            class="star-btn"
-            :class="{ active: (file.rating ?? 0) >= star }"
-            :aria-label="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star))"
-            :disabled="curationBusy || file.id == null" @click="setRating(star)"
-          >
-            <AppIcon name="star" />
-          </button>
+        <!-- Ten-point rating control -->
+        <div class="rating-control">
+          <div class="rating-stars" :title="t.preview.ratingShortcut">
+            <button
+              v-for="star in RATING_VALUES"
+              :key="star"
+              type="button"
+              class="star-btn"
+              :class="{ active: (file.rating ?? 0) >= star }"
+              :aria-label="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star))"
+              :title="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star))"
+              :aria-pressed="file.rating != null && file.rating >= star"
+              :disabled="curationBusy || file.id == null" @click="setRating(star)"
+            >
+              <AppIcon name="star" />
+            </button>
+          </div>
+          <span class="rating-score" :class="{ unrated: file.rating == null }">{{ ratingLabel(file, t.preview.unrated) }}</span>
         </div>
 
         <div class="action-btn-group">
@@ -1086,15 +1092,32 @@ function onWorkflowDragStart(e: DragEvent) {
 }
 
 /* The rating is the value marker: amber, 15 px, no scaling on hover. */
+.rating-control {
+  display: flex;
+  align-items: center;
+  gap: var(--om-space-2);
+}
+
 .rating-stars {
   display: flex;
-  gap: var(--om-space-1);
+  gap: 0;
+}
+
+.rating-score {
+  font-size: 0.72rem;
+  color: var(--om-signal-value);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rating-score.unrated {
+  color: var(--om-text-muted);
 }
 
 .star-btn {
   display: grid;
   place-items: center;
-  width: 22px;
+  width: 16px;
   height: 22px;
   background: transparent;
   border: none;

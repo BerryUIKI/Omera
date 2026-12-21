@@ -118,7 +118,7 @@ In Table view, open **Columns** to show/hide fields and edit widths in pixels, t
 The right inspector (`I` to toggle) reveals deep lossless generation metadata for the active selection:
 
 - **Media Preview**: High-res thumbnail with NSFW unblur toggle and Quick Look trigger.
-- **Curation Controls**: Star rating (0–5 stars), Favorite toggle (`F`), and NSFW flag.
+- **Curation Controls**: Star rating (1–10 stars), Favorite toggle (`F`), and NSFW flag.
 - **Positive Prompt**: Tokenized prompt view. Each prompt token is rendered as an interactive chip:
   - Click any token to search for it across your library.
   - Click the copy button to copy the entire positive prompt.

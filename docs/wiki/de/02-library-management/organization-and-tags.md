@@ -8,9 +8,9 @@ Omera bietet leistungsfähige Kurationsmechanismen, um zehntausende Kunstwerke s
 
 Omera nutzt ein Bewertungssystem mit doppelter Genauigkeit, das direkt in SQLite gespeichert wird (`files.rating` und `files.aesthetic_score`):
 
-### Sterne-Bewertungen (0 bis 5 Sterne)
+### Sterne-Bewertungen (10-Punkte-Skala)
 - **Tastaturkürzel**: Wählen Sie ein oder mehrere Bilder aus und drücken Sie:
-  - `1` bis `5`: Weist die entsprechende Anzahl an Sternen sofort zu.
+  - `1` bis `9` (Umschalt+0 für 10): Weist die entsprechende Bewertung sofort zu.
   - `0`: Löscht die Bewertung.
 - **Inspektor / Aktionsleiste**: Unterstützt über Auswahlmenüs auch feinere Abstufungen.
 - **Datenbankindizierung**: Die Spalte `rating` ist über SQLite-B-Trees indiziert, was Abfragen wie `rating:>=4` oder `rating:5` selbst in Bibliotheken mit 500.000 Elementen in Sekundenbruchteilen ausführt.

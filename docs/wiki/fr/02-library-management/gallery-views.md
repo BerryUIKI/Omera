@@ -28,7 +28,7 @@ Utilisez les boutons de la barre d'outils supérieure ou les raccourcis du menu 
   - Dimensions (`Largeur × Hauteur`)
   - Taille du fichier (formatée en Ko/Mo)
   - Date et heure de dernière modification
-  - Note par étoiles (0–5 / 1–10)
+  - Note par étoiles (1–10)
   - Score esthétique prédictif
 
 ### 4. Vue de correspondance par similarité visuelle
@@ -47,7 +47,7 @@ Dans **Préférences > Galerie**, vous pouvez activer ou désactiver l'option **
 - **Badge de dimensions** : Résolution native en pixels (ex. `1024×1024` ou `832×1216`).
 - **Durée & FPS vidéo** : Pour les animations et vidéos, indique le temps de lecture (ex. `00:04`) et la fréquence d'images (`24 fps`).
 - **Signature du générateur** : Identifie les signatures de moteurs (ex. `WebUI`, `ComfyUI`, `NovelAI`, `Fooocus`).
-- **Incrustation de la note** : Affiche la note par étoiles active (★ 1–5).
+- **Incrustation de la note** : Affiche la note active (★ 1–10).
 - **Indicateur Favori** : Icône d'étoile dorée dans le coin supérieur droit pour les images mises en signet.
 
 ---

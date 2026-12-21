@@ -22,11 +22,8 @@ Omera está diseñado con un flujo de trabajo centrado en el teclado (**keyboard
 
 | Atajo | Acción | Descripción |
 | :--- | :--- | :--- |
-| `1` | **Puntuar 1 estrella** | Asignar 1 estrella a los elementos seleccionados. |
-| `2` | **Puntuar 2 estrellas** | Asignar 2 estrellas a los elementos seleccionados. |
-| `3` | **Puntuar 3 estrellas** | Asignar 3 estrellas a los elementos seleccionados. |
-| `4` | **Puntuar 4 estrellas** | Asignar 4 estrellas a los elementos seleccionados. |
-| `5` | **Puntuar 5 estrellas** | Asignar 5 estrellas a los elementos seleccionados. |
+| `1`–`9` | **Puntuar 1–9** | Asigna una puntuación (1–9) a los elementos seleccionados. |
+| `Mayús+0` | **Puntuar 10** | Asigna la puntuación máxima a los elementos seleccionados. |
 | `0` | **Borrar puntuación** | Eliminar la puntuación de estrellas de los elementos seleccionados. |
 | `F` | **Alternar favorito** | Marcar o desmarcar como favorito los elementos seleccionados. |
 

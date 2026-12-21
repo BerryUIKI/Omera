@@ -22,16 +22,13 @@ Omera ist für einen **Tastatur-fokussierten Arbeitsablauf** optimiert. Sie kön
 
 | Tastenkürzel | Aktion | Beschreibung |
 | :--- | :--- | :--- |
-| `1` | **1 Stern vergeben** | Weist dem ausgewählten Element 1 Stern zu. |
-| `2` | **2 Sterne vergeben** | Weist dem ausgewählten Element 2 Sterne zu. |
-| `3` | **3 Sterne vergeben** | Weist dem ausgewählten Element 3 Sterne zu. |
-| `4` | **4 Sterne vergeben** | Weist dem ausgewählten Element 4 Sterne zu. |
-| `5` | **5 Sterne vergeben** | Weist dem ausgewählten Element 5 Sterne zu. |
+| `1`–`9` | **1–9 vergeben** | Weist dem ausgewählten Element eine Bewertung 1–9 zu. |
+| `Umschalt+0` | **10 vergeben** | Weist die Höchstbewertung zu. |
 | `0` | **Bewertung löschen** | Entfernt die Sternebewertung von ausgewählten Elementen. |
 | `F` | **Favorit umschalten** | Markiert ausgewählte Elemente als Favorit oder hebt die Markierung auf. |
 
 > [!TIP]
-> **Blindbewertung**: Halten Sie eine Hand auf den Pfeiltasten (`←`, `→`), um durch Bilder zu blättern, während Sie mit der anderen Hand die Zifferntasten `1`–`5` bedienen. Bewertungen werden sofort in die SQLite-Datenbank geschrieben, ohne das Weiterschalten zu verzögern.
+> **Blindbewertung**: Halten Sie eine Hand auf den Pfeiltasten (`←`, `→`), um durch Bilder zu blättern, während Sie mit der anderen Hand die Zifferntasten `1`–`9` (oder `Umschalt+0` für 10) bedienen. Bewertungen werden sofort in die SQLite-Datenbank geschrieben, ohne das Weiterschalten zu verzögern.
 
 ---
 

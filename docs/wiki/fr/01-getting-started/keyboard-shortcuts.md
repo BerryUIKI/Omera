@@ -22,16 +22,13 @@ Omera est pensé pour un **flux de travail axé sur le clavier**. Vous pouvez pa
 
 | Raccourci | Action | Description |
 | :--- | :--- | :--- |
-| `1` | **Noter 1 étoile** | Attribue une note de 1 étoile aux éléments sélectionnés. |
-| `2` | **Noter 2 étoiles** | Attribue une note de 2 étoiles aux éléments sélectionnés. |
-| `3` | **Noter 3 étoiles** | Attribue une note de 3 étoiles aux éléments sélectionnés. |
-| `4` | **Noter 4 étoiles** | Attribue une note de 4 étoiles aux éléments sélectionnés. |
-| `5` | **Noter 5 étoiles** | Attribue une note de 5 étoiles aux éléments sélectionnés. |
+| `1`–`9` | **Noter 1 à 9** | Attribue une note (1 à 9) aux éléments sélectionnés. |
+| `Maj+0` | **Noter 10** | Attribue la note maximale aux éléments sélectionnés. |
 | `0` | **Effacer la note** | Supprime la note par étoiles des éléments sélectionnés. |
 | `F` | **Basculer Favori** | Ajoute ou retire les éléments sélectionnés des favoris. |
 
 > [!TIP]
-> **Notation à l'aveugle** : Vous pouvez garder une main sur les touches fléchées (`←`, `→`) pour faire défiler les images tout en appuyant sur `1`–`5` de l'autre main. Les notes sont écrites instantanément dans SQLite sans interrompre l'affichage.
+> **Notation à l'aveugle** : Vous pouvez garder une main sur les touches fléchées (`←`, `→`) pour faire défiler les images tout en appuyant sur `1`–`9` (ou `Maj+0` pour 10) de l'autre main. Les notes sont écrites instantanément dans SQLite sans interrompre l'affichage.
 
 ---
 

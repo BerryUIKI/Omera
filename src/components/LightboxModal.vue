@@ -9,6 +9,7 @@ import PanelResizeHandle from "./PanelResizeHandle.vue";
 import { conditionalDialog as vViewerDialog, getTopDialog, isEditableTarget } from "../utils/dialog";
 import { fitImageScale, clampViewerScale, zoomTranslation } from "../utils/viewer-geometry";
 import { t } from "../i18n";
+import { RATING_VALUES, ratingFromKey, ratingLabel, ratingPatchValue } from "../utils/rating";
 
 const props = defineProps<{
   file: ImageFile;
@@ -204,7 +205,7 @@ async function copyPrompt() {
 
 const { busy: curationBusy, error: curationError, run: curate } = useFileCuration(() => props.file, change => emit("curated", change));
 function setRating(rating: number) {
-  return curate({ kind: "rating", value: rating === 0 || props.file.rating === rating ? null : rating });
+  return curate({ kind: "rating", value: ratingPatchValue(props.file, rating) });
 }
 
 // Video Player Controls & State
@@ -321,9 +322,10 @@ function handleKeyDown(e: KeyboardEvent) {
     void toggleFavorite();
     return;
   }
-  if (["0", "1", "2", "3", "4", "5"].includes(e.key)) {
+  const rating = ratingFromKey(e.key, e.shiftKey);
+  if (rating !== undefined) {
     e.preventDefault();
-    void setRating(parseInt(e.key, 10));
+    void setRating(rating ?? 0);
     return;
   }
   if (isVideoContainer(props.file.container)) {
@@ -601,18 +603,24 @@ onUnmounted(() => {
     <!-- Bottom HUD Floating Bar -->
     <footer class="lightbox-footer">
       <div class="footer-center-hud">
-        <!-- Quick Rating -->
-        <div class="stars-row">
-          <button
-            v-for="star in 5"
-            :key="star"
-            type="button"
-            class="star-hud-btn"
-            :class="{ active: (file.rating ?? 0) >= star }"
-            :disabled="curationBusy || file.id == null" @click="setRating(star)"
-          >
-            <AppIcon name="star" :size="12" />
-          </button>
+        <!-- Quick Rating (ten-point scale) -->
+        <div class="rating-control">
+          <div class="stars-row" :title="t.preview.ratingShortcut">
+            <button
+              v-for="star in RATING_VALUES"
+              :key="star"
+              type="button"
+              class="star-hud-btn"
+              :class="{ active: (file.rating ?? 0) >= star }"
+              :aria-label="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star))"
+              :title="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star))"
+              :aria-pressed="file.rating != null && file.rating >= star"
+              :disabled="curationBusy || file.id == null" @click="setRating(star)"
+            >
+              <AppIcon name="star" :size="10" />
+            </button>
+          </div>
+          <span class="rating-score" :class="{ unrated: file.rating == null }">{{ ratingLabel(file, t.preview.unrated) }}</span>
         </div>
 
         <div class="divider"></div>
@@ -854,9 +862,26 @@ onUnmounted(() => {
   box-shadow: 0 10px 25px var(--om-scrim);
 }
 
+.rating-control {
+  display: flex;
+  align-items: center;
+  gap: var(--om-space-2);
+}
+
+.rating-score {
+  font-size: 0.72rem;
+  color: var(--om-signal-value);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rating-score.unrated {
+  color: var(--om-text-muted);
+}
+
 .stars-row {
   display: flex;
-  gap: 2px;
+  gap: 0;
 }
 
 .star-hud-btn {
@@ -866,7 +891,7 @@ onUnmounted(() => {
   border: none;
   color: var(--om-text-muted);
   cursor: pointer;
-  padding: 0 2px;
+  padding: 0 1px;
   transition: color var(--om-dur-micro) var(--om-ease-standard);
 }
 

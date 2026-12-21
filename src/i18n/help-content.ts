@@ -134,11 +134,11 @@ export const HELP_TOPICS: Record<LocaleKey, HelpTopic[]> = {
       summary: "Single-key shortcuts for rapid culling, rating, comparing and navigation.",
       content: [
         "Keyboard shortcuts let you triage thousands of images without taking your hands off the keyboard.",
-        "Rating & Culling: use 1-5 to rate, 0 to clear, and Delete/Backspace to move selected items to the system Trash.",
+        "Rating & Culling: use 1-9 to rate, Shift+0 for 10, 0 to clear, and Delete/Backspace to move selected items to the system Trash.",
         "Compare Mode: select 2 to 4 images and press C for the side-by-side matrix with synchronized pan and zoom.",
       ],
       shortcuts: [
-        { key: "1 - 5", desc: "Set star rating on selection" },
+        { key: "1 - 9, Shift+0", desc: "Set star rating on selection" },
         { key: "0", desc: "Clear rating on selection" },
         { key: "F", desc: "Toggle favorite bookmark" },
         { key: "C", desc: "Side-by-side compare selected images" },
@@ -296,11 +296,11 @@ export const HELP_TOPICS: Record<LocaleKey, HelpTopic[]> = {
       summary: "Ein-Tasten-Kürzel für Bewertung, Vergleich und Navigation.",
       content: [
         "Tastenkürzel ermöglichen die Sichtung tausender Bilder ohne Maus.",
-        "Bewertung: 1-5 setzt Sterne, 0 löscht sie; Entf/Backspace verschiebt in den Papierkorb.",
+        "Bewertung: 1-9 setzt Sterne, Umschalt+0 für 10, 0 löscht sie; Entf/Backspace verschiebt in den Papierkorb.",
         "Vergleich: 2-4 Bilder auswählen und C für die synchronisierte Vergleichsmatrix drücken.",
       ],
       shortcuts: [
-        { key: "1 - 5", desc: "Sternebewertung für die Auswahl" },
+        { key: "1 - 9, Umschalt+0", desc: "Sternebewertung für die Auswahl" },
         { key: "0", desc: "Bewertung löschen" },
         { key: "F", desc: "Favorit umschalten" },
         { key: "C", desc: "Auswahl nebeneinander vergleichen" },
@@ -458,11 +458,11 @@ export const HELP_TOPICS: Record<LocaleKey, HelpTopic[]> = {
       summary: "Atajos de una tecla para valorar, comparar y navegar.",
       content: [
         "Los atajos permiten revisar miles de imágenes sin usar el ratón.",
-        "Valoración: 1-5 asigna estrellas, 0 las borra; Supr/Retroceso mueve a la papelera.",
+        "Valoración: 1-9 asigna estrellas, Mayús+0 para 10, 0 las borra; Supr/Retroceso mueve a la papelera.",
         "Comparación: seleccione 2-4 imágenes y pulse C para la matriz sincronizada.",
       ],
       shortcuts: [
-        { key: "1 - 5", desc: "Establecer valoración" },
+        { key: "1 - 9, Mayús+0", desc: "Establecer valoración" },
         { key: "0", desc: "Borrar valoración" },
         { key: "F", desc: "Alternar favorito" },
         { key: "C", desc: "Comparar selección en paralelo" },
@@ -620,11 +620,11 @@ export const HELP_TOPICS: Record<LocaleKey, HelpTopic[]> = {
       summary: "Raccourcis pour noter, comparer et naviguer.",
       content: [
         "Les raccourcis permettent de trier des milliers d'images sans lâcher le clavier.",
-        "Notation : 1-5 attribue les étoiles, 0 les efface ; Suppr/Retour arrière envoie à la corbeille.",
+        "Notation : 1-9 attribue les étoiles, Maj+0 pour 10, 0 les efface ; Suppr/Retour arrière envoie à la corbeille.",
         "Comparaison : sélectionnez 2 à 4 images et appuyez sur C.",
       ],
       shortcuts: [
-        { key: "1 - 5", desc: "Définir la note" },
+        { key: "1 - 9, Maj+0", desc: "Définir la note" },
         { key: "0", desc: "Effacer la note" },
         { key: "F", desc: "Basculer favori" },
         { key: "C", desc: "Comparer côte à côte" },
@@ -782,11 +782,11 @@ export const HELP_TOPICS: Record<LocaleKey, HelpTopic[]> = {
       summary: "評価、比較、移動のための単キーショートカット。",
       content: [
         "ショートカットで数千枚の画像をキーボードだけで選別できます。",
-        "評価：1-5 で星を設定、0 で解除。Delete/Backspace でゴミ箱へ移動。",
+        "評価：1-9 で星を設定、Shift+0 で 10、0 で解除。Delete/Backspace でゴミ箱へ移動。",
         "比較：2〜4 枚を選び C で同期パン/ズーム付きの比較マトリクスを開きます。",
       ],
       shortcuts: [
-        { key: "1 - 5", desc: "選択に星評価を設定" },
+        { key: "1 - 9, Shift+0", desc: "選択に星評価を設定" },
         { key: "0", desc: "評価をクリア" },
         { key: "F", desc: "お気に入り切替" },
         { key: "C", desc: "選択を並べて比較" },
@@ -944,11 +944,11 @@ export const HELP_TOPICS: Record<LocaleKey, HelpTopic[]> = {
       summary: "用于筛选、评分、对比与导航的单键快捷键。",
       content: [
         "快捷键让提示词工程师和创作者无需离开键盘即可筛选数千张图片。",
-        "评分：数字 1-5 设置星级，0 清除评分；Delete/Backspace 移入系统回收站。",
+        "评分：数字 1-9 设置星级，Shift+0 设为 10，0 清除评分；Delete/Backspace 移入系统回收站。",
         "对比：选择 2-4 张图片后按 C，打开同步平移与缩放的双图对比矩阵。",
       ],
       shortcuts: [
-        { key: "1 - 5", desc: "为选中项设置星级" },
+        { key: "1 - 9, Shift+0", desc: "为选中项设置星级" },
         { key: "0", desc: "清除评分" },
         { key: "F", desc: "切换收藏" },
         { key: "C", desc: "并排对比选中项" },
@@ -1106,11 +1106,11 @@ export const HELP_TOPICS: Record<LocaleKey, HelpTopic[]> = {
       summary: "用於篩選、評分、對比與導覽的單鍵快捷鍵。",
       content: [
         "快捷鍵讓提示詞工程師與創作者無需離開鍵盤即可篩選數千張圖片。",
-        "評分：數字 1-5 設定星級，0 清除評分；Delete/Backspace 移至系統回收桶。",
+        "評分：數字 1-9 設定星級，Shift+0 設為 10，0 清除評分；Delete/Backspace 移至系統回收桶。",
         "對比：選取 2-4 張圖片後按 C，開啟同步平移與縮放的並排對比矩陣。",
       ],
       shortcuts: [
-        { key: "1 - 5", desc: "為選取項目設定星級" },
+        { key: "1 - 9, Shift+0", desc: "為選取項目設定星級" },
         { key: "0", desc: "清除評分" },
         { key: "F", desc: "切換收藏" },
         { key: "C", desc: "並排比較選取項目" },

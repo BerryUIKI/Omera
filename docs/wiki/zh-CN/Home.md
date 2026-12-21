@@ -16,7 +16,7 @@ Omera 是一款开源、本地优先（Local-First）的媒体资产管理与提
 ### [第 2 章：资产管理与画廊浏览](02-library-management/folder-modes-and-import.md)
 - **[媒体导入与文件夹三大模式](02-library-management/folder-modes-and-import.md)**：外链模式（模式 A：外部只读引用）、托管项目库模式（模式 B：集中管理归档）与 AI 管线模式（模式 C：防抖实时监听与延迟安全清理）。支持的图像（PNG、WebP、JPEG）及视频（MP4、WebM）格式。
 - **[画廊视图与显示设置](02-library-management/gallery-views.md)**：精通等宽网格（支持 130px–360px 缩放）、瀑布流视图（保留原始宽高比）、详细列表视图与视觉相似度检索视图。卡片状态徽章与敏感内容（NSFW）隐私模糊遮罩。
-- **[资产整理、评分与标签](02-library-management/organization-and-tags.md)**：0–5 级半星级评分体系、一键收藏、自定义相册、8 色标签分类法、批量拖放与批量操作工具栏。
+- **[资产整理、评分与标签](02-library-management/organization-and-tags.md)**：1–10 级评分体系、一键收藏、自定义相册、8 色标签分类法、批量拖放与批量操作工具栏。
 - **[动态媒体与视频支持](02-library-management/video-support.md)**：支持 AnimateDiff、Wan2.1、HunyuanVideo 和 SVD 视频回放；逐帧步进、循环/倍速控制面板与内嵌视频工作流无损解析。
 
 ### [第 3 章：检索、元数据与统计洞察](03-discovery-and-analytics/search-and-filtering.md)
@@ -54,7 +54,7 @@ Omera 是一款开源、本地优先（Local-First）的媒体资产管理与提
 | **新建图片堆栈** | `Ctrl + G` | `Cmd + G` |
 | **解散图片堆栈** | `Ctrl + Shift + G` | `Cmd + Shift + G` |
 | **设为堆栈主封面图 (Hero)** | `Alt + S` | `Option + S` |
-| **评分 1–5 星** | `1` – `5`（按 `0` 清除） | `1` – `5`（按 `0` 清除） |
+| **评分 1–10** | `1` – `9`、`Shift+0`（按 `0` 清除） | `1` – `9`、`Shift+0`（按 `0` 清除） |
 | **切换收藏状态** | `F` | `F` |
 | **激活搜索输入框** | `/` 或 `Ctrl + F` | `/` 或 `Cmd + F` |
 | **展开/收起属性检查器** | `I` | `I` |

@@ -31,6 +31,7 @@ import type {
   SmartFolderCount,
   ExportSummary,
   TransformJobReceipt,
+  FileOperationReport,
 } from "./types";
 import { isMissingAlbum, targetCriteria } from "./utils/context-actions";
 import {
@@ -234,6 +235,7 @@ const helpGuideContext = computed(() => {
   return "home";
 });
 const fileOpModalOpen = ref(false);
+const fileOpProcessing = ref(false);
 const fileOpMode = ref<"move" | "copy" | "trash">("move");
 const fileOpTargetFiles = ref<ImageFile[]>([]);
 const missingAlbum = ref<Album | null>(null);
@@ -738,7 +740,9 @@ function handleWindowKeyDown(e: KeyboardEvent) {
       return;
     }
     if (fileOpModalOpen.value) {
-      fileOpModalOpen.value = false;
+      // A running file operation owns the dialog until it settles; Escape must
+      // not discard progress or errors.
+      if (!fileOpProcessing.value) fileOpModalOpen.value = false;
       return;
     }
     if (clipModalOpen.value) {
@@ -827,11 +831,11 @@ function handleWindowKeyDown(e: KeyboardEvent) {
     }
   }
 
-  // Star Ratings: 1 - 5 (or 0 to clear)
-  if (["0", "1", "2", "3", "4", "5"].includes(e.key) && !lightboxFile.value) {
+  // Star Ratings: 1 - 9 (Shift+0 = 10, 0 clears)
+  if (["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].includes(e.key) && !lightboxFile.value) {
     if (primary && primary.id != null) {
       e.preventDefault();
-      const rating = e.key === "0" ? null : parseInt(e.key, 10);
+      const rating = e.key === "0" ? (e.shiftKey ? 10 : null) : parseInt(e.key, 10);
       if (checked.length > 1) {
         void onBatchRate(rating);
       } else {
@@ -1806,14 +1810,21 @@ async function onConfirmCull(draftPaths: string[]) {
   cullModalOpen.value = false;
   if (draftPaths.length === 0) return;
   try {
-    await invoke("trash_files", { filePaths: draftPaths });
-    const nextSelection = new Set(selectedFilePaths.value);
-    for (const p of draftPaths) {
-      nextSelection.delete(p);
+    const report = await invoke<FileOperationReport>("trash_files", { filePaths: draftPaths });
+    const failedPaths = new Set(report.items.filter((item) => item.status === "failed").map((item) => item.path));
+    if (report.succeeded_count > 0) {
+      const nextSelection = new Set(selectedFilePaths.value);
+      for (const p of draftPaths) {
+        if (!failedPaths.has(p)) nextSelection.delete(p);
+      }
+      selectedFilePaths.value = nextSelection;
+      await refreshCounts();
+      await loadFiles();
     }
-    selectedFilePaths.value = nextSelection;
-    await refreshCounts();
-    await loadFiles();
+    if (report.failed_count > 0) {
+      const firstError = report.items.find((item) => item.status === "failed")?.error;
+      notification.showError(firstError ?? t.value.fileOpModal.operationIncomplete);
+    }
   } catch (err) {
     console.error("Failed to cull drafts:", err);
   }
@@ -2098,18 +2109,21 @@ async function onBatchToggleNsfw(isNsfw: boolean) {
 }
 
 function onBatchMove() {
+  fileOpProcessing.value = false;
   fileOpTargetFiles.value = [...selectedFilesList.value];
   fileOpMode.value = "move";
   fileOpModalOpen.value = true;
 }
 
 function onBatchCopy() {
+  fileOpProcessing.value = false;
   fileOpTargetFiles.value = [...selectedFilesList.value];
   fileOpMode.value = "copy";
   fileOpModalOpen.value = true;
 }
 
 function onBatchTrash() {
+  fileOpProcessing.value = false;
   fileOpTargetFiles.value = [...selectedFilesList.value];
   fileOpMode.value = "trash";
   fileOpModalOpen.value = true;
@@ -2119,6 +2133,24 @@ async function onFileOpCompleted() {
   selectedFilePaths.value = new Set();
   await refreshCounts();
   await loadFiles();
+}
+
+async function onFileOpModalCompleted(report: FileOperationReport) {
+  // A partial result still mutated the library: refresh immediately and keep
+  // the remaining failed items open for retry in the modal.
+  await onFileOpCompleted();
+  if (report.failed_count === 0) {
+    fileOpModalOpen.value = false;
+  }
+}
+
+function onFileOpModalClose() {
+  fileOpProcessing.value = false;
+  fileOpModalOpen.value = false;
+}
+
+function onFileOpProcessing(busy: boolean) {
+  fileOpProcessing.value = busy;
 }
 
 function onFileCurated(change: CurationChange) {
@@ -2803,11 +2835,15 @@ function onWindowDragLeave(event: DragEvent) {
 
 async function onDropMoveFiles(payload: { filePaths: string[]; folderId: number }) {
   try {
-    await invoke("move_files", {
+    const report = await invoke<FileOperationReport>("move_files", {
       filePaths: payload.filePaths,
       targetFolderId: payload.folderId,
     });
-    await onFileOpCompleted();
+    if (report.succeeded_count > 0) await onFileOpCompleted();
+    if (report.failed_count > 0) {
+      const firstError = report.items.find((item) => item.status === "failed")?.error;
+      error.value = firstError ? String(firstError) : t.value.fileOpModal.operationIncomplete;
+    }
   } catch (err) {
     error.value = String(err);
   }
@@ -3552,8 +3588,9 @@ function onResetZoom() {
       :mode="fileOpMode"
       :files="fileOpTargetFiles"
       :folders="folders"
-      @close="fileOpModalOpen = false"
-      @completed="onFileOpCompleted"
+      @close="onFileOpModalClose"
+      @completed="onFileOpModalCompleted"
+      @processing="onFileOpProcessing"
     />
 
     <AlbumModal

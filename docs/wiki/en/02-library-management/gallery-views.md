@@ -28,7 +28,7 @@ Use the top toolbar buttons or menu shortcuts (`View`) to toggle between view mo
   - Dimensions (`Width × Height`)
   - File size (formatted KB/MB)
   - Date modified timestamp
-  - Star rating (0–5 / 1–10)
+  - Star rating (1–10)
   - Aesthetic prediction score
 
 ### 4. Visual Similarity Match View
@@ -47,7 +47,7 @@ In **Settings > Display & Safety**, you can toggle **Show Card Badges** on or of
 - **Dimensions Badge**: Native pixel resolution (e.g. `1024×1024` or `832×1216`).
 - **Video Duration & FPS**: For animations and videos, shows playtime (e.g. `00:04`) and framerate (`24 fps`).
 - **Generator Badge**: Identifies generator engine signatures (e.g. `WebUI`, `ComfyUI`, `NovelAI`, `Fooocus`).
-- **Star Rating Overlay**: Displays active star rating (★ 1–5).
+- **Star Rating Overlay**: Displays active star rating and exact score (★ 1–10).
 - **Favorite Flag**: Gold star icon in the upper-right corner for bookmarked images.
 
 ---

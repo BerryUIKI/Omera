@@ -54,7 +54,7 @@ Omera is an open-source, local-first asset manager and prompt workbench engineer
 | **Group into Stack** | `Ctrl + G` | `Cmd + G` |
 | **Ungroup Stack** | `Ctrl + Shift + G` | `Cmd + Shift + G` |
 | **Set as Stack Hero** | `Alt + S` | `Option + S` |
-| **Rate Selected 1–5 Stars** | `1` – `5` (`0` to clear) | `1` – `5` (`0` to clear) |
+| **Rate Selected 1–10** | `1` – `9`, `Shift+0`, `0` clear | `1` – `9`, `Shift+0`, `0` clear |
 | **Toggle Favorite** | `F` | `F` |
 | **Focus Search Bar** | `/` or `Ctrl + F` | `/` or `Cmd + F` |
 | **Toggle Inspector Pane** | `I` | `I` |

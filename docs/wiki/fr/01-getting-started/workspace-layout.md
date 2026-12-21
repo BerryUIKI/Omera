@@ -119,7 +119,7 @@ Dans la vue Tableau, ouvrez **Colonnes** pour afficher/masquer les champs et mod
 L'inspecteur droit (`I` pour l'afficher ou le masquer) dévoile les métadonnées de génération détaillées et sans perte de l'élément sélectionné :
 
 - **Aperçu du média** : Miniature haute résolution avec bouton de défloutage NSFW et déclencheur d'aperçu Lightbox.
-- **Contrôles de curation** : Notation par étoiles (0 à 5 étoiles), bascule Favori (`F`) et indicateur de contenu sensible NSFW.
+- **Contrôles de curation** : Notation par étoiles (1 à 10), bascule Favori (`F`) et indicateur de contenu sensible NSFW.
 - **Prompt positif** : Vue tokenisée du prompt. Chaque jeton de prompt s'affiche sous la forme d'un badge interactif :
   - Cliquez sur un jeton pour le rechercher dans toute la bibliothèque.
   - Cliquez sur le bouton copier pour copier l'intégralité du prompt positif.

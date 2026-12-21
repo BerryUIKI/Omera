@@ -70,9 +70,9 @@ The generator validates command coverage, not Serde field compatibility, safety,
 | `fetch_civitai_preview` | `hash: String` | `Result<Option<String>, String>` |
 | `apply_civitai_to_lora` | `loraId: i64`<br>`hash: String` | `Result<LoraModel, String>` |
 | `plan_file_operation` | `filePaths: Vec<String>`<br>`targetFolderId: Option<i64>`<br>`operation: omera_scan::file_operations::Operation` | `Result<omera_scan::file_operations::FileOperationPlan, String>` |
-| `move_files` | `filePaths: Vec<String>`<br>`targetFolderId: i64` | `Result<usize, String>` |
-| `copy_files` | `filePaths: Vec<String>`<br>`targetFolderId: i64` | `Result<usize, String>` |
-| `trash_files` | `filePaths: Vec<String>` | `Result<usize, String>` |
+| `move_files` | `filePaths: Vec<String>`<br>`targetFolderId: i64` | `Result<omera_scan::file_operations::FileOperationReport, String>` |
+| `copy_files` | `filePaths: Vec<String>`<br>`targetFolderId: i64` | `Result<omera_scan::file_operations::FileOperationReport, String>` |
+| `trash_files` | `filePaths: Vec<String>` | `Result<omera_scan::file_operations::FileOperationReport, String>` |
 | `reveal_in_file_manager` | `path: String` | `Result<(), String>` |
 | `vacuum_database` | (none) | `Result<(), String>` |
 | `backup_database` | `destinationPath: String` | `Result<(), String>` |

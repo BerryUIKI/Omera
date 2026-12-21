@@ -17,7 +17,7 @@ const shortcuts = computed(() => [
   { key: "← / → / ↑ / ↓", desc: "Navigate between images in grid or list" },
   { key: "Cmd/Ctrl + A", desc: t.value.view.selectAll },
   { key: "/ or Cmd/Ctrl + F", desc: "Focus search bar" },
-  { key: "1 - 5", desc: "Quickly rate selected image(s) 1 to 5 stars" },
+  { key: "1 - 9, Shift+0", desc: "Quickly rate selected image(s) 1 to 10 stars" },
   { key: "0", desc: "Clear rating on selected image(s)" },
   { key: "F", desc: "Toggle favorite on selected image(s)" },
   { key: "Shift + M", desc: t.value.view.sessionMaskHint },

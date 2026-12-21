@@ -54,7 +54,7 @@ Omera est un gestionnaire d'actifs multimédias et un studio de prompts open-sou
 | **Grouper dans une pile** | `Ctrl + G` | `Cmd + G` |
 | **Dissocier la pile** | `Ctrl + Maj + G` | `Cmd + Shift + G` |
 | **Définir comme couverture de la pile** | `Alt + S` | `Option + S` |
-| **Noter la sélection de 1 à 5 étoiles** | `1` – `5` (`0` pour effacer) | `1` – `5` (`0` pour effacer) |
+| **Noter la sélection de 1 à 10** | `1` – `9`, `Maj+0`, `0` pour effacer | `1` – `9`, `Maj+0`, `0` pour effacer |
 | **Basculer le statut Favori** | `F` | `F` |
 | **Activer la barre de recherche** | `/` ou `Ctrl + F` | `/` ou `Cmd + F` |
 | **Afficher/Masquer l'inspecteur** | `I` | `I` |

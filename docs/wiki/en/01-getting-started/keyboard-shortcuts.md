@@ -22,16 +22,13 @@ Omera is designed with a **keyboard-first workflow**. You can browse, rate, grou
 
 | Shortcut | Action | Description |
 | :--- | :--- | :--- |
-| `1` | **Rate 1 Star** | Assign 1-star rating to selected item(s). |
-| `2` | **Rate 2 Stars** | Assign 2-star rating to selected item(s). |
-| `3` | **Rate 3 Stars** | Assign 3-star rating to selected item(s). |
-| `4` | **Rate 4 Stars** | Assign 4-star rating to selected item(s). |
-| `5` | **Rate 5 Stars** | Assign 5-star rating to selected item(s). |
+| `1`–`9` | **Rate 1–9 Stars** | Assign a ten-point score (1–9) to selected item(s). |
+| `Shift+0` | **Rate 10** | Assign the top ten-point score to selected item(s). |
 | `0` | **Clear Rating** | Remove star rating from selected item(s). |
 | `F` | **Toggle Favorite** | Bookmark or unbookmark selected item(s). |
 
 > [!TIP]
-> **Blind Rating**: You can keep one hand on the arrow keys (`←`, `→`) to flip through images while pressing `1`–`5` with your other hand. Ratings are written immediately to SQLite without interrupting playback.
+> **Blind Rating**: You can keep one hand on the arrow keys (`←`, `→`) to flip through images while pressing `1`–`9` (or `Shift+0` for 10) with your other hand. Ratings are written immediately to SQLite without interrupting playback.
 
 ---
 
