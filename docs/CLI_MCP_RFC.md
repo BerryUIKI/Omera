@@ -761,12 +761,12 @@ in Berry Workspace while later stages build on it.
 
 | Milestone | Deliverables |
 | --- | --- |
-| **M1** | CLI crate/binary, library resolution, `open_read_only` / `open_read_write`, JSON contract and exit codes, read commands, asset identity fields reserved (`root_id` included), migrations for asset IDs, jobs/plans/journal tables. **Desktop-side new work:** the `PRAGMA data_version` change monitor (dedicated long-lived read-only monitor connection, fresh statement per check, reconnect/reset on library switch/restore/replace) and the lock-class plumbing in `omera`; neither exists today. |
-| **M2** | MCP server with permission model, combined-permission rules and pinned library, search/metadata tools, thumbnails, contact sheets, compare/duplicates, read-only boundary. Usable from Claude Code/Codex. **M2 ends with a Preview release and field acceptance** (below). |
-| **M3** | Tags, albums, ratings, favorites, NSFW flags (CLI + MCP `organize`); desktop-side coherence and write-path lock integration landed so external writes refresh the UI. |
-| **M4** | Folder registration, scan, import, move, trash, cull, jobs lifecycle, dry-run plans, operation journal/recovery, transform, export, manifest. |
-| **M5** | Semantic search, visual similarity, embeddings indexing, WD14 auto-tagging, model list/download (`models`). **Named work item:** move the model download/verification code out of `src-tauri` (`clip_download.rs`, tagger download paths) into core crates so desktop and CLI share one implementation. |
-| **M6** | Multi-library registry and MCP allowed-library sets, Git LFS awareness (pointer detection, `availability: remote_only`, on-demand fetch), cross-device asset identity/manifest, Windows/macOS/NAS path remapping. |
+| **M1** ([#502](https://github.com/BerryUIKI/Omera/issues/502)) | CLI crate/binary, library resolution, `open_read_only` / `open_read_write`, JSON contract and exit codes, read commands, asset identity fields reserved (`root_id` included), migrations for asset IDs, jobs/plans/journal tables. **Desktop-side new work:** the `PRAGMA data_version` change monitor (dedicated long-lived read-only monitor connection, fresh statement per check, reconnect/reset on library switch/restore/replace) and the lock-class plumbing in `omera`; neither exists today. |
+| **M2** ([#505](https://github.com/BerryUIKI/Omera/issues/505), [#506](https://github.com/BerryUIKI/Omera/issues/506)) | MCP server with permission model, combined-permission rules and pinned library, search/metadata tools, thumbnails, contact sheets, compare/duplicates, read-only boundary. Usable from Claude Code/Codex. **M2 ends with a Preview release and field acceptance** (below). |
+| **M3** ([#507](https://github.com/BerryUIKI/Omera/issues/507)) | Tags, albums, ratings, favorites, NSFW flags (CLI + MCP `organize`); desktop-side coherence and write-path lock integration landed so external writes refresh the UI. |
+| **M4** ([#508](https://github.com/BerryUIKI/Omera/issues/508), [#509](https://github.com/BerryUIKI/Omera/issues/509), [#510](https://github.com/BerryUIKI/Omera/issues/510)) | Folder registration, scan, import, move, trash, cull, jobs lifecycle, dry-run plans, operation journal/recovery, transform, export, manifest. |
+| **M5** ([#511](https://github.com/BerryUIKI/Omera/issues/511)) | Semantic search, visual similarity, embeddings indexing, WD14 auto-tagging, model list/download (`models`). **Named work item:** move the model download/verification code out of `src-tauri` (`clip_download.rs`, tagger download paths) into core crates so desktop and CLI share one implementation. |
+| **M6** ([#512](https://github.com/BerryUIKI/Omera/issues/512)) | Multi-library registry and MCP allowed-library sets, Git LFS awareness (pointer detection, `availability: remote_only`, on-demand fetch), cross-device asset identity/manifest, Windows/macOS/NAS path remapping. |
 
 **M2 Preview release and field acceptance.** After M2, publish a Preview build
 and use it in Berry Workspace against the Huayuqi library to validate real
@@ -873,13 +873,13 @@ implementation.
 
 | Capability | What it means | CLI/MCP touchpoint | Proposed phase |
 | --- | --- | --- | --- |
-| **Git LFS awareness** (priority) | Detect undownloaded Git LFS pointer files (`version https://git-lfs.github.com/spec/v1`, `oid sha256:…`, `size`), report `availability: remote_only`, and fetch assets on demand. | `storage_backend: git_lfs`, `availability`, `content_sha256` from the pointer `oid`, `get_asset_availability`, an explicit fetch command/tool (e.g. `assets fetch`), scan/import must not treat pointers as images. | Contract in M1; detection and fetch in M6 |
-| **Asset relations** (priority) | Link related assets: AI original, transparent cutout, pixel version, PSD, final export; also derived/edited files. | `get_related_files` / `related`; relation kinds and an explicit relation table; relations included in manifests; `compare_files` across related versions. | Contract in M1; stacks in M2; explicit relations in M7 |
-| **Version management** | View historical versions of an asset, mark a final, compare changes. | Builds on asset relations + `asset_id`; version list/mark-final/compare commands and tools; manifests record the final version. | M7/M8 |
-| **Project file management** | Treat a multi-file project (e.g. Live2D model: `.moc3`, textures, motions, physics) as one asset. | Project asset grouping with member files; `show`/`get_file` returns members; scan must recognize project manifests; CLI/MCP operate on the project as a unit. | M8+ |
-| **IP character management** | Classify by character, costume, expression, action and art style. | Structured attributes alongside tags/smart albums; search filters and MCP tools for character taxonomy; manifests export them. | M8+ |
-| **Multi-device library** | Remap Windows, macOS and NAS paths for the same library. | Existing `storage_roots` plus library registry; `(root_id, relative_path)` + per-device root mapping; `availability` reflects the local mapping; MCP pinned library resolves mapped paths. | M6 |
-| **External generation record import** | Import generation records from external JSON for images without embedded prompts. | Explicit metadata import command/tool (e.g. `metadata import <json>`), matching by file ID/asset ID/content hash; extracted metadata then searchable like embedded metadata. | M7 |
+| **Git LFS awareness** ([#512](https://github.com/BerryUIKI/Omera/issues/512)) (priority) | Detect undownloaded Git LFS pointer files (`version https://git-lfs.github.com/spec/v1`, `oid sha256:…`, `size`), report `availability: remote_only`, and fetch assets on demand. | `storage_backend: git_lfs`, `availability`, `content_sha256` from the pointer `oid`, `get_asset_availability`, an explicit fetch command/tool (e.g. `assets fetch`), scan/import must not treat pointers as images. | Contract in M1; detection and fetch in M6 |
+| **Asset relations** ([#513](https://github.com/BerryUIKI/Omera/issues/513)) (priority) | Link related assets: AI original, transparent cutout, pixel version, PSD, final export; also derived/edited files. | `get_related_files` / `related`; relation kinds and an explicit relation table; relations included in manifests; `compare_files` across related versions. | Contract in M1; stacks in M2; explicit relations in M7 |
+| **Version management** ([#514](https://github.com/BerryUIKI/Omera/issues/514)) | View historical versions of an asset, mark a final, compare changes. | Builds on asset relations + `asset_id`; version list/mark-final/compare commands and tools; manifests record the final version. | M7/M8 |
+| **Project file management** ([#515](https://github.com/BerryUIKI/Omera/issues/515)) | Treat a multi-file project (e.g. Live2D model: `.moc3`, textures, motions, physics) as one asset. | Project asset grouping with member files; `show`/`get_file` returns members; scan must recognize project manifests; CLI/MCP operate on the project as a unit. | M8+ |
+| **IP character management** ([#516](https://github.com/BerryUIKI/Omera/issues/516)) | Classify by character, costume, expression, action and art style. | Structured attributes alongside tags/smart albums; search filters and MCP tools for character taxonomy; manifests export them. | M8+ |
+| **Multi-device library** ([#512](https://github.com/BerryUIKI/Omera/issues/512)) | Remap Windows, macOS and NAS paths for the same library. | Existing `storage_roots` plus library registry; `(root_id, relative_path)` + per-device root mapping; `availability` reflects the local mapping; MCP pinned library resolves mapped paths. | M6 |
+| **External generation record import** ([#517](https://github.com/BerryUIKI/Omera/issues/517)) | Import generation records from external JSON for images without embedded prompts. | Explicit metadata import command/tool (e.g. `metadata import <json>`), matching by file ID/asset ID/content hash; extracted metadata then searchable like embedded metadata. | M7 |
 
 Git LFS awareness and asset relations are the two priorities because they
 connect most directly to the planned private storage architecture (Git LFS /
@@ -1007,3 +1007,30 @@ so these capabilities can land without breaking agent integrations.
 - Non-SQLite storage backends from the deferred multi-database RFC; the CLI
   should go through the `omera-storage` abstraction where practical so a
   future backend can be added without changing the CLI/MCP contract.
+
+## 12. Tracking issues
+
+This RFC is the parent requirement issue
+[#501](https://github.com/BerryUIKI/Omera/issues/501). Implementation is split
+into one issue per workstream so progress can be tracked independently. All
+issues carry the highest priority label (`priority:p1`).
+
+| Issue | Scope | RFC sections |
+| --- | --- | --- |
+| [#501](https://github.com/BerryUIKI/Omera/issues/501) | Parent RFC (this document) | all |
+| [#502](https://github.com/BerryUIKI/Omera/issues/502) | M1: `omera-cli` crate, library resolution, JSON contract, read commands, asset identity | §4.1–4.3, §4.8, §5.1, §5.8, M1 |
+| [#503](https://github.com/BerryUIKI/Omera/issues/503) | P0: explicit read-only / read-write SQLite open modes | §4.3, D13 |
+| [#504](https://github.com/BerryUIKI/Omera/issues/504) | P0: desktop coherence monitor (`data_version`), lock classes, operation recovery | §4.4, D3 |
+| [#505](https://github.com/BerryUIKI/Omera/issues/505) | M2: MCP server, granular/combined permissions, library pinning, read/search tools | §6, D6, D21, D22 |
+| [#506](https://github.com/BerryUIKI/Omera/issues/506) | M2: thumbnails, contact sheets, M2 Preview release and Huayuqi field acceptance | §5.3, §6.2, §8, D4, D23 |
+| [#507](https://github.com/BerryUIKI/Omera/issues/507) | M3: metadata writes (tags, albums, ratings, favorites, NSFW) | §5.2, M3, D18, D22 |
+| [#508](https://github.com/BerryUIKI/Omera/issues/508) | M4: folder registration, scan, import, move, trash, cull | §5.4, M4, D19 |
+| [#509](https://github.com/BerryUIKI/Omera/issues/509) | M4: job lifecycle and dry-run execution plans | §4.5–4.6, §5.7, D14, D15 |
+| [#510](https://github.com/BerryUIKI/Omera/issues/510) | M4: batch transform, export and asset manifests | §5.6, M4, D10 |
+| [#511](https://github.com/BerryUIKI/Omera/issues/511) | M5: semantic search, embeddings, auto-tagging, model management | §5.5, M5, D8, D9 |
+| [#512](https://github.com/BerryUIKI/Omera/issues/512) | M6: multi-library registry, Git LFS awareness, cross-device asset identity, path remapping | §4.2, §4.8, M6, §10 |
+| [#513](https://github.com/BerryUIKI/Omera/issues/513) | M7: asset relations (original, transparent, pixel, PSD, final) | §10 |
+| [#514](https://github.com/BerryUIKI/Omera/issues/514) | M7+: version management (history, mark final, compare) | §10 |
+| [#515](https://github.com/BerryUIKI/Omera/issues/515) | M8+: multi-file project assets (e.g. Live2D projects) | §10 |
+| [#516](https://github.com/BerryUIKI/Omera/issues/516) | M8+: IP character management | §10 |
+| [#517](https://github.com/BerryUIKI/Omera/issues/517) | M7: external generation record import from JSON | §10 |
