@@ -135,6 +135,8 @@ pub enum DatabaseError {
     UnsupportedSchema { found: i64, latest: i64 },
     #[error("migration to schema version {0} left dangling foreign-key references")]
     MigrationForeignKeyViolation(i64),
+    #[error("operation in progress: {0}")]
+    OperationInProgress(String),
 }
 
 #[derive(PartialEq)]
@@ -401,7 +403,25 @@ impl Database {
         conn.pragma_update(None, "busy_timeout", 5000)?;
 
         let mut db = Self { conn, path };
-        db.migrate()?;
+        // Only migrations need the exclusive schema/recovery lane; ordinary
+        // opens of an up-to-date library take no library lock.
+        let pending = db.user_version()? < LATEST_VERSION;
+        if pending && db.path.is_some() {
+            let db_path = db.path.clone().expect("checked above");
+            let library = crate::locks::library_identity_hash(&db_path)
+                .map_err(|message| DatabaseError::OperationInProgress(message))?;
+            let lock = crate::locks::try_acquire(
+                &db_path,
+                crate::locks::LockClass::SchemaRecovery,
+                "migrate",
+                &library,
+            )
+            .map_err(|error| DatabaseError::OperationInProgress(error.to_string()))?;
+            db.migrate()?;
+            drop(lock);
+        } else {
+            db.migrate()?;
+        }
         Ok(db)
     }
 

@@ -68,8 +68,9 @@ pub struct LockOwner {
     pub acquired_at: u64,
 }
 
-/// A held advisory lock. Dropping it releases the OS lock and removes the
-/// lock file when possible.
+/// A held advisory lock. Dropping it releases the OS lock; the tiny lock file
+/// is left in the OS temp directory so removing it can never split two
+/// waiters across different inodes.
 #[derive(Debug)]
 pub struct LibraryLock {
     file: File,
@@ -95,10 +96,6 @@ impl LibraryLock {
 impl Drop for LibraryLock {
     fn drop(&mut self) {
         release_os_lock(&self.file);
-        // Another process may have opened the same path; only remove when our
-        // held lock is the one acquired. Removal is best-effort: the OS lock
-        // is already released above, so a leftover file is harmless.
-        let _ = std::fs::remove_file(&self.path);
     }
 }
 

@@ -75,6 +75,16 @@ fn copy_database(source: &Connection, path: &Path) -> Result<(), String> {
 }
 
 pub fn stage_restore(source: &Path, active: &Path) -> Result<(), String> {
+    // Staging a restore is whole-library recovery work; take the exclusive
+    // schema/recovery lock before touching the pending marker.
+    let library = crate::locks::library_identity_hash(active)?;
+    let _lock = crate::locks::try_acquire(
+        active,
+        crate::locks::LockClass::SchemaRecovery,
+        "restore",
+        &library,
+    )
+    .map_err(|error| error.to_string())?;
     let source = validated_source(source)?;
     let temporary =
         tempfile::NamedTempFile::new_in(active.parent().ok_or("Missing database directory")?)
@@ -93,6 +103,15 @@ pub fn apply_pending_restore(active: &Path) -> Result<(), String> {
     if !pending.exists() {
         return Ok(());
     }
+    // Applying a pending restore is exclusive whole-library recovery work.
+    let library = crate::locks::library_identity_hash(active)?;
+    let _lock = crate::locks::try_acquire(
+        active,
+        crate::locks::LockClass::SchemaRecovery,
+        "restore-apply",
+        &library,
+    )
+    .map_err(|error| error.to_string())?;
     let source = validated_source(&pending)?;
     // Retain each recovery point. An interrupted activation may be retried;
     // never replace the only pre-restore copy with an already restored database.
