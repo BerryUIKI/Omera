@@ -106,6 +106,9 @@ impl From<DatabaseError> for CliError {
                 "schema_too_new",
                 format!("database schema version {found} is newer than supported version {latest}"),
             ),
+            DatabaseError::OperationInProgress(message) => {
+                Self::conflict("operation_in_progress", message)
+            }
             DatabaseError::FileNotFound(id) => {
                 Self::not_found("file_not_found", format!("no file with id {id}"))
             }

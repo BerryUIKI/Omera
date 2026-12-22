@@ -71,9 +71,12 @@ pub struct LockOwner {
 /// A held advisory lock. Dropping it releases the OS lock; the tiny lock file
 /// is left in the OS temp directory so removing it can never split two
 /// waiters across different inodes.
+///
+/// A schema/recovery lock also holds the library's file-operation lock: schema
+/// work must exclude every mutating class, not only other schema work.
 #[derive(Debug)]
 pub struct LibraryLock {
-    file: File,
+    files: Vec<File>,
     path: PathBuf,
     class: LockClass,
     owner: LockOwner,
@@ -95,7 +98,9 @@ impl LibraryLock {
 
 impl Drop for LibraryLock {
     fn drop(&mut self) {
-        release_os_lock(&self.file);
+        for file in &self.files {
+            release_os_lock(file);
+        }
     }
 }
 
@@ -144,33 +149,53 @@ impl std::error::Error for LockError {}
 
 /// Stable identity hash for a library database path.
 ///
-/// Uses the canonicalized path plus platform file identity where available so
-/// symlinks and alternate spellings of the same library share a lock.
+/// Uses the canonicalized path (with the parent directory canonicalized when
+/// the database file does not exist yet) so symlinks and alternate spellings
+/// of the same library share one lock both before and after the file is
+/// created. The hash deliberately excludes inode numbers: migrations and
+/// restore staging lock the destination before it exists, and every later
+/// operation on that database must resolve to the same lock file.
 pub fn library_identity_hash(db_path: &Path) -> Result<String, String> {
-    let canonical = db_path.canonicalize().unwrap_or_else(|_| {
-        if db_path.is_absolute() {
-            db_path.to_path_buf()
-        } else {
-            std::env::current_dir()
-                .map(|cwd| cwd.join(db_path))
-                .unwrap_or_else(|_| db_path.to_path_buf())
-        }
-    });
+    let canonical = canonical_identity_path(db_path);
     let mut hasher = Sha256::new();
     hasher.update(canonical.to_string_lossy().as_bytes());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let Ok(metadata) = std::fs::metadata(&canonical) {
-            hasher.update(metadata.dev().to_le_bytes());
-            hasher.update(metadata.ino().to_le_bytes());
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn canonical_identity_path(db_path: &Path) -> PathBuf {
+    if let Ok(canonical) = db_path.canonicalize() {
+        return canonical;
+    }
+    let absolute = if db_path.is_absolute() {
+        db_path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(db_path))
+            .unwrap_or_else(|_| db_path.to_path_buf())
+    };
+    let Some(file_name) = absolute.file_name() else {
+        return absolute;
+    };
+    let Some(parent) = absolute.parent() else {
+        return absolute;
+    };
+    // Resolve the nearest existing ancestor so symlinked library directories
+    // hash identically even while the database file itself is still absent.
+    let mut existing = parent;
+    let mut suffix = PathBuf::new();
+    loop {
+        if let Ok(canonical_parent) = existing.canonicalize() {
+            return canonical_parent.join(suffix).join(file_name);
+        }
+        let Some(name) = existing.file_name() else {
+            return absolute;
+        };
+        suffix = Path::new(name).join(suffix);
+        match existing.parent() {
+            Some(next) => existing = next,
+            None => return absolute,
         }
     }
-    #[cfg(windows)]
-    {
-        let _ = &canonical;
-    }
-    Ok(format!("{:x}", hasher.finalize()))
 }
 
 /// Path of the lock file for a library and lock class, in the OS temp dir.
@@ -199,48 +224,22 @@ pub fn acquire(
     wait: Duration,
 ) -> Result<LibraryLock, LockError> {
     let path = lock_file_path(db_path, class).map_err(LockError::Io)?;
+    let secondary_path = match class {
+        LockClass::SchemaRecovery => {
+            Some(lock_file_path(db_path, LockClass::FileOperation).map_err(LockError::Io)?)
+        }
+        LockClass::FileOperation => None,
+    };
     let started = Instant::now();
     let deadline = started + wait;
     let mut retry_delay = Duration::from_millis(15);
 
     loop {
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(|error| {
-                LockError::Io(format!("cannot open lock file {}: {error}", path.display()))
-            })?;
-
-        match try_lock_os(&file) {
-            Ok(true) => {
-                let owner = LockOwner {
-                    pid: std::process::id(),
-                    process_started_at: process_started_at(),
-                    operation: operation.to_string(),
-                    library: library.to_string(),
-                    lock_class: class.file_suffix().to_string(),
-                    acquired_at: now_millis(),
-                };
-                // Owner metadata is advisory diagnostics; failure to record it
-                // must not fail an acquired OS lock.
-                if let Ok(json) = serde_json::to_vec(&owner) {
-                    let _ = file.set_len(0);
-                    let _ = file.seek(SeekFrom::Start(0));
-                    let _ = file.write_all(&json);
-                    let _ = file.flush();
-                }
-                return Ok(LibraryLock {
-                    file,
-                    path,
-                    class,
-                    owner,
-                });
-            }
+        let mut primary = open_lock_file(&path)?;
+        match try_lock_os(&primary) {
+            Ok(true) => {}
             Ok(false) => {
-                let owner = read_owner(&mut file);
+                let owner = read_owner(&mut primary);
                 if Instant::now() >= deadline {
                     return Err(LockError::InProgress {
                         class,
@@ -248,9 +247,8 @@ pub fn acquire(
                         waited_ms: started.elapsed().as_millis() as u64,
                     });
                 }
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                std::thread::sleep(retry_delay.min(remaining));
-                retry_delay = (retry_delay * 2).min(Duration::from_millis(100));
+                sleep_retry(&mut retry_delay, deadline);
+                continue;
             }
             Err(error) => {
                 return Err(LockError::Io(format!(
@@ -259,7 +257,86 @@ pub fn acquire(
                 )))
             }
         }
+
+        let owner = LockOwner {
+            pid: std::process::id(),
+            process_started_at: process_started_at(),
+            operation: operation.to_string(),
+            library: library.to_string(),
+            lock_class: class.file_suffix().to_string(),
+            acquired_at: now_millis(),
+        };
+        // Owner metadata is advisory diagnostics; failure to record it must
+        // not fail an acquired OS lock.
+        write_owner(&mut primary, &owner);
+
+        let mut files = vec![primary];
+        if let Some(secondary_path) = secondary_path.as_ref() {
+            let mut secondary = open_lock_file(secondary_path)?;
+            match try_lock_os(&secondary) {
+                Ok(true) => {
+                    let mut secondary_owner = owner.clone();
+                    secondary_owner.lock_class = LockClass::FileOperation.file_suffix().to_string();
+                    write_owner(&mut secondary, &secondary_owner);
+                    files.push(secondary);
+                }
+                Ok(false) => {
+                    // Another mutating operation already owns the file lane;
+                    // release the primary lock while waiting/retrying.
+                    let holder = read_owner(&mut secondary);
+                    drop(files);
+                    if Instant::now() >= deadline {
+                        return Err(LockError::InProgress {
+                            class: LockClass::FileOperation,
+                            owner: holder,
+                            waited_ms: started.elapsed().as_millis() as u64,
+                        });
+                    }
+                    sleep_retry(&mut retry_delay, deadline);
+                    continue;
+                }
+                Err(error) => {
+                    return Err(LockError::Io(format!(
+                        "cannot lock {}: {error}",
+                        secondary_path.display()
+                    )))
+                }
+            }
+        }
+        return Ok(LibraryLock {
+            files,
+            path,
+            class,
+            owner,
+        });
     }
+}
+
+fn open_lock_file(path: &Path) -> Result<File, LockError> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|error| {
+            LockError::Io(format!("cannot open lock file {}: {error}", path.display()))
+        })
+}
+
+fn write_owner(file: &mut File, owner: &LockOwner) {
+    if let Ok(json) = serde_json::to_vec(owner) {
+        let _ = file.set_len(0);
+        let _ = file.seek(SeekFrom::Start(0));
+        let _ = file.write_all(&json);
+        let _ = file.flush();
+    }
+}
+
+fn sleep_retry(retry_delay: &mut Duration, deadline: Instant) {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    std::thread::sleep((*retry_delay).min(remaining));
+    *retry_delay = (*retry_delay * 2).min(Duration::from_millis(100));
 }
 
 fn read_owner(file: &mut File) -> Option<LockOwner> {
@@ -454,6 +531,22 @@ mod tests {
     }
 
     #[test]
+    fn lock_identity_is_stable_before_and_after_database_creation() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("nest").join("omera.db");
+        // The database file and its parent do not exist yet.
+        assert!(!library.parent().unwrap().exists());
+        let before = lock_file_path(&library, LockClass::SchemaRecovery).unwrap();
+        // Neither the database file nor its parent gets a different identity
+        // once they exist; schema locks taken before migration must match
+        // locks taken by later operations.
+        std::fs::create_dir_all(library.parent().unwrap()).unwrap();
+        std::fs::write(&library, b"created").unwrap();
+        let after = lock_file_path(&library, LockClass::SchemaRecovery).unwrap();
+        assert_eq!(before, after);
+    }
+
+    #[test]
     fn second_acquisition_conflicts_with_owner_diagnostics_and_releases_on_drop() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("omera.db");
@@ -471,10 +564,28 @@ mod tests {
             }
             other => panic!("unexpected error: {other:?}"),
         }
-        // A different lock class for the same library is independent.
-        let schema = try_acquire(&db, LockClass::SchemaRecovery, "migrate", "lib-1").unwrap();
-        drop(schema);
+        // A schema/recovery lock also requires the file-operation lane.
+        let schema_error =
+            try_acquire(&db, LockClass::SchemaRecovery, "migrate", "lib-1").unwrap_err();
+        assert!(matches!(
+            schema_error,
+            LockError::InProgress {
+                class: LockClass::FileOperation,
+                ..
+            }
+        ));
         drop(held);
+        let schema = try_acquire(&db, LockClass::SchemaRecovery, "migrate", "lib-1").unwrap();
+        // While schema/recovery is held, a file operation must wait.
+        let file_error = try_acquire(&db, LockClass::FileOperation, "move", "lib-1").unwrap_err();
+        assert!(matches!(
+            file_error,
+            LockError::InProgress {
+                class: LockClass::FileOperation,
+                ..
+            }
+        ));
+        drop(schema);
         let reacquired = try_acquire(&db, LockClass::FileOperation, "move", "lib-1").unwrap();
         drop(reacquired);
     }

@@ -38,6 +38,15 @@ pub fn migrate_copy(source: &Path, destination: &Path) -> Result<(), String> {
     if destination.exists() {
         return Err("Destination library already exists; choose an explicit import".into());
     }
+    // A library copy/migration is schema/recovery work for the destination.
+    let library = crate::locks::library_identity_hash(destination)?;
+    let _lock = crate::locks::try_acquire(
+        destination,
+        crate::locks::LockClass::SchemaRecovery,
+        "migrate",
+        &library,
+    )
+    .map_err(|error| error.to_string())?;
     let source = validated_source(source)?;
     let parent = destination
         .parent()

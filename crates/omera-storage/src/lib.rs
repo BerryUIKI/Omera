@@ -19,6 +19,7 @@ mod migration_export;
 pub mod migration_fingerprint;
 pub mod migration_paths;
 mod migrations;
+pub mod mutation;
 pub mod operation_journal;
 pub mod recovery;
 

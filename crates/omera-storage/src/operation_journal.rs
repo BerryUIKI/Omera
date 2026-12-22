@@ -87,10 +87,7 @@ impl JournalSide {
         if self.size_bytes.is_some() && self.size_bytes != observed.size_bytes {
             return false;
         }
-        if self.modified_at.is_some()
-            && self.modified_at != observed.modified_at
-            && self.size_bytes != observed.size_bytes
-        {
+        if self.modified_at.is_some() && self.modified_at != observed.modified_at {
             return false;
         }
         if let Some(expected_hash) = &self.sha256 {
@@ -174,6 +171,24 @@ pub struct RecoveryReport {
     pub items: Vec<RecoveryOutcome>,
 }
 
+/// Ensure an operation plan row exists for this plan id. Synthetic plan
+/// identifiers (for example per-capture or per-import batch ids) have no
+/// separate plan preview, but journal rows reference `operation_plans`.
+pub fn ensure_placeholder_plan(
+    db: &Database,
+    plan_id: &str,
+    operation: &str,
+    params_json: &str,
+) -> Result<(), DatabaseError> {
+    db.connection().execute(
+        "INSERT INTO operation_plans (plan_id, operation, params_hash, params_json, matched, affected_ids, items_json, expires_at)
+         VALUES (?1, ?2, 'placeholder', ?3, 0, '[]', '[]', strftime('%s','now') + 3600)
+         ON CONFLICT(plan_id) DO NOTHING",
+        params![plan_id, operation, params_json],
+    )?;
+    Ok(())
+}
+
 /// Record a new planned item. Returns the journal row id.
 pub fn record_planned(
     db: &Database,
@@ -194,13 +209,32 @@ pub fn record_planned_named(
     item: &JournalSide,
     expected: &JournalSide,
 ) -> Result<i64, DatabaseError> {
+    record_planned_with_expected(db, operation, plan_id, item, Some(expected))
+}
+
+fn record_planned_with_expected(
+    db: &Database,
+    operation: &str,
+    plan_id: Option<&str>,
+    item: &JournalSide,
+    expected: Option<&JournalSide>,
+) -> Result<i64, DatabaseError> {
     let tx = db.connection().unchecked_transaction()?;
+    if let Some(existing_plan) = plan_id {
+        tx.execute(
+            "INSERT INTO operation_plans (plan_id, operation, params_hash, params_json, matched, affected_ids, items_json, expires_at)
+             VALUES (?1, ?2, 'placeholder', '{}', 0, '[]', '[]', strftime('%s','now') + 3600)
+             ON CONFLICT(plan_id) DO NOTHING",
+            params![existing_plan, operation],
+        )?;
+    }
     let next_index: i64 = tx.query_row(
         "SELECT COALESCE(MAX(item_index) + 1, 0) FROM operation_journal
          WHERE operation = ?1 AND plan_id IS ?2 AND finished_at IS NULL",
         params![operation, plan_id],
         |row| row.get(0),
     )?;
+    let expected_json = expected.map(serde_json::to_string).transpose()?;
     tx.execute(
         "INSERT INTO operation_journal (operation, plan_id, state, item_index, item_json, expected_json)
          VALUES (?1, ?2, 'planned', ?3, ?4, ?5)",
@@ -209,7 +243,7 @@ pub fn record_planned_named(
             plan_id,
             next_index,
             serde_json::to_string(item)?,
-            serde_json::to_string(expected)?,
+            expected_json,
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -248,6 +282,127 @@ pub fn mark_failed(db: &Database, id: i64) -> Result<(), DatabaseError> {
              finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE id = ?1",
         [id],
+    )?;
+    Ok(())
+}
+
+/// Maximum file size that is hashed when recording journal expectations.
+/// Larger media is matched by path, size and modification time only so a
+/// huge video never stalls an operation.
+pub const MAX_JOURNAL_HASH_BYTES: u64 = 8 * 1024 * 1024;
+
+/// A journaled item that moves `planned` → `applied` → `verified` and marks
+/// itself `failed` if dropped without reaching a terminal state. In-memory
+/// databases (unit tests) skip journal writes.
+pub struct JournalHandle<'a> {
+    db: &'a Database,
+    id: Option<i64>,
+    finished: bool,
+}
+
+impl<'a> JournalHandle<'a> {
+    pub fn plan(
+        db: &'a Database,
+        operation: &str,
+        plan_id: Option<&str>,
+        item: &JournalSide,
+        expected: &JournalSide,
+    ) -> Result<Self, DatabaseError> {
+        if db.path().is_none() {
+            return Ok(Self {
+                db,
+                id: None,
+                finished: true,
+            });
+        }
+        let id = record_planned_named(db, operation, plan_id, item, expected)?;
+        Ok(Self {
+            db,
+            id: Some(id),
+            finished: false,
+        })
+    }
+
+    /// Plan an item that is expected to disappear (trash/cull). A missing
+    /// source verifies the removal during reconciliation.
+    pub fn plan_removal(
+        db: &'a Database,
+        operation: &str,
+        plan_id: Option<&str>,
+        item: &JournalSide,
+    ) -> Result<Self, DatabaseError> {
+        if db.path().is_none() {
+            return Ok(Self {
+                db,
+                id: None,
+                finished: true,
+            });
+        }
+        // Store no expectation so reconciliation can distinguish removal.
+        let id = record_planned_with_expected(db, operation, plan_id, item, None)?;
+        Ok(Self {
+            db,
+            id: Some(id),
+            finished: false,
+        })
+    }
+
+    pub fn id(&self) -> Option<i64> {
+        self.id
+    }
+
+    /// Record that the filesystem mutation took effect.
+    pub fn applied(&mut self) {
+        if let Some(id) = self.id {
+            if let Err(error) = mark_applied(self.db, id) {
+                eprintln!("operation journal could not mark item applied: {error}");
+            }
+        }
+    }
+
+    /// Record that the operation and its database effect were verified.
+    pub fn verified(&mut self) {
+        if let Some(id) = self.id {
+            if let Err(error) = mark_verified(self.db, id) {
+                eprintln!("operation journal could not mark item verified: {error}");
+            }
+        }
+        self.finished = true;
+    }
+
+    /// Record a terminal item failure (source preserved / compensated).
+    pub fn failed(&mut self) {
+        if let Some(id) = self.id {
+            if let Err(error) = mark_failed(self.db, id) {
+                eprintln!("operation journal could not mark item failed: {error}");
+            }
+        }
+        self.finished = true;
+    }
+}
+
+impl Drop for JournalHandle<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            if let Some(id) = self.id {
+                let _ = mark_failed(self.db, id);
+            }
+        }
+    }
+}
+
+/// Replace the expected side of a planned/applied row (for example after a
+/// staging rename moved the destination from its temporary path).
+pub fn update_expected(
+    db: &Database,
+    id: i64,
+    expected: &JournalSide,
+) -> Result<(), DatabaseError> {
+    db.connection().execute(
+        "UPDATE operation_journal
+         SET expected_json = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1 AND finished_at IS NULL",
+        params![id, serde_json::to_string(expected)?],
     )?;
     Ok(())
 }
@@ -300,7 +455,10 @@ pub fn pending(db: &Database) -> Result<Vec<JournalEntry>, DatabaseError> {
 /// `dry_run` reports what would happen without writing or touching files.
 /// Verified items are finalized; interrupted items are rolled forward or
 /// compensated where the operation supports it; anything else is reported
-/// per item.
+/// per item. Generic operations (`import`, `cull`, `scan`, ...) use their
+/// recorded expectations: if the expected destination (or removal) matches,
+/// they are verified; if the source is still intact, they are finalized as
+/// failed; anything else is left unresolved for a human or a retry.
 pub fn reconcile(db: &Database, dry_run: bool) -> Result<RecoveryReport, DatabaseError> {
     let entries = pending(db)?;
     let mut report = RecoveryReport {
@@ -350,19 +508,36 @@ pub fn reconcile(db: &Database, dry_run: bool) -> Result<RecoveryReport, Databas
         // Planned (never confirmed applied): inspect what is on disk now.
         let source_exists = item_path.exists();
         let destination_exists = destination_path.is_some_and(|path| path.exists());
+        let destination_matches = entry
+            .expected
+            .as_ref()
+            .is_some_and(|expected| expected.matches(Path::new(&expected.path)));
         match entry.operation.as_str() {
             "copy" => {
                 if destination_exists {
-                    if !dry_run {
-                        mark_verified(db, entry.id)?;
+                    if destination_matches || entry.expected.is_none() {
+                        if !dry_run {
+                            mark_verified(db, entry.id)?;
+                        }
+                        report.rolled_forward += 1;
+                        report.items.push(outcome(
+                            &entry,
+                            "verified",
+                            "rolled_forward",
+                            Some("destination exists; copy completed".into()),
+                        ));
+                    } else {
+                        if !dry_run {
+                            mark_unresolved(db, entry.id, "destination exists but did not match")?;
+                        }
+                        report.unresolved += 1;
+                        report.items.push(outcome(
+                            &entry,
+                            "unresolved",
+                            "unresolved",
+                            Some("destination exists but does not match the journal".into()),
+                        ));
                     }
-                    report.rolled_forward += 1;
-                    report.items.push(outcome(
-                        &entry,
-                        "verified",
-                        "rolled_forward",
-                        Some("destination exists; copy completed".into()),
-                    ));
                 } else if source_exists {
                     if !dry_run {
                         mark_failed(db, entry.id)?;
@@ -389,6 +564,19 @@ pub fn reconcile(db: &Database, dry_run: bool) -> Result<RecoveryReport, Databas
             }
             "move" => {
                 if destination_exists {
+                    if !destination_matches && entry.expected.is_some() {
+                        if !dry_run {
+                            mark_unresolved(db, entry.id, "destination exists but did not match")?;
+                        }
+                        report.unresolved += 1;
+                        report.items.push(outcome(
+                            &entry,
+                            "unresolved",
+                            "unresolved",
+                            Some("destination exists but does not match the journal".into()),
+                        ));
+                        continue;
+                    }
                     if source_exists {
                         // Destination was published; roll forward by removing
                         // the source so the operation finishes.
@@ -464,16 +652,59 @@ pub fn reconcile(db: &Database, dry_run: bool) -> Result<RecoveryReport, Databas
                 }
             }
             _ => {
-                if !dry_run {
-                    mark_unresolved(db, entry.id, "unknown journaled operation")?;
+                // Generic file-operation journal rows (`import`, `cull`, `scan`,
+                // ...) record the source side and the expected destination or
+                // removal. A verified expectation completes the item; an intact
+                // source means the item was never applied and is finalized as
+                // failed; anything else is unresolved and needs manual review.
+                if destination_matches || (entry.expected.is_none() && !source_exists) {
+                    if !dry_run {
+                        mark_verified(db, entry.id)?;
+                    }
+                    report.finalized += 1;
+                    report.items.push(outcome(
+                        &entry,
+                        "verified",
+                        "verified",
+                        Some("expected file state matches the journal".into()),
+                    ));
+                } else if entry.expected.is_none() && source_exists {
+                    if !dry_run {
+                        mark_failed(db, entry.id)?;
+                    }
+                    report.finalized += 1;
+                    report.items.push(outcome(
+                        &entry,
+                        "failed",
+                        "finalized",
+                        Some("source still exists; removal did not complete".into()),
+                    ));
+                } else if source_exists
+                    || entry.item.size_bytes.is_none()
+                    || entry.item.matches(item_path)
+                {
+                    if !dry_run {
+                        mark_failed(db, entry.id)?;
+                    }
+                    report.finalized += 1;
+                    report.items.push(outcome(
+                        &entry,
+                        "failed",
+                        "finalized",
+                        Some("source preserved; operation was not applied".into()),
+                    ));
+                } else {
+                    if !dry_run {
+                        mark_unresolved(db, entry.id, "source changed or destination missing")?;
+                    }
+                    report.unresolved += 1;
+                    report.items.push(outcome(
+                        &entry,
+                        "unresolved",
+                        "unresolved",
+                        Some("source and destination do not match the journal".into()),
+                    ));
                 }
-                report.unresolved += 1;
-                report.items.push(outcome(
-                    &entry,
-                    "unresolved",
-                    "unresolved",
-                    Some("unknown journaled operation".into()),
-                ));
             }
         }
     }
@@ -670,6 +901,83 @@ mod tests {
         let report = reconcile(&db, false).unwrap();
         assert_eq!(report.unresolved, 1);
         assert_eq!(report.items[0].state, "unresolved");
+    }
+
+    #[test]
+    fn generic_import_expectation_verifies_when_destination_matches_else_fails_when_source_intact()
+    {
+        use crate::operation_journal::{JournalHandle, JournalSide};
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("omera.db");
+        let db = Database::connect(&db_path).unwrap();
+        let source = dir.path().join("source.png");
+        let destination = dir.path().join("published.png");
+        std::fs::write(&source, b"image-bytes").unwrap();
+        let source_side = JournalSide::observe(&source)
+            .unwrap()
+            .with_hash(&source, 1024);
+        let expected = JournalSide {
+            path: destination.to_string_lossy().to_string(),
+            size_bytes: source_side.size_bytes,
+            modified_at: None,
+            sha256: source_side.sha256.clone(),
+        };
+        let mut journal =
+            JournalHandle::plan(&db, "import", None, &source_side, &expected).unwrap();
+        std::fs::write(&destination, b"image-bytes").unwrap();
+        journal.applied();
+        let report = reconcile(&db, false).unwrap();
+        assert_eq!(report.finalized, 1);
+        assert_eq!(report.unresolved, 0);
+        assert_eq!(
+            raw_state(&db, journal.id().unwrap()).as_deref(),
+            Some("verified")
+        );
+
+        // A never-applied item with the source intact finalizes as failed and
+        // is not left blocking later mutations.
+        let pending_expected = JournalSide {
+            path: dir
+                .path()
+                .join("never-published.png")
+                .to_string_lossy()
+                .to_string(),
+            size_bytes: source_side.size_bytes,
+            modified_at: None,
+            sha256: source_side.sha256.clone(),
+        };
+        let second =
+            JournalHandle::plan(&db, "import", None, &source_side, &pending_expected).unwrap();
+        let report = reconcile(&db, false).unwrap();
+        assert_eq!(report.finalized, 1);
+        assert_eq!(
+            raw_state(&db, second.id().unwrap()).as_deref(),
+            Some("failed")
+        );
+    }
+
+    #[test]
+    fn dropped_unfinished_handle_is_marked_failed_and_does_not_block_recovery() {
+        use crate::operation_journal::{JournalHandle, JournalSide};
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("omera.db");
+        let db = Database::connect(&db_path).unwrap();
+        let source = dir.path().join("source.png");
+        let destination = dir.path().join("dest.png");
+        std::fs::write(&source, b"abc").unwrap();
+        let side = JournalSide::observe(&source).unwrap();
+        let expected = JournalSide {
+            path: destination.to_string_lossy().to_string(),
+            size_bytes: side.size_bytes,
+            modified_at: None,
+            sha256: None,
+        };
+        let id = {
+            let journal = JournalHandle::plan(&db, "import", None, &side, &expected).unwrap();
+            journal.id().unwrap()
+        };
+        assert_eq!(raw_state(&db, id).as_deref(), Some("failed"));
+        assert!(pending(&db).unwrap().is_empty());
     }
 
     #[test]
