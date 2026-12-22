@@ -7,13 +7,14 @@ use omera_domain::{
     Album, CheckpointModelStat, FileSortField, Folder, ImageFile, PageCursor, PromptInsights,
     SearchCriteria, Tag,
 };
+use omera_storage::operation_journal::{self, RecoveryReport};
 use omera_storage::{Database, FileAssetIdentity};
 use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::args::{
-    Command, ContactSheetArgs, GlobalOptions, ResolveArgs, SearchArgs, ShowArgs, StatsArgs,
-    ThumbnailArgs, MAX_ITEMS_PER_CALL,
+    Command, ContactSheetArgs, GlobalOptions, RecoverArgs, ResolveArgs, SearchArgs, ShowArgs,
+    StatsArgs, ThumbnailArgs, MAX_ITEMS_PER_CALL,
 };
 use crate::error::CliError;
 use crate::library::{library_id, resolve, ResolvedLibrary};
@@ -212,6 +213,7 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         }
         Command::Thumbnail(args) => preview_thumbnail(global, args),
         Command::ContactSheet(args) => preview_contact_sheet(global, args),
+        Command::Recover(args) => recover(global, args),
         Command::Help | Command::Version | Command::Mcp(_) => {
             Err(CliError::usage("not a data command"))
         }
@@ -559,6 +561,43 @@ fn libraries(resolved: &ResolvedLibrary, db: &Database) -> Result<LibrariesOutpu
             active: true,
         }],
     })
+}
+
+fn recover(global: &GlobalOptions, args: &RecoverArgs) -> Result<Value, CliError> {
+    if global.read_only && !args.dry_run {
+        return Err(CliError::refused(
+            "read_only",
+            "--read-only refuses journal reconciliation; pass --dry-run to inspect only",
+        ));
+    }
+    let resolved = resolve(global)?;
+    if let Some(reason) =
+        operation_journal::pending_recovery_reason(&resolved.db_path, Some(&resolved.data_dir))
+    {
+        return Err(CliError::refused("recovery_pending", reason));
+    }
+    // Reconcile under the exclusive schema/recovery lock so concurrent CLI or
+    // desktop file operations cannot race the recovery pass.
+    let wait = std::time::Duration::from_secs(global.wait_seconds.unwrap_or(0));
+    let _lock = omera_storage::locks::acquire(
+        &resolved.db_path,
+        omera_storage::locks::LockClass::SchemaRecovery,
+        "recover",
+        &omera_storage::locks::library_identity_hash(&resolved.db_path).unwrap_or_default(),
+        wait,
+    )?;
+    let db = if args.dry_run {
+        Database::open_read_only(&resolved.db_path)?
+    } else {
+        Database::open_read_write(&resolved.db_path)?
+    };
+    resolved.check_library_name(&db)?;
+    let report: RecoveryReport = if args.dry_run {
+        operation_journal::reconcile(&db, true)?
+    } else {
+        operation_journal::reconcile(&db, false)?
+    };
+    to_value(report)
 }
 
 fn preview_thumbnail(global: &GlobalOptions, args: &ThumbnailArgs) -> Result<Value, CliError> {

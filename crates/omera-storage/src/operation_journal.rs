@@ -528,6 +528,37 @@ pub fn pending_restore_marker(db_path: &Path) -> bool {
     db_path.with_extension("pending-restore.db").exists()
 }
 
+/// Describe any pending restore or migration-activation marker that must be
+/// resolved before mutating work may proceed. `None` means clear to write.
+pub fn pending_recovery_reason(db_path: &Path, data_dir: Option<&Path>) -> Option<String> {
+    if pending_restore_marker(db_path) {
+        return Some(format!(
+            "a staged restore is waiting at {}; restart the desktop app or run recovery before mutating",
+            db_path.with_extension("pending-restore.db").display()
+        ));
+    }
+    let Some(data_dir) = data_dir else {
+        return None;
+    };
+    let receipt_path = data_dir.join(crate::legacy_migration::RECEIPT_FILENAME);
+    let Ok(bytes) = std::fs::read(&receipt_path) else {
+        return None;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return None;
+    };
+    match value
+        .get("cleanup_status")
+        .and_then(|status| status.as_str())
+    {
+        Some("preparing") | Some("activation_pending") => Some(format!(
+            "a library migration activation is pending at {}; restart/dismiss it before mutating",
+            receipt_path.display()
+        )),
+        _ => None,
+    }
+}
+
 /// Read the raw item JSON for a row (used by diagnostics/tests).
 pub fn raw_item_json(db: &Database, id: i64) -> Result<Option<String>, DatabaseError> {
     Ok(db

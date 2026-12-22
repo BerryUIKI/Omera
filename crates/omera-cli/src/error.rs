@@ -1,5 +1,6 @@
 //! CLI error model mapped to stable codes and exit statuses.
 
+use omera_storage::locks::{LockClass, LockError};
 use omera_storage::DatabaseError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +48,43 @@ impl CliError {
             code,
             message: message.into(),
             exit: 1,
+        }
+    }
+
+    /// Conflict/busy/locked/stale plan (exit code 4).
+    pub fn conflict(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            exit: 4,
+        }
+    }
+}
+
+impl From<LockError> for CliError {
+    fn from(error: LockError) -> Self {
+        match error {
+            LockError::InProgress { class, owner, .. } => {
+                let operation = owner
+                    .as_ref()
+                    .map(|owner| owner.operation.as_str())
+                    .unwrap_or("unknown");
+                let pid = owner
+                    .as_ref()
+                    .map(|owner| owner.pid.to_string())
+                    .unwrap_or_else(|| "unknown".to_string());
+                Self::conflict(
+                    "operation_in_progress",
+                    format!(
+                        "{} is in use by operation '{operation}' (pid {pid}); retry later or pass --wait <seconds>",
+                        match class {
+                            LockClass::FileOperation => "a file-mutating operation",
+                            LockClass::SchemaRecovery => "schema/recovery work",
+                        }
+                    ),
+                )
+            }
+            LockError::Io(message) => Self::domain("lock_error", message),
         }
     }
 }

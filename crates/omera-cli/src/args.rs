@@ -12,6 +12,7 @@ use crate::preview::{
     DEFAULT_CONTACT_SHEET_COLUMNS, DEFAULT_CONTACT_SHEET_EDGE, DEFAULT_THUMBNAIL_EDGE,
     MAX_CONTACT_SHEET_IMAGES,
 };
+use omera_storage::locks::MAX_WAIT_SECONDS;
 
 pub const DEFAULT_LIMIT: usize = 50;
 pub const MAX_LIMIT: usize = 200;
@@ -26,6 +27,8 @@ pub struct GlobalOptions {
     pub db: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
     pub library: Option<String>,
+    /// Optional wait before reporting a lock conflict (RFC `--wait <s>`).
+    pub wait_seconds: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +48,7 @@ pub enum Command {
     Thumbnail(ThumbnailArgs),
     ContactSheet(ContactSheetArgs),
     Mcp(McpArgs),
+    Recover(RecoverArgs),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +71,11 @@ pub struct ContactSheetArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpArgs {
     pub requested_permissions: BTreeSet<Permission>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoverArgs {
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +138,13 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
                 global.data_dir = Some(PathBuf::from(value_after(args, &mut index, "--data-dir")?))
             }
             "--library" => global.library = Some(value_after(args, &mut index, "--library")?),
+            "--wait" => {
+                let value = value_after(args, &mut index, "--wait")?;
+                global.wait_seconds = Some(parse_wait_seconds(&value)?);
+            }
+            other if other.starts_with("--wait=") => {
+                global.wait_seconds = Some(parse_wait_seconds(&other["--wait=".len()..])?);
+            }
             other if other.starts_with("--db=") => {
                 global.db = Some(PathBuf::from(&other["--db=".len()..]))
             }
@@ -197,6 +213,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
         "mcp" => Command::Mcp(parse_mcp(command_args)?),
         "thumbnail" => Command::Thumbnail(parse_thumbnail(command_args)?),
         "contact-sheet" => Command::ContactSheet(parse_contact_sheet(command_args)?),
+        "recover" => Command::Recover(parse_recover(command_args)?),
         "help" => Command::Help,
         unknown => {
             return Err(CliError::usage(format!(
@@ -224,6 +241,33 @@ fn value_after(args: &[String], index: &mut usize, flag: &str) -> Result<String,
     args.get(*index)
         .cloned()
         .ok_or_else(|| CliError::usage(format!("{flag} requires a value")))
+}
+
+fn parse_wait_seconds(value: &str) -> Result<u64, CliError> {
+    let seconds = value.parse::<u64>().map_err(|_| {
+        CliError::usage(format!("--wait expects a number of seconds, got '{value}'"))
+    })?;
+    if seconds > MAX_WAIT_SECONDS {
+        return Err(CliError::usage(format!(
+            "--wait may be at most {MAX_WAIT_SECONDS} seconds"
+        )));
+    }
+    Ok(seconds)
+}
+
+fn parse_recover(args: &[String]) -> Result<RecoverArgs, CliError> {
+    let mut dry_run = false;
+    for arg in args {
+        match arg.as_str() {
+            "--dry-run" => dry_run = true,
+            other => {
+                return Err(CliError::usage(format!(
+                    "unknown argument '{other}' for recover; only --dry-run is supported"
+                )))
+            }
+        }
+    }
+    Ok(RecoverArgs { dry_run })
 }
 
 fn parse_id(value: &str, flag: &str) -> Result<i64, CliError> {
@@ -594,6 +638,7 @@ COMMANDS:
     contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]
                             Render a numbered contact sheet (default 4 columns, max 25 images)
     mcp [--allow <LIST>]    Run a local stdio MCP server (read-only by default)
+    recover [--dry-run]     Reconcile an interrupted operation journal
 
 SEARCH OPTIONS:
     --folder <ID>  --album <ID>  --tag <ID|NAME>  --favorite
@@ -612,6 +657,7 @@ GLOBAL OPTIONS:
     --db <PATH>             Use an explicit omera.db path
     --data-dir <DIR>        Override the app-data directory
     --library <NAME>        Select a library (active/default, or matching id)
+    --wait <SECONDS>        Wait up to this bound for a conflicting library lock
     -h, --help              Show this help
     -V, --version           Show version
 ";
