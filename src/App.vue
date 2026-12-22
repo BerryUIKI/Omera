@@ -533,6 +533,7 @@ let organizeLibraryNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 
 let unlisten: UnlistenFn | null = null;
 let unlistenLibraryChanges: UnlistenFn | null = null;
+let unlistenExternalChanges: UnlistenFn | null = null;
 let unlistenCaptureProgress: UnlistenFn | null = null;
 let libraryRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingChangedFolders = new Set<number>();
@@ -570,6 +571,14 @@ function scheduleLibraryRefresh(event?: LibraryFilesChanged) {
       void loadFiles();
     }
   }, 500);
+}
+
+/** Refresh everything an external (out-of-window) library commit may touch. */
+function scheduleExternalLibraryRefresh() {
+  scheduleLibraryRefresh();
+  void reloadFolders();
+  void reloadFiltersMeta();
+  void loadAlbumsAndTags();
 }
 
 function handleWindowKeyDown(e: KeyboardEvent) {
@@ -946,6 +955,15 @@ onMounted(async () => {
     "library-files-changed",
     (event) => scheduleLibraryRefresh(event.payload),
   );
+  // External commits observed by the desktop monitor (CLI/MCP writes or a
+  // replaced/restored library) arrive without a folder id: refresh counts,
+  // organization metadata and the current gallery without a restart.
+  unlistenExternalChanges = await listen<{ source: string; reconnected: boolean }>(
+    "library-external-changed",
+    () => {
+      scheduleExternalLibraryRefresh();
+    },
+  );
   unlistenCaptureProgress = await listen<{
     folder_id: number | null;
     completed: number;
@@ -1002,6 +1020,7 @@ onUnmounted(() => {
   if (libraryRefreshTimer) clearTimeout(libraryRefreshTimer);
   unlisten?.();
   unlistenLibraryChanges?.();
+  unlistenExternalChanges?.();
   unlistenCaptureProgress?.();
   unlistenThumb?.();
 });

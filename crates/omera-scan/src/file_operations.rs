@@ -4,6 +4,8 @@
 //! linked-folder protection and sidecar ownership decisions cannot drift.
 use omera_domain::Folder;
 use omera_metadata::sidecar::looks_like_metadata_sidecar;
+use omera_storage::locks::{self, LockClass};
+use omera_storage::operation_journal::{self, JournalOperation, JournalSide, RecoveryReport};
 use omera_storage::Database;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -377,7 +379,29 @@ pub fn execute(
     destination: Option<i64>,
     operation: Operation,
 ) -> Result<FileOperationReport, String> {
+    let library =
+        omera_storage::locks::library_identity_hash(db_path).map_err(|e| e.to_string())?;
+    let _lock = locks::try_acquire(
+        db_path,
+        LockClass::FileOperation,
+        operation_name(operation),
+        &library,
+    )
+    .map_err(|error| error.to_string())?;
     let db = Database::connect(db_path).map_err(|e| e.to_string())?;
+    // A restored/migrated library must not race a file operation.
+    if let Some(reason) = operation_journal::pending_recovery_reason(db_path, db_path.parent()) {
+        return Err(reason);
+    }
+    // Reconcile any interrupted operation before starting a new one.
+    let recovery: RecoveryReport =
+        operation_journal::reconcile(&db, false).map_err(|e| e.to_string())?;
+    if recovery.unresolved > 0 {
+        return Err(format!(
+            "{} interrupted operation item(s) are unresolved; run `omera-cli recover` before mutating files",
+            recovery.unresolved
+        ));
+    }
     let all_folders = db.list_folders().map_err(|e| e.to_string())?;
     let target = validate_destination(&all_folders, destination)?;
     let operation_plan = plan_with_folders(&db, &all_folders, target.as_ref(), paths, operation)?;
@@ -390,6 +414,7 @@ pub fn execute(
         .map_err(|e| e.to_string())?;
     let mut outcomes = Vec::with_capacity(operation_plan.items.len());
     for item in &operation_plan.items {
+        let mut journal_row: Option<i64> = None;
         if !item.allowed {
             let reason = item.reason.as_deref().unwrap_or("unavailable");
             outcomes.push(FileOperationItemOutcome {
@@ -432,6 +457,33 @@ pub fn execute(
             )
             .and_then(|_| journal.sync_all())
             .map_err(|e| e.to_string())?;
+            let source_side = JournalSide::observe(&sources[0]);
+            let destination_side = destinations.first().map(|path| JournalSide {
+                path: path.to_string_lossy().into_owned(),
+                size_bytes: source_side.as_ref().and_then(|source| source.size_bytes),
+                modified_at: None,
+                sha256: None,
+            });
+            journal_row = if let Some(source_side) = source_side {
+                let journal_operation = match operation {
+                    Operation::Copy => JournalOperation::Copy,
+                    Operation::Move => JournalOperation::Move,
+                    Operation::Trash => JournalOperation::Trash,
+                };
+                let expected = destination_side.as_ref().unwrap_or(&source_side);
+                Some(
+                    operation_journal::record_planned(
+                        &db,
+                        journal_operation,
+                        None,
+                        &source_side,
+                        expected,
+                    )
+                    .map_err(|error| error.to_string())?,
+                )
+            } else {
+                None
+            };
             if matches!(operation, Operation::Trash) {
                 // No permanent-delete fallback, including sidecars.
                 trash::delete_all(&sources).map_err(|e| e.to_string())?;
@@ -479,6 +531,11 @@ pub fn execute(
                     }
                 }
             }
+            if let Some(journal_id) = journal_row {
+                operation_journal::mark_applied(&db, journal_id)
+                    .and_then(|_| operation_journal::mark_verified(&db, journal_id))
+                    .map_err(|error| error.to_string())?;
+            }
             writeln!(
                 journal,
                 "{}",
@@ -495,12 +552,17 @@ pub fn execute(
                 reason: None,
                 error: None,
             }),
-            Err(error) => outcomes.push(FileOperationItemOutcome {
-                path: item.path.clone(),
-                status: FileOperationItemStatus::Failed,
-                reason: item.reason.clone(),
-                error: Some(error),
-            }),
+            Err(error) => {
+                if let Some(journal_id) = journal_row {
+                    let _ = operation_journal::mark_failed(&db, journal_id);
+                }
+                outcomes.push(FileOperationItemOutcome {
+                    path: item.path.clone(),
+                    status: FileOperationItemStatus::Failed,
+                    reason: item.reason.clone(),
+                    error: Some(error),
+                })
+            }
         }
     }
     let failed = outcomes
@@ -512,6 +574,14 @@ pub fn execute(
         outcomes,
         failed.then(|| journal_path.display().to_string()),
     ))
+}
+
+fn operation_name(operation: Operation) -> &'static str {
+    match operation {
+        Operation::Copy => "copy",
+        Operation::Move => "move",
+        Operation::Trash => "trash",
+    }
 }
 
 fn copy_new(source: &Path, destination: &Path) -> std::io::Result<()> {

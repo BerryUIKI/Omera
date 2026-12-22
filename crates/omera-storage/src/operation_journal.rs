@@ -393,8 +393,7 @@ pub fn reconcile(db: &Database, dry_run: bool) -> Result<RecoveryReport, Databas
                         // Destination was published; roll forward by removing
                         // the source so the operation finishes.
                         if !dry_run {
-                            std::fs::remove_file(item_path)
-                                .map_err(|error| DatabaseError::Io(error))?;
+                            std::fs::remove_file(item_path)?;
                             mark_verified(db, entry.id)?;
                         }
                         report.rolled_forward += 1;
@@ -533,13 +532,11 @@ pub fn pending_restore_marker(db_path: &Path) -> bool {
 pub fn pending_recovery_reason(db_path: &Path, data_dir: Option<&Path>) -> Option<String> {
     if pending_restore_marker(db_path) {
         return Some(format!(
-            "a staged restore is waiting at {}; restart the desktop app or run recovery before mutating",
+            "a staged restore is waiting at {}; restart the desktop app so it can be applied before mutating",
             db_path.with_extension("pending-restore.db").display()
         ));
     }
-    let Some(data_dir) = data_dir else {
-        return None;
-    };
+    let data_dir = data_dir?;
     let receipt_path = data_dir.join(crate::legacy_migration::RECEIPT_FILENAME);
     let Ok(bytes) = std::fs::read(&receipt_path) else {
         return None;

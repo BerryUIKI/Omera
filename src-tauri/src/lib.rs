@@ -5,6 +5,7 @@ pub mod civitai;
 pub mod clip_download;
 pub mod cloud_backup;
 pub mod cloud_sync;
+pub mod coherence;
 mod commands;
 mod config_store;
 pub mod legacy_migration;
@@ -61,6 +62,8 @@ pub struct AppState {
     pub capture_server: Mutex<Option<capture_server::CaptureServer>>,
     /// Explicit ComfyUI connection only; construction does not contact a server.
     pub comfy_monitor: Arc<omera_comfy::monitor::MonitorService>,
+    /// External-commit monitor over a dedicated read-only SQLite connection.
+    pub coherence: Arc<coherence::CoherenceMonitor>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -93,6 +96,20 @@ pub fn run() {
             omera_storage::recovery::apply_pending_restore(&database_path)
                 .map_err(std::io::Error::other)?;
             let db = Database::connect(&database_path)?;
+            // Reconcile any operation journal left by an interrupted desktop or
+            // CLI mutation before starting workers that touch files.
+            match omera_storage::operation_journal::reconcile(&db, false) {
+                Ok(report) if report.reconciled > 0 => {
+                    eprintln!(
+                        "operation journal reconciled at startup: finalized {}, rolled forward {}, unresolved {}",
+                        report.finalized, report.rolled_forward, report.unresolved
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    eprintln!("operation journal recovery failed: {error}");
+                }
+            }
             let folders = db.list_folders()?;
             omera_storage::legacy_activation::finalize_startup(&data_dir, &database_path)
                 .map_err(std::io::Error::other)?;
@@ -117,8 +134,13 @@ pub fn run() {
             let capture_pairings = Arc::new(capture_server::token::PairingStore::load(
                 db.list_capture_pairings().unwrap_or_default(),
             ));
+            let coherence = coherence::CoherenceMonitor::start(
+                app.handle().clone(),
+                database_path.clone(),
+            );
             app.manage(AppState {
                 comfy_monitor: Arc::new(omera_comfy::monitor::MonitorService::default()),
+                coherence,
                 db: Mutex::new(db),
                 tagger: Mutex::new(None),
                 clip: Mutex::new(None),
@@ -381,15 +403,27 @@ pub fn run() {
             capture_ingest::apply_capture_settings,
             capture_ingest::create_capture_pairing,
             capture_ingest::revoke_capture_pairing,
+            commands::get_coherence_status,
+            commands::check_library_coherence,
+            commands::reconnect_library_coherence,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
+        .run(|app, event| match event {
+            tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::Focused(true),
+                ..
+            } => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.coherence.check_now();
+                }
+            }
+            tauri::RunEvent::Exit => {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.backup_worker.stop();
                     state.comfy_monitor.shutdown();
                 }
             }
+            _ => {}
         });
 }

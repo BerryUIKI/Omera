@@ -41,6 +41,40 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::AppState;
 
+/// Diagnostics for the external-commit coherence monitor.
+#[derive(Debug, Clone, Serialize)]
+pub struct CoherenceStatus {
+    pub database_path: String,
+    pub baseline: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_coherence_status(state: State<'_, AppState>) -> Result<CoherenceStatus, String> {
+    let database_path = db(&state)?
+        .path()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    Ok(CoherenceStatus {
+        database_path,
+        baseline: state.coherence.baseline(),
+        last_error: state.coherence.last_error(),
+    })
+}
+
+/// Run one monitor check immediately (window focus / diagnostics).
+#[tauri::command]
+pub fn check_library_coherence(state: State<'_, AppState>) -> Result<bool, String> {
+    state.coherence.check().map(|check| check.changed)
+}
+
+/// Reconnect the monitor and reset its baseline (library switch / restore).
+#[tauri::command]
+pub fn reconnect_library_coherence(state: State<'_, AppState>) -> Result<(), String> {
+    state.coherence.reset();
+    Ok(())
+}
+
 /// Lock and return the shared database connection.
 pub(crate) fn db<'a>(state: &'a State<'a, AppState>) -> Result<MutexGuard<'a, Database>, String> {
     state

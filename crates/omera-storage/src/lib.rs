@@ -8,6 +8,7 @@
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
 mod cloud_sync_roots;
+pub mod coherence;
 mod db;
 mod engine;
 pub mod legacy_activation;
