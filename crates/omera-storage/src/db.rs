@@ -409,7 +409,7 @@ impl Database {
         if pending && db.path.is_some() {
             let db_path = db.path.clone().expect("checked above");
             let library = crate::locks::library_identity_hash(&db_path)
-                .map_err(|message| DatabaseError::OperationInProgress(message))?;
+                .map_err(DatabaseError::OperationInProgress)?;
             let lock = crate::locks::try_acquire(
                 &db_path,
                 crate::locks::LockClass::SchemaRecovery,
