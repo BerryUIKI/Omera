@@ -226,6 +226,10 @@ mod tests {
         };
         monitor.reset();
         let check = monitor.check().unwrap();
-        assert!(check.reconnected);
+        // `reset` already reconnected and emitted the forced full refresh;
+        // the next check sees a quiet baseline on the new connection.
+        assert!(!check.reconnected);
+        assert!(!check.changed);
+        assert_eq!(monitor.last_error(), None);
     }
 }
