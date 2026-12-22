@@ -15,6 +15,7 @@ use omera_domain::{
     TransformFormat, TransformItemReceipt, TransformItemStatus, TransformJobReceipt,
     TransformMetadataPolicy, TransformSpec,
 };
+use omera_storage::operation_journal::{JournalHandle, JournalSide, MAX_JOURNAL_HASH_BYTES};
 use omera_storage::Database;
 use std::{
     fs::{self, File},
@@ -25,11 +26,37 @@ use std::{
 
 static LIBRARY_TRANSFORM_GATE: Mutex<()> = Mutex::new(());
 
+fn begin_transform_mutation(
+    db: &Database,
+    operation: &str,
+) -> Result<Option<omera_storage::locks::LibraryLock>, String> {
+    omera_storage::mutation::begin_file_mutation(db, operation).map_err(|error| error.to_string())
+}
+
+fn begin_shared_transform_mutation(
+    db: &Mutex<Database>,
+    operation: &str,
+) -> Result<Option<omera_storage::locks::LibraryLock>, String> {
+    let guard = db
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    begin_transform_mutation(&guard, operation)
+}
+
 trait LibraryTransformStore {
     fn list_folders(&self) -> Result<Vec<Folder>, String>;
     fn get_file_by_id(&self, id: i64) -> Result<Option<ImageFile>, String>;
     fn publish(&self, id: i64, source: &ImageFile, derivative: &ImageFile) -> Result<(), String>;
     fn mark_source_missing(&self, path: &str, missing_at: &str) -> Result<(), String>;
+    fn record_journal_planned(
+        &self,
+        operation: &str,
+        item: &JournalSide,
+        expected: &JournalSide,
+    ) -> Result<Option<i64>, String>;
+    fn mark_journal_applied(&self, id: i64) -> Result<(), String>;
+    fn mark_journal_verified(&self, id: i64) -> Result<(), String>;
+    fn mark_journal_failed(&self, id: i64) -> Result<(), String>;
 }
 
 impl LibraryTransformStore for Database {
@@ -54,6 +81,30 @@ impl LibraryTransformStore for Database {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+    fn record_journal_planned(
+        &self,
+        operation: &str,
+        item: &JournalSide,
+        expected: &JournalSide,
+    ) -> Result<Option<i64>, String> {
+        if self.path().is_none() {
+            return Ok(None);
+        }
+        omera_storage::operation_journal::record_planned_named(
+            self, operation, None, item, expected,
+        )
+        .map(Some)
+        .map_err(|e| e.to_string())
+    }
+    fn mark_journal_applied(&self, id: i64) -> Result<(), String> {
+        omera_storage::operation_journal::mark_applied(self, id).map_err(|e| e.to_string())
+    }
+    fn mark_journal_verified(&self, id: i64) -> Result<(), String> {
+        omera_storage::operation_journal::mark_verified(self, id).map_err(|e| e.to_string())
+    }
+    fn mark_journal_failed(&self, id: i64) -> Result<(), String> {
+        omera_storage::operation_journal::mark_failed(self, id).map_err(|e| e.to_string())
+    }
 }
 
 impl LibraryTransformStore for Mutex<Database> {
@@ -72,6 +123,36 @@ impl LibraryTransformStore for Mutex<Database> {
     fn mark_source_missing(&self, path: &str, missing_at: &str) -> Result<(), String> {
         let guard = self.lock().map_err(|_| "database lock poisoned")?;
         LibraryTransformStore::mark_source_missing(&*guard, path, missing_at)
+    }
+
+    fn record_journal_planned(
+        &self,
+        operation: &str,
+        item: &JournalSide,
+        expected: &JournalSide,
+    ) -> Result<Option<i64>, String> {
+        let guard = self
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
+        LibraryTransformStore::record_journal_planned(&*guard, operation, item, expected)
+    }
+    fn mark_journal_applied(&self, id: i64) -> Result<(), String> {
+        let guard = self
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
+        LibraryTransformStore::mark_journal_applied(&*guard, id)
+    }
+    fn mark_journal_verified(&self, id: i64) -> Result<(), String> {
+        let guard = self
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
+        LibraryTransformStore::mark_journal_verified(&*guard, id)
+    }
+    fn mark_journal_failed(&self, id: i64) -> Result<(), String> {
+        let guard = self
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
+        LibraryTransformStore::mark_journal_failed(&*guard, id)
     }
 }
 
@@ -671,6 +752,15 @@ fn publish_managed_import_item_with_sidecars(
     let published_path: PathBuf;
     let mut copied_sidecars = Vec::new();
     let published_new;
+    let import_plan_id = format!(
+        "import-plan-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    );
+    let mut pending_journal: Option<JournalHandle<'_>> = None;
 
     if should_transform {
         let spec = transform_spec.unwrap();
@@ -728,8 +818,45 @@ fn publish_managed_import_item_with_sidecars(
             }
         };
 
+        let plan_source = JournalSide::observe(src_path)
+            .map(|side| side.with_hash(src_path, MAX_JOURNAL_HASH_BYTES))
+            .unwrap_or(JournalSide {
+                path: src_path_str.to_string(),
+                size_bytes: Some(meta.len()),
+                modified_at: None,
+                sha256: None,
+            });
+        let plan_expected = JournalSide {
+            path: normalize_path_string(&pub_path),
+            size_bytes: plan_source.size_bytes,
+            modified_at: None,
+            sha256: plan_source.sha256.clone(),
+        };
+        let mut journal = match JournalHandle::plan(
+            db,
+            "import",
+            Some(&import_plan_id),
+            &plan_source,
+            &plan_expected,
+        ) {
+            Ok(journal) => journal,
+            Err(error) => {
+                let _ = fs::remove_file(&staged_path);
+                return PublishedImportItem {
+                    receipt: TransformItemReceipt {
+                        source_id_or_path: src_path_str.to_string(),
+                        output_id_or_path: None,
+                        status: TransformItemStatus::Failed,
+                        error_code: Some(error.to_string()),
+                        original_action: Some("kept_intact".to_string()),
+                    },
+                    file_id: None,
+                };
+            }
+        };
         if let Err(e) = fs::rename(&staged_path, &pub_path) {
             let _ = fs::remove_file(&staged_path);
+            journal.failed();
             return PublishedImportItem {
                 receipt: TransformItemReceipt {
                     source_id_or_path: src_path_str.to_string(),
@@ -741,6 +868,8 @@ fn publish_managed_import_item_with_sidecars(
                 file_id: None,
             };
         }
+        journal.applied();
+        pending_journal = Some(journal);
 
         published_new = true;
         published_path = pub_path;
@@ -806,7 +935,43 @@ fn publish_managed_import_item_with_sidecars(
         };
 
         if needs_copy {
+            let plan_source = JournalSide::observe(src_path)
+                .map(|side| side.with_hash(src_path, MAX_JOURNAL_HASH_BYTES))
+                .unwrap_or(JournalSide {
+                    path: src_path_str.to_string(),
+                    size_bytes: Some(meta.len()),
+                    modified_at: None,
+                    sha256: None,
+                });
+            let plan_expected = JournalSide {
+                path: normalize_path_string(&pub_path),
+                size_bytes: plan_source.size_bytes,
+                modified_at: None,
+                sha256: plan_source.sha256.clone(),
+            };
+            let mut journal = match JournalHandle::plan(
+                db,
+                "import",
+                Some(&import_plan_id),
+                &plan_source,
+                &plan_expected,
+            ) {
+                Ok(journal) => journal,
+                Err(error) => {
+                    return PublishedImportItem {
+                        receipt: TransformItemReceipt {
+                            source_id_or_path: src_path_str.to_string(),
+                            output_id_or_path: None,
+                            status: TransformItemStatus::Failed,
+                            error_code: Some(error.to_string()),
+                            original_action: Some("kept_intact".to_string()),
+                        },
+                        file_id: None,
+                    };
+                }
+            };
             if let Err(e) = crate::publication::copy_new(src_path, &pub_path) {
+                journal.failed();
                 return PublishedImportItem {
                     receipt: TransformItemReceipt {
                         source_id_or_path: src_path_str.to_string(),
@@ -818,6 +983,8 @@ fn publish_managed_import_item_with_sidecars(
                     file_id: None,
                 };
             }
+            journal.applied();
+            pending_journal = Some(journal);
         }
         published_new = needs_copy;
         published_path = pub_path;
@@ -833,6 +1000,9 @@ fn publish_managed_import_item_with_sidecars(
             let _ = fs::remove_file(&published_path);
             for sidecar in copied_sidecars {
                 let _ = fs::remove_file(sidecar);
+            }
+            if let Some(journal) = pending_journal.as_mut() {
+                journal.failed();
             }
             return PublishedImportItem {
                 receipt: TransformItemReceipt {
@@ -912,7 +1082,12 @@ fn publish_managed_import_item_with_sidecars(
     };
 
     let file_id = match db.upsert_file(&image_file) {
-        Ok(id) => id,
+        Ok(id) => {
+            if let Some(journal) = pending_journal.as_mut() {
+                journal.verified();
+            }
+            id
+        }
         Err(e) => {
             // Compensation / rollback: clean up newly published file and copied sidecars
             if published_new {
@@ -920,6 +1095,9 @@ fn publish_managed_import_item_with_sidecars(
             }
             for sidecar in copied_sidecars {
                 let _ = fs::remove_file(sidecar);
+            }
+            if let Some(journal) = pending_journal.as_mut() {
+                journal.failed();
             }
 
             return PublishedImportItem {
@@ -956,6 +1134,7 @@ pub fn execute_managed_import_transform<F>(
 where
     F: Fn(usize, usize, &str) + Send + Sync,
 {
+    let _mutation_lock = begin_transform_mutation(db, "transform")?;
     let target_folder = validate_managed_destination_folder(db, request.managed_destination_id)?;
     let dest_dir = PathBuf::from(&target_folder.path);
 
@@ -1030,6 +1209,22 @@ pub fn import_files_to_managed_folder(
     if file_paths.is_empty() {
         return Ok(Vec::new());
     }
+    let _mutation_lock = begin_transform_mutation(db, "import")?;
+    import_files_to_managed_folder_locked(db, file_paths, target_folder_id, transform_spec)
+}
+
+/// Shared import body used by callers that already hold the file-operation
+/// lock (for example a desktop command that also associates albums after the
+/// batch). Must be called under `begin_file_mutation`.
+pub fn import_files_to_managed_folder_locked(
+    db: &Database,
+    file_paths: &[String],
+    target_folder_id: i64,
+    transform_spec: Option<&TransformSpec>,
+) -> Result<Vec<i64>, String> {
+    if file_paths.is_empty() {
+        return Ok(Vec::new());
+    }
 
     let target_folder = validate_managed_destination_folder(db, target_folder_id)?;
     let dest_dir = PathBuf::from(&target_folder.path);
@@ -1082,6 +1277,7 @@ pub fn execute_library_batch_transform<F>(
 where
     F: Fn(usize, usize, &str) + Send + Sync,
 {
+    let _mutation_lock = begin_transform_mutation(db, "transform")?;
     execute_library_batch_transform_from_store(db, request, progress_callback)
 }
 
@@ -1093,6 +1289,7 @@ pub fn execute_shared_library_batch_transform<F>(
 where
     F: Fn(usize, usize, &str) + Send + Sync,
 {
+    let _mutation_lock = begin_shared_transform_mutation(db, "transform")?;
     execute_library_batch_transform_from_store(db, request, progress_callback)
 }
 
@@ -1242,9 +1439,45 @@ where
             }
         };
 
+        // Journal the planned derivative publication before touching the
+        // destination so an interrupted transform can be reconciled.
+        let plan_source = JournalSide::observe(&staged_path)
+            .map(|side| side.with_hash(&staged_path, MAX_JOURNAL_HASH_BYTES))
+            .unwrap_or(JournalSide {
+                path: staged_path.to_string_lossy().into_owned(),
+                size_bytes: None,
+                modified_at: None,
+                sha256: None,
+            });
+        let plan_expected = JournalSide {
+            path: normalize_path_string(&final_path),
+            size_bytes: plan_source.size_bytes,
+            modified_at: None,
+            sha256: plan_source.sha256.clone(),
+        };
+        let journal_id = match db.record_journal_planned("transform", &plan_source, &plan_expected)
+        {
+            Ok(id) => id,
+            Err(error) => {
+                let _ = fs::remove_file(&staged_path);
+                failed += 1;
+                items.push(TransformItemReceipt {
+                    source_id_or_path: file.path.clone(),
+                    output_id_or_path: None,
+                    status: TransformItemStatus::Failed,
+                    error_code: Some(error),
+                    original_action: Some("preserved".to_string()),
+                });
+                continue;
+            }
+        };
+
         // Atomically publish
         if let Err(e) = fs::rename(&staged_path, &final_path) {
             let _ = fs::remove_file(&staged_path);
+            if let Some(journal_id) = journal_id {
+                let _ = db.mark_journal_failed(journal_id);
+            }
             failed += 1;
             items.push(TransformItemReceipt {
                 source_id_or_path: file.path.clone(),
@@ -1254,6 +1487,9 @@ where
                 original_action: Some("preserved".to_string()),
             });
             continue;
+        }
+        if let Some(journal_id) = journal_id {
+            let _ = db.mark_journal_applied(journal_id);
         }
 
         let final_str = final_path.to_string_lossy().into_owned();
@@ -1287,6 +1523,9 @@ where
                 if src_path != final_path {
                     let _ = fs::remove_file(&final_path);
                 }
+                if let Some(journal_id) = journal_id {
+                    let _ = db.mark_journal_failed(journal_id);
+                }
                 failed += 1;
                 items.push(TransformItemReceipt {
                     source_id_or_path: file.path.clone(),
@@ -1319,6 +1558,9 @@ where
             // Compensation: if DB update fails and published file is separate from source, remove published derivative
             if src_path != final_path {
                 let _ = fs::remove_file(&final_path);
+            }
+            if let Some(journal_id) = journal_id {
+                let _ = db.mark_journal_failed(journal_id);
             }
             failed += 1;
             items.push(TransformItemReceipt {
@@ -1375,6 +1617,9 @@ where
             }
         }
 
+        if let Some(journal_id) = journal_id {
+            let _ = db.mark_journal_verified(journal_id);
+        }
         succeeded += 1;
         items.push(TransformItemReceipt {
             source_id_or_path: file.path.clone(),

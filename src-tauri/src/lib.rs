@@ -97,17 +97,28 @@ pub fn run() {
                 .map_err(std::io::Error::other)?;
             let db = Database::connect(&database_path)?;
             // Reconcile any operation journal left by an interrupted desktop or
-            // CLI mutation before starting workers that touch files.
-            match omera_storage::operation_journal::reconcile(&db, false) {
-                Ok(report) if report.reconciled > 0 => {
-                    eprintln!(
-                        "operation journal reconciled at startup: finalized {}, rolled forward {}, unresolved {}",
-                        report.finalized, report.rolled_forward, report.unresolved
-                    );
-                }
-                Ok(_) => {}
+            // CLI mutation before starting workers that touch files. Hold the
+            // file-operation lock so startup reconciliation cannot race another
+            // process mutating the same library.
+            let startup_lock = omera_storage::mutation::begin_file_mutation(&db, "startup")
+                .map_err(std::io::Error::other);
+            match startup_lock {
+                Ok(_lock) => match omera_storage::operation_journal::reconcile(&db, false) {
+                    Ok(report) if report.reconciled > 0 => {
+                        eprintln!(
+                            "operation journal reconciled at startup: finalized {}, rolled forward {}, unresolved {}",
+                            report.finalized, report.rolled_forward, report.unresolved
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        eprintln!("operation journal recovery failed: {error}");
+                    }
+                },
                 Err(error) => {
-                    eprintln!("operation journal recovery failed: {error}");
+                    // A single-instance app must start even if a CLI operation
+                    // is mid-flight; its own mutating commands will reconcile.
+                    eprintln!("operation journal reconciliation skipped at startup: {error}");
                 }
             }
             let folders = db.list_folders()?;

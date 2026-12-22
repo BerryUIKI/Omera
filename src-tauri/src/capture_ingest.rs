@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use omera_scan::ingest::{
-    find_duplicate_for_path, hash_file, ingest_bytes, ingest_path, resolve_destination,
-    DuplicateMatch, DuplicatePolicy, IngestBytes, IngestChannel, IngestOutcome, IngestRequest,
-    IngestStatus,
+    find_duplicate_for_path, hash_file, ingest_bytes, ingest_paths_with_progress,
+    resolve_destination, DuplicateMatch, DuplicatePolicy, IngestBytes, IngestChannel,
+    IngestOutcome, IngestRequest, IngestStatus,
 };
 use omera_scan::ScanStats;
 use omera_storage::Database;
@@ -148,9 +148,20 @@ struct CaptureProgressEmitter {
     app: AppHandle,
     folder_id: Option<i64>,
     total: usize,
+    outcomes: std::sync::Mutex<Vec<IngestOutcome>>,
 }
 
 impl CaptureProgressEmitter {
+    fn report_one(&self, outcome: &IngestOutcome) {
+        let completed = {
+            let mut outcomes = self.outcomes.lock().unwrap_or_else(|e| e.into_inner());
+            outcomes.push(outcome.clone());
+            outcomes.len()
+        };
+        let outcomes = self.outcomes.lock().unwrap_or_else(|e| e.into_inner());
+        self.report(completed, &outcomes);
+    }
+
     fn report(&self, completed: usize, outcomes: &[IngestOutcome]) {
         let count =
             |status: IngestStatus| outcomes.iter().filter(|item| item.status == status).count();
@@ -251,6 +262,7 @@ pub async fn capture_drop_files(
         app: app.clone(),
         folder_id,
         total: paths.len(),
+        outcomes: std::sync::Mutex::new(Vec::new()),
     };
     let dropped: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
     let items = tauri::async_runtime::spawn_blocking(move || {
@@ -269,11 +281,9 @@ pub async fn capture_drop_files(
             },
             canceled: &canceled,
         };
-        let mut outcomes = Vec::with_capacity(dropped.len());
-        for (index, path) in dropped.iter().enumerate() {
-            outcomes.push(ingest_path(&database, &request, path));
-            progress.report(index + 1, &outcomes);
-        }
+        let outcomes = ingest_paths_with_progress(&database, &request, &dropped, |_, outcome| {
+            progress.report_one(outcome);
+        });
         Ok::<_, String>(outcomes)
     })
     .await

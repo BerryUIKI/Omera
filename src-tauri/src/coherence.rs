@@ -162,20 +162,6 @@ impl CoherenceMonitor {
     }
 }
 
-/// Emit a full-library refresh event for desktop write paths that bypassed
-/// in-window mutation handling.
-pub fn emit_external_change(app: &AppHandle, current: i64, previous: Option<i64>) {
-    let _ = app.emit(
-        EXTERNAL_CHANGED_EVENT,
-        ExternalChangeEvent {
-            source: "desktop-write",
-            current,
-            previous,
-            reconnected: false,
-        },
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +194,21 @@ mod tests {
         }
         assert!(seen[1] > seen[0] && seen[2] > seen[1], "{seen:?}");
         assert!(!monitor.check().unwrap().changed);
+    }
+
+    #[test]
+    fn external_change_event_serializes_monitor_payload() {
+        let event = ExternalChangeEvent {
+            source: "desktop-monitor",
+            current: 7,
+            previous: Some(6),
+            reconnected: false,
+        };
+        let value = serde_json::to_value(&event).unwrap();
+        assert_eq!(value["source"], "desktop-monitor");
+        assert_eq!(value["current"], 7);
+        assert_eq!(value["previous"], 6);
+        assert_eq!(value["reconnected"], false);
     }
 
     #[test]

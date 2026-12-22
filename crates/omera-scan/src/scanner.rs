@@ -41,6 +41,8 @@ pub enum ScanError {
         #[source]
         source: std::io::Error,
     },
+    #[error(transparent)]
+    Mutation(#[from] omera_storage::mutation::MutationError),
 }
 
 /// Progress reported during a scan, after every media file.
@@ -257,6 +259,13 @@ impl Scanner {
         // Cache what the database already knows so unchanged files are skipped
         // without reopening them.
         let db = Database::connect(&self.db_path)?;
+        // Scanning is a file-mutating operation: serialize it against other
+        // desktop/CLI mutations and reconcile any interrupted journal first.
+        let _mutation_lock = omera_storage::mutation::begin_file_mutation_with_data_dir(
+            &db,
+            "scan",
+            self.db_path.parent(),
+        )?;
         let mut existing: HashMap<String, (u64, i64, bool)> = db
             .list_file_fingerprints(folder_id)?
             .into_iter()
@@ -421,6 +430,11 @@ impl Scanner {
         };
         let mut progress = ProgressReporter::new(folder_id, on_progress);
         let db = Database::connect(&self.db_path)?;
+        let _mutation_lock = omera_storage::mutation::begin_file_mutation_with_data_dir(
+            &db,
+            "reconcile",
+            self.db_path.parent(),
+        )?;
 
         for (index, path) in candidates.into_iter().enumerate() {
             let path_str = path.to_string_lossy().to_string();
