@@ -444,7 +444,7 @@ fn try_lock_os(file: &File) -> std::io::Result<bool> {
     // SAFETY: handle is valid; overlapped is a local buffer valid for the call.
     let result = unsafe {
         LockFileEx(
-            file.as_raw_handle() as *mut std::ffi::c_void,
+            file.as_raw_handle(),
             LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
             0,
             u32::MAX,
@@ -493,13 +493,7 @@ fn release_os_lock(file: &File) {
     };
     // SAFETY: handle is valid; overlapped is a local buffer valid for the call.
     unsafe {
-        UnlockFileEx(
-            file.as_raw_handle() as *mut std::ffi::c_void,
-            0,
-            u32::MAX,
-            u32::MAX,
-            &mut overlapped,
-        );
+        UnlockFileEx(file.as_raw_handle(), 0, u32::MAX, u32::MAX, &mut overlapped);
     }
 }
 
