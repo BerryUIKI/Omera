@@ -254,7 +254,7 @@ mod tests {
         let path = dir.path().join("omera.db");
         let app = crate::Database::connect(&path).unwrap();
         drop(app);
-        let mut monitor = DataVersionMonitor::open(&path).unwrap();
+        let monitor = DataVersionMonitor::open(&path).unwrap();
         // Replace the database file at the same path with a new file.
         let replacement = dir.path().join("replacement.db");
         let db = crate::Database::connect(&replacement).unwrap();
