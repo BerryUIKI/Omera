@@ -849,9 +849,22 @@ mod endpoint_tests {
             }
             request.push_str("\r\n");
             stream.write_all(request.as_bytes()).unwrap();
-            stream.write_all(body).unwrap();
+            // The server rejects an oversized/bad request (for example an
+            // invalid token) before consuming the body and closes the socket
+            // while we are still sending it. Writing every byte can then fail
+            // with EPIPE/ECONNRESET on macOS; continue reading the response
+            // status the server actually produced instead of unwrapping.
+            let _ = stream.write_all(body);
+            let _ = stream.shutdown(std::net::Shutdown::Write);
             let mut response = String::new();
-            stream.read_to_string(&mut response).unwrap();
+            if let Err(error) = stream.read_to_string(&mut response) {
+                // A reset after the response bytes arrived is still usable;
+                // a reset before any bytes is a real failure.
+                assert!(
+                    !response.is_empty() || error.kind() != std::io::ErrorKind::ConnectionReset,
+                    "failed to read response: {error}"
+                );
+            }
             let status = response
                 .split_whitespace()
                 .nth(1)
