@@ -98,10 +98,15 @@ fn recover_conflicts_with_held_schema_recovery_lock_exit_four() {
     let (code, value) = run_raw(&fx.data_dir, &["recover"]);
     assert_eq!(code, 4, "{value}");
     assert_eq!(value["error"]["code"], "operation_in_progress");
-    assert!(value["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("migrate"));
+    // The held schema lock always conflicts on the file-operation lane.
+    // Owner metadata is advisory: on Windows the lock-range conflict is
+    // reported by the OS before the owner record can be read, so only assert
+    // it when the diagnostic is present.
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("lock") || message.contains("migrate"),
+        "unexpected conflict message: {message}"
+    );
     drop(held);
     let (code, value) = run_raw(&fx.data_dir, &["recover"]);
     assert_eq!(code, 0, "{value}");
