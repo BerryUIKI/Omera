@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use omera_domain::{Container, ImageFile};
+use omera_storage::operation_journal::{JournalHandle, JournalSide};
 use omera_storage::Database;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -304,6 +305,16 @@ pub fn ingest_bytes(
     request: &IngestRequest<'_>,
     item: &IngestBytes<'_>,
 ) -> Result<IngestOutcome, String> {
+    let _mutation_lock = omera_storage::mutation::begin_file_mutation(db, "ingest")
+        .map_err(|error| error.to_string())?;
+    ingest_bytes_inner(db, request, item)
+}
+
+fn ingest_bytes_inner(
+    db: &Database,
+    request: &IngestRequest<'_>,
+    item: &IngestBytes<'_>,
+) -> Result<IngestOutcome, String> {
     let IngestRequest {
         vault,
         folder_id,
@@ -379,6 +390,19 @@ pub fn ingest_bytes(
 /// Used for OS drops so a 2 GiB render does not have to fit in memory. The
 /// file is hashed while being copied into staging, and is never modified.
 pub fn ingest_path(db: &Database, request: &IngestRequest<'_>, source: &Path) -> IngestOutcome {
+    match omera_storage::mutation::begin_file_mutation(db, "ingest") {
+        Ok(_guard) => ingest_path_inner(db, request, source),
+        Err(error) => IngestOutcome::failed(
+            source
+                .file_name()
+                .map(|value| value.to_string_lossy().to_string())
+                .unwrap_or_else(|| source.to_string_lossy().to_string()),
+            error.to_string(),
+        ),
+    }
+}
+
+fn ingest_path_inner(db: &Database, request: &IngestRequest<'_>, source: &Path) -> IngestOutcome {
     let IngestRequest {
         vault,
         folder_id,
@@ -547,13 +571,69 @@ fn finish_staged(
         ));
     }
 
-    let final_path = match publish(&staged, &target_dir, stem, container.extension()) {
+    let candidate = match choose_free_path(&target_dir, stem, container.extension()) {
         Ok(path) => path,
         Err(error) => {
             let _ = std::fs::remove_file(&staged);
             return Ok(IngestOutcome::failed(requested, error));
         }
     };
+    let staged_size = std::fs::metadata(&staged).ok().map(|meta| meta.len());
+    let journal_item = JournalSide {
+        path: staged.to_string_lossy().into_owned(),
+        size_bytes: staged_size,
+        modified_at: None,
+        sha256: Some(hash.to_string()),
+    };
+    let journal_expected = JournalSide {
+        path: candidate.to_string_lossy().into_owned(),
+        size_bytes: staged_size,
+        modified_at: None,
+        sha256: Some(hash.to_string()),
+    };
+    let plan_id = format!("ingest-{}", unique_staged_name("plan"));
+    let mut journal = match JournalHandle::plan(
+        db,
+        "import",
+        Some(&plan_id),
+        &journal_item,
+        &journal_expected,
+    ) {
+        Ok(journal) => journal,
+        Err(error) => {
+            let _ = std::fs::remove_file(&staged);
+            return Ok(IngestOutcome::failed(requested, error.to_string()));
+        }
+    };
+    let final_path = match std::fs::rename(&staged, &candidate) {
+        Ok(()) => candidate,
+        Err(error) => {
+            let _ = std::fs::remove_file(&staged);
+            journal.failed();
+            return Ok(IngestOutcome::failed(
+                requested,
+                format!("Cannot publish into the vault: {error}"),
+            ));
+        }
+    };
+    journal.applied();
+    // The published file is the destination side now; the staged path is gone.
+    let final_side = JournalSide {
+        path: final_path.to_string_lossy().into_owned(),
+        size_bytes: staged_size,
+        modified_at: final_path
+            .metadata()
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs() as i64),
+        sha256: Some(hash.to_string()),
+    };
+    if let Some(id) = journal.id() {
+        if let Err(error) = omera_storage::operation_journal::update_expected(db, id, &final_side) {
+            eprintln!("operation journal could not update expected destination: {error}");
+        }
+    }
 
     let record = record_for(
         &final_path,
@@ -565,20 +645,24 @@ fn finish_staged(
         source_title,
     );
     match db.upsert_file(&record) {
-        Ok(file_id) => Ok(IngestOutcome {
-            file_id: Some(file_id),
-            name: display_name(&final_path.to_string_lossy()),
-            status: IngestStatus::Stored,
-            content_hash: Some(hash.to_string()),
-            folder_id,
-            path: Some(final_path.to_string_lossy().to_string()),
-            error: None,
-        }),
+        Ok(file_id) => {
+            journal.verified();
+            Ok(IngestOutcome {
+                file_id: Some(file_id),
+                name: display_name(&final_path.to_string_lossy()),
+                status: IngestStatus::Stored,
+                content_hash: Some(hash.to_string()),
+                folder_id,
+                path: Some(final_path.to_string_lossy().to_string()),
+                error: None,
+            })
+        }
         Err(error) => {
             // The record is the commit point. Without it the published file is
             // an orphan, so undo the publication rather than leave media in the
             // vault that nothing will ever list.
             let _ = std::fs::remove_file(&final_path);
+            journal.failed();
             Ok(IngestOutcome::failed(requested, error.to_string()))
         }
     }
@@ -689,19 +773,12 @@ pub fn record_for(
     }
 }
 
-/// Move a staged file to a free name in `target_dir`.
-fn publish(
-    staged: &Path,
-    target_dir: &Path,
-    stem: &str,
-    extension: &str,
-) -> Result<PathBuf, String> {
+/// Pick a free name in `target_dir` without creating anything.
+fn choose_free_path(target_dir: &Path, stem: &str, extension: &str) -> Result<PathBuf, String> {
     let mut candidate = target_dir.join(format!("{stem}.{extension}"));
     let mut suffix = 1u32;
     loop {
         if !candidate.exists() {
-            std::fs::rename(staged, &candidate)
-                .map_err(|error| format!("Cannot publish into the vault: {error}"))?;
             return Ok(candidate);
         }
         candidate = target_dir.join(format!("{stem}_{suffix}.{extension}"));
@@ -791,20 +868,48 @@ pub fn ingest_paths(
     request: &IngestRequest<'_>,
     paths: &[PathBuf],
 ) -> Vec<IngestOutcome> {
+    ingest_paths_with_progress(db, request, paths, |_, _| {})
+}
+
+/// Import files already on disk while reporting each completed item. The
+/// file-operation lock is held for the whole batch so concurrent mutations
+/// cannot interleave with it.
+pub fn ingest_paths_with_progress(
+    db: &Database,
+    request: &IngestRequest<'_>,
+    paths: &[PathBuf],
+    mut on_item: impl FnMut(usize, &IngestOutcome),
+) -> Vec<IngestOutcome> {
+    let guard = omera_storage::mutation::begin_file_mutation(db, "ingest");
+    if let Err(error) = guard {
+        return paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| {
+                let outcome = IngestOutcome::failed(
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.to_string_lossy().to_string()),
+                    error.to_string(),
+                );
+                on_item(index + 1, &outcome);
+                outcome
+            })
+            .collect();
+    }
     let mut outcomes = Vec::with_capacity(paths.len());
-    for path in paths {
+    for (index, path) in paths.iter().enumerate() {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| path.to_string_lossy().to_string());
-        if !path.is_file() {
-            outcomes.push(IngestOutcome::failed(
-                name,
-                "Only files can be imported; folders are skipped",
-            ));
-            continue;
-        }
-        outcomes.push(ingest_path(db, request, path));
+        let outcome = if !path.is_file() {
+            IngestOutcome::failed(name, "Only files can be imported; folders are skipped")
+        } else {
+            ingest_path_inner(db, request, path)
+        };
+        on_item(index + 1, &outcome);
+        outcomes.push(outcome);
     }
     outcomes
 }

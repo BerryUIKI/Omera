@@ -186,11 +186,14 @@ does not mutate the library database or media.
 
 ### 4.4 Coherence, library-scoped locks and crash recovery
 
-**Status: new desktop-side work, not existing behaviour.** The desktop app
-today has no external-commit detection and no operation lock anywhere in the
-codebase; both must be added for the CLI/MCP integration. They are tracked
-work items in M1 (lock plumbing, change monitor) and are required before any
-write tools ship in M3/M4. The CLI side alone is not sufficient.
+**Status: delivered (#504).** The desktop app now keeps a dedicated
+long-lived read-only monitor connection (`PRAGMA data_version`, checked on
+window focus and a ~3 s idle timer), acquires library-scoped advisory lock
+classes before desktop mutations, reconciles the operation journal at startup,
+and starts the monitor with reset/reopen on library switch, restore or replace.
+`omera-cli recover [--dry-run]` and `--wait <seconds>` expose the recovery and
+lock-wait surfaces. Every remaining desktop mutating path must keep holding the
+matching lock before writes or files ship.
 
 - **Writes are immediate and atomic.** CLI connections use a busy timeout and
   short transactions; the app already re-queries SQLite, so no in-memory state
@@ -761,9 +764,9 @@ in Berry Workspace while later stages build on it.
 
 | Milestone | Deliverables |
 | --- | --- |
-| **M1** ([#502](https://github.com/BerryUIKI/Omera/issues/502)) | CLI crate/binary, library resolution, `open_read_only` / `open_read_write`, JSON contract and exit codes, read commands, asset identity fields reserved (`root_id` included), migrations for asset IDs, jobs/plans/journal tables. **Desktop-side new work:** the `PRAGMA data_version` change monitor (dedicated long-lived read-only monitor connection, fresh statement per check, reconnect/reset on library switch/restore/replace) and the lock-class plumbing in `omera`; neither exists today. |
+| **M1** ([#502](https://github.com/BerryUIKI/Omera/issues/502)) | CLI crate/binary, library resolution, `open_read_only` / `open_read_write`, JSON contract and exit codes, read commands, asset identity fields reserved (`root_id` included), migrations for asset IDs, jobs/plans/journal tables. **Desktop coherence/lock foundation (#504, delivered):** the `PRAGMA data_version` change monitor (dedicated long-lived read-only monitor connection, fresh statement per check, reconnect/reset on library switch/restore/replace), lock-class plumbing and operation-journal recovery in `omera`. |
 | **M2** ([#505](https://github.com/BerryUIKI/Omera/issues/505), [#506](https://github.com/BerryUIKI/Omera/issues/506)) | MCP server with permission model, combined-permission rules and pinned library, search/metadata tools, thumbnails, contact sheets, compare/duplicates, read-only boundary. Usable from Claude Code/Codex. **M2 ends with a Preview release and field acceptance** (below). |
-| **M3** ([#507](https://github.com/BerryUIKI/Omera/issues/507)) | Tags, albums, ratings, favorites, NSFW flags (CLI + MCP `organize`); desktop-side coherence and write-path lock integration landed so external writes refresh the UI. |
+| **M3** ([#507](https://github.com/BerryUIKI/Omera/issues/507)) | Tags, albums, ratings, favorites, NSFW flags (CLI + MCP `organize`); external writes refresh the UI through the landed coherence monitor and desktop write paths hold the landed lock classes. |
 | **M4** ([#508](https://github.com/BerryUIKI/Omera/issues/508), [#509](https://github.com/BerryUIKI/Omera/issues/509), [#510](https://github.com/BerryUIKI/Omera/issues/510)) | Folder registration, scan, import, move, trash, cull, jobs lifecycle, dry-run plans, operation journal/recovery, transform, export, manifest. |
 | **M5** ([#511](https://github.com/BerryUIKI/Omera/issues/511)) | Semantic search, visual similarity, embeddings indexing, WD14 auto-tagging, model list/download (`models`). **Named work item:** move the model download/verification code out of `src-tauri` (`clip_download.rs`, tagger download paths) into core crates so desktop and CLI share one implementation. |
 | **M6** ([#512](https://github.com/BerryUIKI/Omera/issues/512)) | Multi-library registry and MCP allowed-library sets, Git LFS awareness (pointer detection, `availability: remote_only`, on-demand fetch), cross-device asset identity/manifest, Windows/macOS/NAS path remapping. |
@@ -899,8 +902,9 @@ so these capabilities can land without breaking agent integrations.
   writes, preview, folders/scan/import/file ops, semantic search, auto-tagging,
   model management, transform/export/manifest) is delivered in milestones
   M1–M6 (Section 8), not all at once.
-- **D3 Coherence and locking (new desktop-side work)**: neither
-  `PRAGMA data_version` monitoring nor lock files exist today.
+- **D3 Coherence and locking (delivered in #504)**: `PRAGMA data_version`
+  monitoring, lock classes and operation-journal recovery are implemented in
+  the desktop app and CLI.
   `data_version` is comparable only over time on the same connection (fresh
   connections always report a new baseline), so the desktop app uses one
   dedicated **long-lived read-only monitor connection**, with a fresh

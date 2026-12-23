@@ -187,6 +187,29 @@ pub fn migrate_database(
             )),
         ));
     }
+    // Writing the migrated database is schema/recovery work for the destination.
+    let library = crate::locks::library_identity_hash(destination_db).map_err(|e| {
+        MigrationError::new(
+            "INTEGRITY_FAILED",
+            "error.migration.invalid_destination",
+            false,
+            Some(e),
+        )
+    })?;
+    let _schema_lock = crate::locks::try_acquire(
+        destination_db,
+        crate::locks::LockClass::SchemaRecovery,
+        "migrate",
+        &library,
+    )
+    .map_err(|e| {
+        MigrationError::new(
+            "SOURCE_BUSY",
+            "error.migration.source_busy",
+            true,
+            Some(e.to_string()),
+        )
+    })?;
 
     let source_conn = validate_source_database(source_db)?;
 

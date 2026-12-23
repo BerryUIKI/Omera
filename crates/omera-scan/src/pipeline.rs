@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use omera_domain::{CleanupQueueItem, Container, ImageFile};
+use omera_storage::operation_journal::{JournalHandle, JournalSide, MAX_JOURNAL_HASH_BYTES};
 use omera_storage::Database;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -87,6 +88,8 @@ pub enum PipelineError {
     SourceDirRead(String),
     #[error("Database error: {0}")]
     Database(#[from] omera_storage::DatabaseError),
+    #[error(transparent)]
+    Mutation(#[from] omera_storage::mutation::MutationError),
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
     #[error("Pipeline operation cancelled")]
@@ -361,6 +364,10 @@ fn harvest_selected(
         }
     }
 
+    // Harvesting copies (and may trash) media: serialize with every other
+    // file-mutating desktop/CLI operation and reconcile the journal first.
+    let _mutation_lock = omera_storage::mutation::begin_file_mutation(db, "harvest")?;
+
     let dest_dir = Path::new(&folder.path);
     std::fs::create_dir_all(dest_dir)
         .map_err(|e| PipelineError::DestinationDirCreate(e.to_string()))?;
@@ -547,12 +554,28 @@ fn harvest_selected(
                         if folder.ingest_action.as_deref() == Some("move") {
                             let grace = folder.grace_period_hours.unwrap_or(24);
                             if grace <= 0 {
-                                let _ = trash::delete(&file_path);
-                                if src_txt.exists() {
-                                    let _ = trash::delete(&src_txt);
-                                }
-                                if src_json.exists() {
-                                    let _ = trash::delete(&src_json);
+                                let trash_side =
+                                    JournalSide::observe(&file_path).unwrap_or(JournalSide {
+                                        path: src_str.clone(),
+                                        size_bytes: None,
+                                        modified_at: None,
+                                        sha256: None,
+                                    });
+                                let mut journal =
+                                    JournalHandle::plan_removal(db, "trash", None, &trash_side)
+                                        .map_err(PipelineError::Database)?;
+                                let removed = trash::delete(&file_path).is_ok();
+                                if removed {
+                                    if src_txt.exists() {
+                                        let _ = trash::delete(&src_txt);
+                                    }
+                                    if src_json.exists() {
+                                        let _ = trash::delete(&src_json);
+                                    }
+                                    journal.applied();
+                                    journal.verified();
+                                } else {
+                                    journal.failed();
                                 }
                             } else if let Some(fid) = existing_file_id {
                                 if let Err(e) = db.enqueue_cleanup(&src_str, fid, grace, 0, "") {
@@ -593,6 +616,22 @@ fn harvest_selected(
         };
 
         let tgt_str = target_path.display().to_string();
+        let source_side = JournalSide::observe(&file_path)
+            .map(|side| side.with_hash(&file_path, MAX_JOURNAL_HASH_BYTES))
+            .unwrap_or(JournalSide {
+                path: src_str.clone(),
+                size_bytes: Some(meta.len()),
+                modified_at: None,
+                sha256: None,
+            });
+        let expected_side = JournalSide {
+            path: tgt_str.clone(),
+            size_bytes: source_side.size_bytes,
+            modified_at: None,
+            sha256: source_side.sha256.clone(),
+        };
+        let mut journal = JournalHandle::plan(db, "import", None, &source_side, &expected_side)
+            .map_err(PipelineError::Database)?;
 
         let copy = if collision_policy == PipelineCollisionPolicy::Overwrite {
             std::fs::copy(&file_path, &target_path).map(|_| ())
@@ -600,6 +639,7 @@ fn harvest_selected(
             crate::publication::copy_new(&file_path, &target_path)
         };
         if let Err(e) = copy {
+            journal.failed();
             let outcome = PipelineHarvestItemOutcome::FailedCopy {
                 source_path: src_str,
                 target_path: tgt_str,
@@ -656,6 +696,7 @@ fn harvest_selected(
             if copied_json {
                 let _ = std::fs::remove_file(&tgt_json);
             }
+            journal.failed();
             report.failed_count += 1;
             report.items.push(PipelineHarvestItemOutcome::FailedCopy {
                 source_path: src_str,
@@ -664,6 +705,7 @@ fn harvest_selected(
             });
             continue;
         }
+        journal.applied();
         let container = match ext.as_str() {
             "png" => Container::Png,
             "jpg" | "jpeg" => Container::Jpeg,
@@ -709,6 +751,7 @@ fn harvest_selected(
                 if copied_json {
                     let _ = std::fs::remove_file(&tgt_json);
                 }
+                journal.failed();
                 let outcome = PipelineHarvestItemOutcome::FailedDatabase {
                     source_path: src_str,
                     target_path: tgt_str,
@@ -723,16 +766,32 @@ fn harvest_selected(
             }
         };
 
+        journal.verified();
+        let mut cleanup_journal = None;
         let mut cleanup_enqueued = false;
         if folder.ingest_action.as_deref() == Some("move") {
             let grace = folder.grace_period_hours.unwrap_or(24);
             if grace <= 0 {
-                let _ = trash::delete(&file_path);
-                if src_txt.exists() {
-                    let _ = trash::delete(&src_txt);
-                }
-                if src_json.exists() {
-                    let _ = trash::delete(&src_json);
+                let trash_side = JournalSide::observe(&file_path).unwrap_or(JournalSide {
+                    path: src_str.clone(),
+                    size_bytes: None,
+                    modified_at: None,
+                    sha256: None,
+                });
+                let mut journal = JournalHandle::plan_removal(db, "trash", None, &trash_side)
+                    .map_err(PipelineError::Database)?;
+                let removed = trash::delete(&file_path).is_ok();
+                if removed {
+                    if src_txt.exists() {
+                        let _ = trash::delete(&src_txt);
+                    }
+                    if src_json.exists() {
+                        let _ = trash::delete(&src_json);
+                    }
+                    journal.applied();
+                    cleanup_journal = Some(journal);
+                } else {
+                    journal.failed();
                 }
             } else {
                 // Compute source identity for validation before cleanup
@@ -761,6 +820,9 @@ fn harvest_selected(
             file_id: inserted_id,
             cleanup_enqueued,
         };
+        if let Some(journal) = cleanup_journal.as_mut() {
+            journal.verified();
+        }
         report.harvested_count += 1;
         if let Some(cb) = progress_callback {
             cb(&outcome);
@@ -791,7 +853,6 @@ pub fn process_pipeline_cleanups_at(
     cancellation_token: Option<&AtomicBool>,
     progress_callback: Option<&dyn Fn(&PipelineCleanupItemOutcome)>,
 ) -> Result<PipelineCleanupReport, PipelineError> {
-    let due_items = db.list_due_cleanups(now_timestamp)?;
     let mut report = PipelineCleanupReport::default();
 
     if let Some(token) = cancellation_token {
@@ -800,6 +861,9 @@ pub fn process_pipeline_cleanups_at(
             return Ok(report);
         }
     }
+    // Cleanup trashes source files: same exclusive lane as harvest/move/trash.
+    let _mutation_lock = omera_storage::mutation::begin_file_mutation(db, "cleanup")?;
+    let due_items = db.list_due_cleanups(now_timestamp)?;
 
     for item in due_items {
         if let Some(token) = cancellation_token {
@@ -1029,8 +1093,17 @@ pub fn process_pipeline_cleanups_at(
         }
 
         // 4. Move to trash safely:
+        let trash_side = JournalSide::observe(src_p).unwrap_or(JournalSide {
+            path: item.source_file_path.clone(),
+            size_bytes: item.source_size_bytes.map(|size| size.max(0) as u64),
+            modified_at: None,
+            sha256: item.source_hash.clone(),
+        });
+        let mut journal = JournalHandle::plan_removal(db, "trash", None, &trash_side)
+            .map_err(PipelineError::Database)?;
         match trash::delete(src_p) {
             Ok(()) => {
+                journal.applied();
                 let txt = src_p.with_extension("txt");
                 if txt.exists() {
                     let _ = trash::delete(&txt);
@@ -1040,6 +1113,7 @@ pub fn process_pipeline_cleanups_at(
                     let _ = trash::delete(&json);
                 }
                 let _ = db.update_cleanup_status(item.id, "deleted");
+                journal.verified();
                 report.deleted_count += 1;
                 let outcome = PipelineCleanupItemOutcome::Deleted {
                     queue_id: item.id,
@@ -1052,6 +1126,7 @@ pub fn process_pipeline_cleanups_at(
                 report.items.push(outcome);
             }
             Err(e) => {
+                journal.failed();
                 let outcome = PipelineCleanupItemOutcome::FailedTrash {
                     queue_id: item.id,
                     source_path: item.source_file_path.clone(),

@@ -254,6 +254,28 @@ fn emit_human(command: &Command, data: &Value) {
                 }
             }
         }
+        Command::Recover(_) => {
+            println!(
+                "reconciled: {}  finalized: {}  rolled forward: {}  unresolved: {}",
+                data.get("reconciled").and_then(Value::as_u64).unwrap_or(0),
+                data.get("finalized").and_then(Value::as_u64).unwrap_or(0),
+                data.get("rolled_forward")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                data.get("unresolved").and_then(Value::as_u64).unwrap_or(0)
+            );
+            if let Some(items) = data.get("items").and_then(Value::as_array) {
+                for item in items {
+                    println!(
+                        "{}\t{}\t{}\t{}",
+                        item.get("journal_id").and_then(Value::as_i64).unwrap_or(0),
+                        item.get("operation").and_then(Value::as_str).unwrap_or(""),
+                        item.get("state").and_then(Value::as_str).unwrap_or(""),
+                        item.get("path").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+            }
+        }
         Command::Thumbnail(_) => {
             println!(
                 "{}\t{}x{}\t{} bytes\t{}",

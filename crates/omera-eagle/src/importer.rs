@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use omera_domain::{Container, ExtractedMetadata, ImageFile};
+use omera_storage::operation_journal::{JournalHandle, JournalSide, MAX_JOURNAL_HASH_BYTES};
 use omera_storage::Database;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -163,6 +164,8 @@ pub fn run_import(
     db: &Database,
     options: &EagleImportOptions,
 ) -> Result<EagleImportReport, String> {
+    let _mutation_lock = omera_storage::mutation::begin_file_mutation(db, "eagle-import")
+        .map_err(|error| error.to_string())?;
     let target = db
         .find_folder_by_id(options.target_folder_id)
         .map_err(|error| error.to_string())?
@@ -264,13 +267,33 @@ pub fn run_import(
         }
         let destination = destination_dir.join(&file_name);
 
+        let mut pending_journal = None;
         if !destination.exists() {
-            std::fs::copy(&item.media_path, &destination).map_err(|error| {
-                format!(
+            let source_side = JournalSide::observe(&item.media_path)
+                .map(|side| side.with_hash(&item.media_path, MAX_JOURNAL_HASH_BYTES))
+                .unwrap_or(JournalSide {
+                    path: item.media_path.to_string_lossy().into_owned(),
+                    size_bytes: Some(item.size),
+                    modified_at: None,
+                    sha256: None,
+                });
+            let expected_side = JournalSide {
+                path: destination.to_string_lossy().into_owned(),
+                size_bytes: source_side.size_bytes,
+                modified_at: None,
+                sha256: source_side.sha256.clone(),
+            };
+            let mut journal = JournalHandle::plan(db, "import", None, &source_side, &expected_side)
+                .map_err(|error| error.to_string())?;
+            if let Err(error) = std::fs::copy(&item.media_path, &destination) {
+                journal.failed();
+                return Err(format!(
                     "Cannot copy {} into the vault: {error}",
                     item.media_path.display()
-                )
-            })?;
+                ));
+            }
+            journal.applied();
+            pending_journal = Some(journal);
         }
 
         let folder_id = outcome
@@ -364,6 +387,9 @@ pub fn run_import(
         // Record the Eagle identity on the path-sidecar-free copy through the
         // import marker table so re-runs key on the Eagle id, not the name.
         mark_imported(db, &item.id, &digest)?;
+        if let Some(journal) = pending_journal.as_mut() {
+            journal.verified();
+        }
         report.imported += 1;
     }
 

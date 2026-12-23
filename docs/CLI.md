@@ -29,17 +29,41 @@ The CLI resolves the library the same way as the desktop app:
 
 `--library <name>` accepts `active` / `default` or the database's stored
 `library_id`; the full multi-library registry arrives in M6. The CLI never
-creates a library database: a missing path returns `library_not_found`
+creates a library database implicitly: a missing path returns `library_not_found`
 (exit 5).
+
+## Locking and recovery
+
+Locks are bound to the canonicalized library database identity (never to the
+app-data directory), so the desktop app and CLI sharing one `omera.db` take the
+same OS advisory lock even with different `--data-dir` values. Reads and search
+are lock-free. File-mutating operations (scan, import, move, trash, cull,
+harvest, cleanup, transform, export) take the exclusive file-operation lock;
+migrations, restore and `recover` take the exclusive whole-library
+schema/recovery lock, which also excludes file operations. Locks are released
+automatically if the owning process dies; owner metadata in the lock file is
+diagnostics only. A conflict returns exit code `4` (`operation_in_progress`);
+`--wait <seconds>` (0–300) waits up to that bound before reporting it. Desktop
+mutating commands and startup reconciliation hold the matching lock before
+writes or files ship.
+
+`recover [--dry-run]` reconciles the operation journal (`operation_journal`
+table): verified items are finalized, interrupted items are rolled forward or
+finalized as failed where the existing operation supports it, and anything
+else is reported per item as `unresolved`. `--dry-run` changes no file or row.
+A pending restore or migration-activation marker makes `recover` refuse with
+`recovery_pending` (exit 5) instead of racing recovery. Mutating commands also
+reconcile the journal before they start.
 
 ## Read-only database access
 
-Every command opens the database with `Database::open_read_only`:
+Every read command opens the database with `Database::open_read_only`:
 `SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only = ON`, connection-local pragmas
 only, and no migration. An older schema returns `schema_upgrade_required`; a
 newer schema returns `schema_too_new` (both exit 5) without modifying the
-database. Opening an older schema with the desktop app or a future
-write-enabled CLI command applies pending migrations.
+database. `recover` (except `--dry-run`) opens the database read-write to
+reconcile the journal; a write-enabled command on an older schema applies
+pending migrations under the exclusive schema/recovery lock.
 
 ## Commands (M1)
 
@@ -58,9 +82,10 @@ write-enabled CLI command applies pending migrations.
 | `thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]` | Render one bounded thumbnail (default/max edge 512 px) and write it to an explicit path. |
 | `contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]` | Render up to 25 numbered thumbnails into one bounded grid (default 4 columns, max edge 2048 px) and return the index → file mapping. |
 | `mcp [--allow <LIST>]` | Run the local stdio MCP server (read-only by default; see below). |
+| `recover [--dry-run]` | Reconcile an interrupted operation journal (`--dry-run` reports only). |
 
 Global options: `--json`, `--compact`, `--quiet`, `--read-only`, `--db`,
-`--data-dir`, `--library`, `-h/--help`, `-V/--version`.
+`--data-dir`, `--library`, `--wait <SECONDS>`, `-h/--help`, `-V/--version`.
 
 ## Preview commands (M2)
 

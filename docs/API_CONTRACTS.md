@@ -56,7 +56,7 @@ disconnected still require the planned history catch-up package.
 | Update DTOs | Rust `UpdateDownloadProgress` and `update_metadata::UpdateMetadataResponse` | `src/utils/updater.ts` |
 | Watcher events | `src-tauri/src/watcher.rs` | App refresh scheduling |
 
-[IPC_REFERENCE.md](IPC_REFERENCE.md) inventories all 205 commands currently registered in `src-tauri/src/lib.rs`, their actual request keys and Rust return types. On any checkout, validate with `node scripts/generate-ipc-reference.mjs --check`. The generator fails if a registered signature is not recognized. It does not validate nested DTOs; engineers must test Serde/TypeScript compatibility explicitly. See [VALIDATION_STATUS.md](VALIDATION_STATUS.md).
+[IPC_REFERENCE.md](IPC_REFERENCE.md) inventories all 208 commands currently registered in `src-tauri/src/lib.rs`, their actual request keys and Rust return types. On any checkout, validate with `node scripts/generate-ipc-reference.mjs --check`. The generator fails if a registered signature is not recognized. It does not validate nested DTOs; engineers must test Serde/TypeScript compatibility explicitly. See [VALIDATION_STATUS.md](VALIDATION_STATUS.md).
 
 Current commands are local Tauri IPC, not HTTP endpoints. Do not invent REST routes or expose these commands through a network server. Commands are restricted to the configured application WebView; IPC arguments still require backend validation.
 
@@ -296,10 +296,18 @@ Subscribe to progress before starting an operation and always dispose listeners 
 | --- | --- | --- |
 | `scan-progress` | `ScanProgress`, scan crate | Coalesced progress; final command result supplies outcome |
 | `library-files-changed` | `{ folder_id, stats: ScanStats }` | Invalidate affected query contexts; debounce/coalesce updates |
+| `library-external-changed` | `{ source, current, previous, reconciled? }` (monitor emits `source`, `current`, `previous`, `reconnected`) | External commit observed by the desktop coherence monitor (CLI/MCP write or replaced/restored library): refresh counts, folders, filters and the active gallery without restart |
 | `thumbnail-progress` | `{ current, total, done }` | Completion is not proof that every thumbnail succeeded; inspect batch results |
 | `berry://export-progress` | `ExportProgressEvent` | Legacy name still active; rename producer and consumer together during activation |
 | `update-download-progress` | `UpdateDownloadProgress` | Progress does not authorize execution; verified command result is required |
 | `cloud-sync://progress` | `CloudSyncProgress` | Dispose on teardown and query final summary separately |
+
+### Coherence monitor, library locks and operation recovery
+
+- `library-external-changed` is emitted by the desktop `CoherenceMonitor` when its dedicated long-lived read-only SQLite monitor connection observes a different `PRAGMA data_version` on a fresh standalone check (window focus and ~3 s idle timer). It reconnects, resets its baseline and reports `reconnected: true` after a library switch, restore or database replacement. The frontend refreshes counts, folders, filter metadata and the active view without restarting.
+- `get_coherence_status`, `check_library_coherence` and `reconnect_library_coherence` expose monitor diagnostics; `check_library_coherence` performs one check and returns whether a refresh is needed.
+- File-mutating desktop and CLI operations acquire the library-scoped OS advisory file-operation lock (canonicalized database identity, OS temp-dir lock file, non-blocking by default, optional `--wait <seconds>`) and reconcile the operation journal before mutating. Migrations, restore and recovery take the exclusive schema/recovery lock, which also excludes file operations. Reads/search remain lock-free. A lock conflict maps to exit code `4` (`operation_in_progress`); a pending restore or migration marker returns `recovery_pending` (exit `5`).
+- The per-item `operation_journal` records `planned` → `applied` → `verified` (or `failed`/`unresolved`); desktop startup and `omera-cli recover [--dry-run]` reconcile it against the filesystem.
 
 An `async fn` declaration alone does not ensure work is off the runtime thread. Blocking filesystem/decode/inference/network work belongs in bounded workers, and shared database locks must be released before that work. See L8/#102 for command-by-command ownership changes.
 

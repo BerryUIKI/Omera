@@ -8,15 +8,19 @@
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
 mod cloud_sync_roots;
+pub mod coherence;
 mod db;
 mod engine;
 pub mod legacy_activation;
 pub mod legacy_migration;
 pub mod library_location;
+pub mod locks;
 mod migration_export;
 pub mod migration_fingerprint;
 pub mod migration_paths;
 mod migrations;
+pub mod mutation;
+pub mod operation_journal;
 pub mod recovery;
 
 pub use db::{Database, DatabaseError, FileAssetIdentity, FileHashState, ThumbnailCacheEntry};

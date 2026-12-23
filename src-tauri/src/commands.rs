@@ -41,6 +41,40 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::AppState;
 
+/// Diagnostics for the external-commit coherence monitor.
+#[derive(Debug, Clone, Serialize)]
+pub struct CoherenceStatus {
+    pub database_path: String,
+    pub baseline: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_coherence_status(state: State<'_, AppState>) -> Result<CoherenceStatus, String> {
+    let database_path = db(&state)?
+        .path()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    Ok(CoherenceStatus {
+        database_path,
+        baseline: state.coherence.baseline(),
+        last_error: state.coherence.last_error(),
+    })
+}
+
+/// Run one monitor check immediately (window focus / diagnostics).
+#[tauri::command]
+pub fn check_library_coherence(state: State<'_, AppState>) -> Result<bool, String> {
+    state.coherence.check().map(|check| check.changed)
+}
+
+/// Reconnect the monitor and reset its baseline (library switch / restore).
+#[tauri::command]
+pub fn reconnect_library_coherence(state: State<'_, AppState>) -> Result<(), String> {
+    state.coherence.reset();
+    Ok(())
+}
+
 /// Lock and return the shared database connection.
 pub(crate) fn db<'a>(state: &'a State<'a, AppState>) -> Result<MutexGuard<'a, Database>, String> {
     state
@@ -137,17 +171,19 @@ pub fn add_folder_with_options(
     state: State<'_, AppState>,
 ) -> Result<Folder, String> {
     let ftype = folder_type.unwrap_or_else(|| "link".to_string());
+
+    let db = db(&state)?;
+    let _mutation_lock = omera_storage::mutation::begin_file_mutation(&db, "add-folder")
+        .map_err(|error| error.to_string())?;
     if ftype == "managed" {
         std::fs::create_dir_all(&path)
             .map_err(|e| format!("Failed to create managed folder directory: {e}"))?;
     }
-
     let canonical = canonicalize_folder(&path)?;
     app_handle
         .asset_protocol_scope()
         .allow_directory(&canonical, true)
         .map_err(|e| e.to_string())?;
-    let db = db(&state)?;
     if db
         .find_folder_by_path(&canonical)
         .map_err(|e| e.to_string())?
@@ -317,6 +353,8 @@ pub async fn list_subdirectories(
 #[tauri::command]
 pub fn remove_folder(folder_id: i64, state: State<'_, AppState>) -> Result<(), String> {
     let database = db(&state)?;
+    let _mutation_lock = omera_storage::mutation::begin_file_mutation(&database, "remove-folder")
+        .map_err(|error| error.to_string())?;
     let folder = database
         .list_folders()
         .map_err(|e| e.to_string())?
@@ -741,21 +779,33 @@ pub fn list_album_files(
 
 /// Ingest external files into a managed vault folder and optionally associate with an album and transcode.
 #[tauri::command]
-pub fn import_files_to_managed_vault(
+pub async fn import_files_to_managed_vault(
     file_paths: Vec<String>,
     target_folder_id: Option<i64>,
     target_album_id: Option<i64>,
     transform_spec: Option<TransformSpec>,
-    state: State<'_, AppState>,
+    app_handle: AppHandle,
 ) -> Result<Vec<i64>, String> {
-    let db = db(&state)?;
-    import_files_to_managed_vault_inner(
-        &db,
-        &file_paths,
-        target_folder_id,
-        target_album_id,
-        transform_spec.as_ref(),
-    )
+    // Open a worker-owned connection so image IO/transform never holds the
+    // shared application database mutex (and never blocks reads or metadata).
+    let db_path = {
+        let state = app_handle.state::<AppState>();
+        let guard = db(&state)?;
+        let path = guard.path().ok_or("Database has no path")?.to_path_buf();
+        path
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::connect(&db_path).map_err(|e| e.to_string())?;
+        import_files_to_managed_vault_inner(
+            &db,
+            &file_paths,
+            target_folder_id,
+            target_album_id,
+            transform_spec.as_ref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub fn import_files_to_managed_vault_inner(
@@ -768,6 +818,9 @@ pub fn import_files_to_managed_vault_inner(
     if file_paths.is_empty() {
         return Ok(Vec::new());
     }
+
+    let _mutation_lock = omera_storage::mutation::begin_file_mutation(db, "import")
+        .map_err(|error| error.to_string())?;
 
     let target_id = if let Some(id) = target_folder_id {
         // Enforce target folder is managed and exists
@@ -785,8 +838,12 @@ pub fn import_files_to_managed_vault_inner(
             })?
     };
 
-    let imported_ids =
-        omera_scan::import_files_to_managed_folder(db, file_paths, target_id, transform_spec)?;
+    let imported_ids = omera_scan::import_files_to_managed_folder_locked(
+        db,
+        file_paths,
+        target_id,
+        transform_spec,
+    )?;
 
     if let Some(album_id) = target_album_id {
         for &file_id in &imported_ids {
@@ -1488,11 +1545,10 @@ pub fn reveal_in_file_manager(path: String) -> Result<(), String> {
 pub async fn vacuum_database(app_handle: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_handle.state::<AppState>();
-        let res = {
-            let db_guard = db(&state)?;
-            db_guard.vacuum_database().map_err(|e| e.to_string())
-        };
-        res
+        let db_guard = db(&state)?;
+        let _mutation_lock = omera_storage::mutation::begin_file_mutation(&db_guard, "vacuum")
+            .map_err(|e| e.to_string())?;
+        db_guard.vacuum_database().map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1506,13 +1562,12 @@ pub async fn backup_database(
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_handle.state::<AppState>();
-        let res = {
-            let db_guard = db(&state)?;
-            db_guard
-                .backup_database(&destination_path)
-                .map_err(|e| e.to_string())
-        };
-        res
+        let db_guard = db(&state)?;
+        let _mutation_lock = omera_storage::mutation::begin_file_mutation(&db_guard, "backup")
+            .map_err(|e| e.to_string())?;
+        db_guard
+            .backup_database(&destination_path)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1554,6 +1609,15 @@ pub async fn set_library_directory(
         } else {
             None
         };
+        let library =
+            omera_storage::locks::library_identity_hash(&active).map_err(|e| e.to_string())?;
+        let _lock = omera_storage::locks::try_acquire(
+            &active,
+            omera_storage::locks::LockClass::SchemaRecovery,
+            "library-switch",
+            &library,
+        )
+        .map_err(|e| e.to_string())?;
         let selected = omera_storage::library_location::copy_and_select(
             &data_dir,
             Path::new(&directory),
@@ -1816,6 +1880,14 @@ pub async fn export_files_batch(
 ) -> Result<ExportSummary, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app_handle.state::<AppState>();
+        let _mutation_lock = {
+            let guard = state
+                .db
+                .lock()
+                .map_err(|_| "database lock poisoned".to_string())?;
+            omera_storage::mutation::begin_file_mutation(&guard, "export")
+                .map_err(|e| e.to_string())?
+        };
         let app_emit = app_handle.clone();
         execute_shared_batch_export(&state.db, &options, move |progress| {
             let _ = app_emit.emit("omera://export-progress", &progress);
@@ -4588,6 +4660,8 @@ pub(crate) fn cull_stack_drafts_core(
     stack_id: &str,
     min_rating: u8,
 ) -> Result<u64, String> {
+    let _mutation_lock = omera_storage::mutation::begin_file_mutation(db, "cull")
+        .map_err(|error| error.to_string())?;
     let files_to_cull: Vec<(i64, String)> = {
         let cull_ids = db
             .get_stack_cull_candidate_ids(stack_id, min_rating)
@@ -4631,19 +4705,37 @@ pub(crate) fn cull_stack_drafts_core(
             .filter(|p| p.exists())
             .collect();
 
+        let journal_side = omera_storage::operation_journal::JournalSide::observe(Path::new(&path))
+            .unwrap_or(omera_storage::operation_journal::JournalSide {
+                path: path.clone(),
+                size_bytes: None,
+                modified_at: None,
+                sha256: None,
+            });
+        let mut journal = omera_storage::operation_journal::JournalHandle::plan_removal(
+            db,
+            "cull",
+            None,
+            &journal_side,
+        )
+        .map_err(|error| error.to_string())?;
         // If files exist on disk, trash::delete_all must succeed before removing DB record
         if !to_delete.is_empty() {
             if let Err(e) = trash::delete_all(&to_delete) {
+                journal.failed();
                 eprintln!("Failed to trash file(s) for file_id {id}: {e}");
                 continue;
             }
         }
+        journal.applied();
 
         // Only remove database row after confirmed filesystem success (or if file was already missing)
         if let Err(e) = db.delete_file_by_id(id) {
+            journal.failed();
             eprintln!("Failed to delete database record for file_id {id}: {e}");
             continue;
         }
+        journal.verified();
 
         trashed += 1;
     }
@@ -5059,6 +5151,9 @@ pub async fn cloud_backup_create_snapshot(
         .to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
         let database = Database::connect(&database_path).map_err(|e| e.to_string())?;
+        let _mutation_lock =
+            omera_storage::mutation::begin_file_mutation(&database, "cloud-backup-snapshot")
+                .map_err(|e| e.to_string())?;
         crate::cloud_backup::create_cloud_snapshot(&database, &config, &data_dir, description)
     })
     .await
@@ -5088,6 +5183,15 @@ pub async fn cloud_backup_restore_snapshot(
         .map_err(|e| e.to_string())?;
     let active = active_database_path(&data_dir)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let library =
+            omera_storage::locks::library_identity_hash(&active).map_err(|e| e.to_string())?;
+        let _lock = omera_storage::locks::try_acquire(
+            &active,
+            omera_storage::locks::LockClass::SchemaRecovery,
+            "cloud-restore",
+            &library,
+        )
+        .map_err(|e| e.to_string())?;
         crate::cloud_backup::restore_cloud_snapshot(&active, &config, &snapshot_filename)
     })
     .await
