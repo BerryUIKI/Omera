@@ -104,7 +104,7 @@ fn recover_conflicts_with_held_schema_recovery_lock_exit_four() {
     // it when the diagnostic is present.
     let message = value["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("lock") || message.contains("migrate"),
+        message.contains("in use by operation"),
         "unexpected conflict message: {message}"
     );
     drop(held);
