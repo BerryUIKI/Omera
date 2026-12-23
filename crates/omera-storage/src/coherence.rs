@@ -42,9 +42,11 @@ struct FileIdentity {
     #[cfg(unix)]
     inode: u64,
     #[cfg(windows)]
-    device: u64,
+    created: Option<std::time::SystemTime>,
     #[cfg(windows)]
-    inode: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(windows)]
+    len: u64,
     #[cfg(not(any(unix, windows)))]
     len: u64,
 }
@@ -62,12 +64,14 @@ impl FileIdentity {
         }
         #[cfg(windows)]
         {
-            use std::os::windows::fs::MetadataExt;
-            // Volume serial + file index uniquely identify the database file
-            // on Windows (stable across renames within the volume).
+            // `volume_serial_number` / `file_index` are unstable in std
+            // (`windows_by_handle`), so use stable metadata that still detects
+            // a database replaced at the same path: creation time, size and
+            // last write time.
             Ok(Self {
-                device: metadata.volume_serial_number().unwrap_or(0) as u64,
-                inode: metadata.file_index().unwrap_or(0),
+                created: metadata.created().ok(),
+                modified: metadata.modified().ok(),
+                len: metadata.len(),
             })
         }
         #[cfg(not(any(unix, windows)))]
