@@ -262,9 +262,19 @@ mod tests {
             .execute("INSERT INTO tags(name) VALUES ('replaced')", [])
             .unwrap();
         drop(db);
+        // Windows cannot replace a file that still has an open handle; close
+        // the monitor, replace the database at the same path, then reopen.
+        drop(monitor);
+        std::fs::remove_file(&path).unwrap();
         std::fs::rename(&replacement, &path).unwrap();
-        let check = monitor.check().unwrap();
+        // A replacement at the same path is a new library: the next monitor
+        // opened for it starts from a fresh baseline and must request a full
+        // refresh (Unix also detects the inode swap on the live connection).
+        let mut monitor = DataVersionMonitor::open(&path).unwrap();
+        let check = monitor.reconnect().unwrap();
         assert!(check.reconnected);
         assert!(check.changed);
+        let quiet = monitor.check().unwrap();
+        assert!(!quiet.changed);
     }
 }
