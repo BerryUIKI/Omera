@@ -61,6 +61,40 @@ pub enum Command {
     Rate(RateArgs),
     Favorite(FlagArgs),
     Nsfw(FlagArgs),
+    JobsList(JobsListArgs),
+    JobsStatus(JobsStatusArgs),
+    JobsCancel(JobIdArgs),
+    JobsResume(JobsResumeArgs),
+    /// Hidden detached-worker entry point (`__job-worker <id>`).
+    JobWorker(JobWorkerArgs),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobsListArgs {
+    pub limit: usize,
+    pub job_type: Option<String>,
+    pub state: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobsStatusArgs {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobIdArgs {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobsResumeArgs {
+    pub id: String,
+    pub detach: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobWorkerArgs {
+    pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,6 +339,11 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
         "rate" => Command::Rate(parse_rate(command_args)?),
         "favorite" => Command::Favorite(parse_flag(command_args, "favorite")?),
         "nsfw" => Command::Nsfw(parse_flag(command_args, "nsfw")?),
+        "jobs" => parse_jobs(command_args)?,
+        "__job-worker" => match command_args {
+            [id] if !id.starts_with("--") => Command::JobWorker(JobWorkerArgs { id: id.clone() }),
+            _ => return Err(CliError::usage("__job-worker requires exactly one job id")),
+        },
         "models" => {
             expect_no_args("models", command_args)?;
             Command::Models
@@ -937,6 +976,107 @@ fn parse_flag(args: &[String], command: &str) -> Result<FlagArgs, CliError> {
     Ok(FlagArgs { ids, on })
 }
 
+fn parse_job_id(args: &[String], command: &str) -> Result<String, CliError> {
+    match args {
+        [id] if !id.starts_with("--") && !id.trim().is_empty() => Ok(id.clone()),
+        _ => Err(CliError::usage(format!(
+            "usage: omera-cli jobs {command} <job-id>"
+        ))),
+    }
+}
+
+fn parse_jobs(args: &[String]) -> Result<Command, CliError> {
+    let Some((sub, rest)) = args.split_first() else {
+        return Err(CliError::usage(
+            "usage: omera-cli jobs <list|status|cancel|resume> [args]",
+        ));
+    };
+    match sub.as_str() {
+        "list" => {
+            let mut limit = 50usize;
+            let mut job_type = None;
+            let mut state = None;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                match arg {
+                    "--limit" => {
+                        let raw = take_value(rest, &mut index, "--limit")?;
+                        let parsed = raw.parse::<usize>().map_err(|_| {
+                            CliError::usage(format!(
+                                "--limit expects a positive integer, got '{raw}'"
+                            ))
+                        })?;
+                        if parsed == 0 || parsed > 200 {
+                            return Err(CliError::payload_too_large(
+                                "--limit must be between 1 and 200",
+                            ));
+                        }
+                        limit = parsed;
+                    }
+                    "--type" => {
+                        job_type = Some(take_value(rest, &mut index, "--type")?.to_string())
+                    }
+                    "--state" => {
+                        let raw = take_value(rest, &mut index, "--state")?.to_string();
+                        if !omera_storage::jobs::JOB_STATES.contains(&raw.as_str()) {
+                            return Err(CliError::usage(format!(
+                                "--state expects one of {}; got '{raw}'",
+                                omera_storage::jobs::JOB_STATES.join(", ")
+                            )));
+                        }
+                        state = Some(raw);
+                    }
+                    other => {
+                        return Err(CliError::usage(format!(
+                            "unknown argument '{other}' for jobs list"
+                        )))
+                    }
+                }
+                index += 1;
+            }
+            Ok(Command::JobsList(JobsListArgs {
+                limit,
+                job_type,
+                state,
+            }))
+        }
+        "status" => Ok(Command::JobsStatus(JobsStatusArgs {
+            id: parse_job_id(rest, "status")?,
+        })),
+        "cancel" => Ok(Command::JobsCancel(JobIdArgs {
+            id: parse_job_id(rest, "cancel")?,
+        })),
+        "resume" => {
+            let mut detach = false;
+            let mut ids = Vec::new();
+            for arg in rest {
+                match arg.as_str() {
+                    "--detach" => detach = true,
+                    other if other.starts_with("--") => {
+                        return Err(CliError::usage(format!(
+                            "unknown option '{other}' for jobs resume"
+                        )))
+                    }
+                    other => ids.push(other.to_string()),
+                }
+            }
+            let id = match ids.as_slice() {
+                [id] => id.clone(),
+                _ => {
+                    return Err(CliError::usage(
+                        "usage: omera-cli jobs resume <job-id> [--detach]",
+                    ))
+                }
+            };
+            Ok(Command::JobsResume(JobsResumeArgs { id, detach }))
+        }
+        other => Err(CliError::usage(format!(
+            "unknown jobs subcommand '{other}'; usage: omera-cli jobs <list|status|cancel|resume>"
+        ))),
+    }
+}
+
 pub const HELP_TEXT: &str = "\
 omera-cli — local CLI and MCP access to an Omera library
 
@@ -964,6 +1104,12 @@ COMMANDS:
     rate <ID...> <1-10|0>   Set a rating (0 clears it)
     favorite <ID...> on|off
     nsfw <ID...> on|off     Set the NSFW flag
+    jobs list [--limit N] [--type T] [--state S]
+                            List persisted background jobs
+    jobs status <id>        Show job state, progress, checkpoint and result
+    jobs cancel <id>        Request cooperative cancellation
+    jobs resume <id> [--detach]
+                            Re-queue an interrupted/failed/cancelled job and run it
     models                  List checkpoint models and installed inference models
     stats [--limit N]       Library counts and prompt insights
     libraries list          List resolvable libraries

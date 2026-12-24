@@ -328,10 +328,15 @@ fn mcp_initializes_lists_only_read_tools_and_reports_granted_capabilities() {
             "find_duplicates",
             "compare_files",
             "get_related_files",
+            "list_jobs",
+            "get_job",
+            "cancel_job",
+            "resume_job",
         ]
     );
     for tool in tools {
-        assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
+        let read_only = tool["name"] != "cancel_job" && tool["name"] != "resume_job";
+        assert_eq!(tool["annotations"]["readOnlyHint"], read_only, "{tool}");
         assert_eq!(tool["annotations"]["destructiveHint"], false, "{tool}");
         assert_eq!(tool["inputSchema"]["type"], "object");
         assert!(tool["inputSchema"]["properties"]["library"].is_object());

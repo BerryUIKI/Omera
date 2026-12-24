@@ -1,4 +1,4 @@
-# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 jobs and plans)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
@@ -6,11 +6,13 @@ does not need to be running. M1 delivered the read-only CLI commands and shared
 storage foundation; M2 adds the stdio MCP server with granular permissions,
 library pinning, read/search tools and preview image tools (bounded thumbnails
 and numbered contact sheets). M3 adds the metadata write commands and the
-`organize` MCP tools (tags, albums, ratings, favorites, NSFW flags). This
+`organize` MCP tools (tags, albums, ratings, favorites, NSFW flags). M4 adds
+persisted background jobs and dry-run execution plans, followed by file
+operations, transform/export and manifests in the remaining M4 issues. This
 implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
-([#501](https://github.com/BerryUIKI/Omera/issues/501)). Jobs, dry-run plans,
-file operations and inference follow in later milestones
-([#508](https://github.com/BerryUIKI/Omera/issues/508) onward).
+([#501](https://github.com/BerryUIKI/Omera/issues/501)). Inference and
+multi-library support follow in later milestones
+([#511](https://github.com/BerryUIKI/Omera/issues/511) onward).
 
 ## Build and run
 
@@ -158,6 +160,45 @@ omera-cli nsfw 42 off
 - JSON output includes the created/renamed object (`tag`/`album`), and for
   deletes `deleted: true` with `files_deleted: 0`.
 
+## Background jobs and plans (M4)
+
+```bash
+omera-cli jobs list [--limit N] [--type T] [--state S]
+omera-cli jobs status <job-id>
+omera-cli jobs cancel <job-id>
+omera-cli jobs resume <job-id> [--detach]
+```
+
+- Progress-rich work runs as a persisted job row (schema v25 extends the v24
+  `jobs` table with run parameters, result, library identity and a
+  cooperative cancel flag). A job records its type, state (`queued`,
+  `running`, `succeeded`, `failed`, `cancelled`, `interrupted`), progress,
+  checkpoint, owner process, timestamps, error, result and complete required
+  permission set.
+- Foreground commands run their job inline by default. `--detach` spawns a
+  worker process (`__job-worker <id>`, hidden) that keeps running after the
+  CLI exits or the MCP client disconnects; worker stderr is appended to
+  `<data-dir>/omera-jobs.log` when a data directory is known.
+- Cancellation is cooperative and uses its own short transaction: cancelling
+  a queued job marks it `cancelled` immediately, while a running job takes
+  the flag and stops between folders/items. Status, list, cancel and metadata
+  writes do not wait behind the running work.
+- A queued/running job whose owner process is gone is reported as
+  `interrupted` without writing (even on read-only connections). `jobs resume`
+  re-queues interrupted/failed/cancelled resumable jobs (scan resumes from its
+  completed-folder checkpoint) and clears the cancel flag; `--detach` starts a
+  worker in the background. Non-resumable states/types return
+  `job_not_resumable` (exit 4). `--read-only` refuses cancel/resume with
+  `read_only`.
+- Dry-run plans are persisted rows bound to the library identity, operation,
+  target directory/root ids, parameter hash, required permission set and the
+  exact affected ids with their expected size/mtime/hash. They expire after
+  300 seconds and are single-use. Execution re-validates everything before
+  mutating: bound-attribute differences return `plan_mismatch`, changed or
+  missing targets return `plan_stale`, and expired/used plans return
+  `plan_expired` / `plan_used` (all exit 4). Only the plan record is written
+  by a dry run.
+
 ## MCP server (M2)
 
 ```bash
@@ -284,6 +325,18 @@ same per-item outcome shape; annotations are `readOnlyHint: false`, with
 Over 10,000 ids returns the tool error `payload_too_large`; an invalid rating
 returns `invalid_rating`; an empty id array is a protocol invalid-params error.
 
+### M4 job tools
+
+- `list_jobs` (`limit` 1–200 default 50, optional `type` and `state`) and
+  `get_job` (`job_id`) require only `read` and report owner-dead jobs as
+  `interrupted`.
+- `cancel_job` (`job_id`) and `resume_job` (`job_id`, optional
+  `wait_seconds` 1–300) require the job's **complete recorded permission set**
+  (and the pinned library); a session without it gets `permission_denied`.
+  `resume_job` starts a detached worker and returns its handle by default; a
+  `wait_seconds` bound waits inline and reports `timed_out` when the job is
+  still running. A job that is not resumable returns `job_not_resumable`.
+
 Malformed argument types/unknown arguments return JSON-RPC invalid-params
 (`-32602`) without terminating the server. Preview caps (more than 25 contact
 sheet ids, an edge above the cap, or encoded output above its byte cap) return
@@ -351,8 +404,9 @@ library has several roots.
 
 ## Known limitations
 
-- M3 provides metadata writes; file operations, jobs, dry-run plans, transform,
-  export and inference are delivered in M4–M5.
+- M4 currently provides the persisted job lifecycle and plan foundation; the
+  folder/file-operation commands, transform/export/manifest commands and their
+  MCP tools land with the remaining M4 issues, and inference with M5.
 - M2's Preview release still requires field acceptance against the Huayuqi
   library in Berry Workspace (find programmer-style avatars, 25-image numbered
   contact sheet, first pixel-smile draft, version compare, duplicate
@@ -360,8 +414,9 @@ library has several roots.
   [#506](https://github.com/BerryUIKI/Omera/issues/506).
 - MCP serves a single pinned library per process; the allowed-library set and
   multi-library registry arrive in M6.
-- The schema foundation for jobs, operation plans and the operation journal is
-  migrated in v24 but not yet used by commands.
+- The jobs table, operation plans and operation journal are used by the M4
+  job/plan engine; scan jobs can be created through the M4 file-operation
+  commands and resumed across restarts.
 - The `app_running_hint` is a best-effort process-name check and may be `null`
   when the lookup tool is unavailable.
 - No installer/PATH integration yet; invoke the built binary by path.
