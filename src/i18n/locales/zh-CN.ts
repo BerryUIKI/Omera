@@ -1516,6 +1516,9 @@ export const zhCN: typeof en = {
     "captureInstallStep3": "在 Chrome 或 Edge 中打开 chrome://extensions，启用开发者模式，选择“加载已解压的扩展程序”，然后选择该文件夹。",
     "captureDownload": "下载扩展",
     "capturePath": "解析后的文件夹：{path}",
-    "captureSaveFirst": "保存设置以启动或停止监听。"
+    "captureSaveFirst": "保存设置以启动或停止监听。",
+    "captureStartupFailed": "设置已保存，但采集监听服务无法启动：{error}",
+    "captureRetry": "重试",
+    "captureRetrying": "正在重试...",
   },
 };

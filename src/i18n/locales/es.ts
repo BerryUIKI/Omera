@@ -1516,6 +1516,9 @@ export const es: typeof en = {
     "captureInstallStep3": "En Chrome o Edge, abre chrome://extensions, activa el modo de desarrollador, elige «Cargar extensión descomprimida» y selecciona esa carpeta.",
     "captureDownload": "Descargar extensión",
     "capturePath": "Carpeta resuelta: {path}",
-    "captureSaveFirst": "Guarda los ajustes para iniciar o detener la escucha."
+    "captureSaveFirst": "Guarda los ajustes para iniciar o detener la escucha.",
+    "captureStartupFailed": "La configuración se guardó, pero el servicio de captura no pudo iniciarse: {error}",
+    "captureRetry": "Reintentar",
+    "captureRetrying": "Reintentando...",
   },
 };

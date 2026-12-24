@@ -1516,6 +1516,9 @@ export const fr: typeof en = {
     "captureInstallStep3": "Dans Chrome ou Edge, ouvrez chrome://extensions, activez le mode développeur, choisissez « Charger l'extension non empaquetée » et sélectionnez ce dossier.",
     "captureDownload": "Télécharger l'extension",
     "capturePath": "Dossier résolu : {path}",
-    "captureSaveFirst": "Enregistrez les paramètres pour démarrer ou arrêter l'écoute."
+    "captureSaveFirst": "Enregistrez les paramètres pour démarrer ou arrêter l'écoute.",
+    "captureStartupFailed": "Les paramètres ont été enregistrés, mais le service de capture n'a pas pu démarrer : {error}",
+    "captureRetry": "Réessayer",
+    "captureRetrying": "Nouvel essai...",
   },
 };

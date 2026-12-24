@@ -1516,6 +1516,9 @@ export const ja: typeof en = {
     "captureInstallStep3": "Chrome または Edge で chrome://extensions を開き、デベロッパーモードを有効にして「パッケージ化されていない拡張機能を読み込む」を選び、そのフォルダを指定します。",
     "captureDownload": "拡張機能をダウンロード",
     "capturePath": "解決されたフォルダ: {path}",
-    "captureSaveFirst": "設定を保存すると待ち受けが開始／停止します。"
+    "captureSaveFirst": "設定を保存すると待ち受けが開始／停止します。",
+    "captureStartupFailed": "設定は保存されましたが、キャプチャサービスを開始できませんでした: {error}",
+    "captureRetry": "再試行",
+    "captureRetrying": "再試行中...",
   },
 };

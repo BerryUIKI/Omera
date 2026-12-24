@@ -1516,6 +1516,9 @@ export const zhTW: typeof en = {
     "captureInstallStep3": "在 Chrome 或 Edge 中開啟 chrome://extensions，啟用開發人員模式，選擇「載入未封裝項目」，然後選擇該資料夾。",
     "captureDownload": "下載擴充功能",
     "capturePath": "解析後資料夾：{path}",
-    "captureSaveFirst": "儲存設定以啟動或停止監聽。"
+    "captureSaveFirst": "儲存設定以啟動或停止監聽。",
+    "captureStartupFailed": "設定已儲存，但擷取監聽服務無法啟動：{error}",
+    "captureRetry": "重試",
+    "captureRetrying": "正在重試...",
   },
 };
