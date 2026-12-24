@@ -125,7 +125,15 @@ function computeSuggestions(cursorPos: number) {
   suggestions.value = [];
 }
 
+function cancelPendingSearch() {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+}
+
 function applySuggestion(item: SuggestionItem) {
+  cancelPendingSearch();
   const input = inputRef.value;
   const cursorPos = input ? (input.selectionStart ?? localQuery.value.length) : localQuery.value.length;
   const textBefore = localQuery.value.slice(0, cursorPos);
@@ -159,10 +167,9 @@ function onInput(e: Event) {
   checkSyntax(target.value);
   computeSuggestions(target.selectionStart ?? target.value.length);
 
-  if (debounceTimer) {
-    clearTimeout(debounceTimer);
-  }
+  cancelPendingSearch();
   debounceTimer = setTimeout(() => {
+    debounceTimer = null;
     emit("search", localQuery.value.trim());
   }, 250);
 }
@@ -199,14 +206,13 @@ function onKeyDown(e: KeyboardEvent) {
 }
 
 function onEnter() {
-  if (debounceTimer) {
-    clearTimeout(debounceTimer);
-  }
+  cancelPendingSearch();
   showSuggestions.value = false;
   emit("search", localQuery.value.trim());
 }
 
 function clear() {
+  cancelPendingSearch();
   localQuery.value = "";
   showSuggestions.value = false;
   syntaxWarning.value = null;
@@ -232,12 +238,11 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener("keydown", handleGlobalKey);
-  if (debounceTimer) {
-    clearTimeout(debounceTimer);
-  }
+  cancelPendingSearch();
 });
 function toggleMode() {
   const next = !props.isSemantic;
+  cancelPendingSearch();
   showSuggestions.value = false;
   emit("update:isSemantic", next);
   emit("search", localQuery.value.trim());
