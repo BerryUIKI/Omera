@@ -1517,6 +1517,9 @@ export const en = {
     "captureInstallStep3": "In Chrome or Edge, open chrome://extensions, turn on Developer mode, choose Load unpacked, and select that folder.",
     "captureDownload": "Download extension",
     "capturePath": "Resolved folder: {path}",
-    "captureSaveFirst": "Save settings to start or stop the listener."
+    "captureSaveFirst": "Save settings to start or stop the listener.",
+    "captureStartupFailed": "Settings were saved, but the capture listener could not start: {error}",
+    "captureRetry": "Retry",
+    "captureRetrying": "Retrying...",
   },
 };

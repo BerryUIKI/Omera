@@ -1520,6 +1520,9 @@ export const de: typeof en = {
     "captureInstallStep3": "Öffne in Chrome oder Edge chrome://extensions, aktiviere den Entwicklermodus, wähle „Entpackte Erweiterung laden“ und diesen Ordner.",
     "captureDownload": "Erweiterung herunterladen",
     "capturePath": "Aufgelöster Ordner: {path}",
-    "captureSaveFirst": "Speichere die Einstellungen, um das Lauschen zu starten oder zu beenden."
+    "captureSaveFirst": "Speichere die Einstellungen, um das Lauschen zu starten oder zu beenden.",
+    "captureStartupFailed": "Die Einstellungen wurden gespeichert, aber der Capture-Listener konnte nicht starten: {error}",
+    "captureRetry": "Erneut versuchen",
+    "captureRetrying": "Wird versucht...",
   },
 };

@@ -232,6 +232,11 @@ const cloudPingMessage = ref("");
 
 const savingSettings = ref(false);
 const saveError = ref("");
+// Saved capture configuration and a running listener are separate states: a
+// bind failure (busy port) keeps the dialog open with this warning and a retry.
+const captureError = ref("");
+const captureRetrying = ref(false);
+const captureStatusVersion = ref(0);
 
 const cloudSnapshots = ref<CloudSnapshotMeta[]>([]);
 const cloudSnapshotsLoading = ref(false);
@@ -651,6 +656,7 @@ async function saveSettings() {
   if (savingSettings.value) return;
   savingSettings.value = true;
   saveError.value = "";
+  captureError.value = "";
 
   // Write to persistent config.json using the originally loaded config
   try {
@@ -691,13 +697,15 @@ async function saveSettings() {
     loadedConfig.value = updatedConfig;
 
     // Start or stop the loopback listener to match the saved toggle. A bind
-    // failure (port in use) is reported here rather than left silent.
+    // failure (port in use) is reported here rather than left silent: the
+    // preferences are saved, but the dialog stays open with a retry so a saved
+    // toggle cannot look like a working listener.
     try {
       await invoke("apply_capture_settings");
-    } catch (captureError) {
-      // The settings themselves are saved; only the listener failed to start.
-      saveError.value = String(captureError);
+    } catch (captureFailure) {
+      captureError.value = String(captureFailure);
     }
+    captureStatusVersion.value++;
 
     await setLocale(locale);
     setThumbnailMaxEdge(thumbnailMaxEdge.value);
@@ -720,12 +728,31 @@ async function saveSettings() {
       allowMultipleStacksOpen: allowMultipleStacksOpen.value,
       allowOverrideExistingPrompt: allowOverrideExistingPrompt.value,
     });
+    if (captureError.value) {
+      // Keep the dialog (and the warning with its retry) on screen.
+      activeTab.value = "capture";
+      return;
+    }
     emit("close");
   } catch (e) {
     console.error("Failed to save config.json:", e);
     saveError.value = String(e);
   } finally {
     savingSettings.value = false;
+  }
+}
+
+async function retryCaptureStartup() {
+  if (captureRetrying.value) return;
+  captureRetrying.value = true;
+  try {
+    await invoke("apply_capture_settings");
+    captureError.value = "";
+  } catch (captureFailure) {
+    captureError.value = String(captureFailure);
+  } finally {
+    captureRetrying.value = false;
+    captureStatusVersion.value++;
   }
 }
 </script>
@@ -1843,6 +1870,7 @@ async function saveSettings() {
           <!-- Tab: Capture -->
           <div v-if="activeTab === 'capture'" class="settings-panel" data-setting-id="category-capture" tabindex="-1">
             <CaptureSettingsPanel
+              :key="captureStatusVersion"
               :enabled="captureEnabled"
               :port="capturePort"
               @update:enabled="captureEnabled = $event"
@@ -1942,6 +1970,12 @@ async function saveSettings() {
 
       <!-- Footer -->
       <div class="dialog-footer">
+        <div v-if="captureError" class="capture-warning" role="alert">
+          <span class="capture-warning-text">{{ t.captureSettings.captureStartupFailed.replace("{error}", captureError) }}</span>
+          <button type="button" class="btn secondary" @click="retryCaptureStartup" :disabled="captureRetrying">
+            {{ captureRetrying ? t.captureSettings.captureRetrying : t.captureSettings.captureRetry }}
+          </button>
+        </div>
         <div v-if="saveError" class="error-message" role="alert">{{ saveError }}</div>
         <button type="button" class="btn secondary" @click="emit('close')">{{ t.settings.cancel }}</button>
         <button type="button" class="btn primary" @click="saveSettings" :disabled="savingSettings">
@@ -2334,6 +2368,24 @@ async function saveSettings() {
   margin: 2px 0 0;
   font-size: 0.72rem;
   color: var(--om-text-secondary);
+}
+
+.capture-warning {
+  display: flex;
+  align-items: center;
+  gap: var(--om-space-3);
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--om-space-3) var(--om-space-4);
+  border-radius: var(--om-radius-sm);
+  background: color-mix(in srgb, var(--om-status-danger) 12%, transparent);
+  color: var(--om-status-danger);
+  font-size: var(--om-fs-body-2);
+}
+.capture-warning-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .dialog-footer {
