@@ -8,6 +8,12 @@ import { compileScript, compileTemplate, parse } from "vue/compiler-sfc";
 import { createSSRApp } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { en } from "../src/i18n/locales/en.ts";
+import { zhCN } from "../src/i18n/locales/zh-CN.ts";
+import { zhTW } from "../src/i18n/locales/zh-TW.ts";
+import { ja } from "../src/i18n/locales/ja.ts";
+import { de } from "../src/i18n/locales/de.ts";
+import { fr } from "../src/i18n/locales/fr.ts";
+import { es } from "../src/i18n/locales/es.ts";
 
 /** Compile the production SearchBar SFC and return a setup()-driven harness. */
 async function loadSearchBar() {
@@ -221,4 +227,41 @@ test("the search field is a labelled combobox that references the listbox and ac
   bindings.onInput(inputEvent("tag:ca"));
   bindings.onKeyDown(keyEvent("ArrowDown"));
   assert.equal(bindings.activeSuggestionIndex.value, 0);
+});
+
+test("placeholders stay short and search examples live in focus help for every locale", () => {
+  for (const locale of [en, zhCN, zhTW, ja, de, fr, es]) {
+    for (const key of ["placeholder", "semanticPlaceholder"]) {
+      const text = locale.search[key];
+      assert.ok(text.length <= 40, `${key} should fit a narrow toolbar: ${text}`);
+      assert.ok(!/prompt:|e\.g\.|steps:|\(e|（例|\(例/.test(text), `${key} should not carry examples: ${text}`);
+    }
+    assert.match(locale.search.focusHelp, /prompt:cat/, "syntax help keeps the examples");
+    assert.match(locale.search.focusHelp, /steps:>=20/);
+    assert.ok(locale.search.semanticFocusHelp.length > 10, "semantic help explains the mode");
+  }
+});
+
+test("focus help appears only while the field is focused without a suggestion list", async () => {
+  const bar = await loadSearchBar();
+  const { bindings } = bar.setup();
+
+  assert.equal(bindings.showFocusHelp.value, false);
+  bindings.inputFocused.value = true;
+  assert.equal(bindings.showFocusHelp.value, true);
+
+  bindings.onInput(inputEvent("tag:ca"));
+  assert.equal(bindings.suggestionsOpen.value, true);
+  assert.equal(bindings.showFocusHelp.value, false, "suggestions replace the help instead of stacking");
+
+  bindings.onKeyDown(keyEvent("Escape"));
+  assert.equal(bindings.showFocusHelp.value, true);
+  assert.equal(bindings.helpId, "search-focus-help");
+});
+
+test("the field references its focus help text", async () => {
+  const bar = await loadSearchBar();
+  const html = await renderToString(createSSRApp(bar.component, { modelValue: "" }));
+  assert.ok(html.includes('aria-describedby="search-focus-help"'));
+  assert.ok(!html.includes('id="search-focus-help"'), "help is not shown before focus");
 });
