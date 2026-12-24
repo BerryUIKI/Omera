@@ -42,12 +42,20 @@ test('i18n locales: all 7 locale files define desktop shortcut keys and sourceMo
   }
 });
 
-test('commands.rs: contains ModelScope repository URL for BerryUIKI tagger', () => {
-  const commandsFile = path.join(projectRoot, 'src-tauri', 'src', 'commands.rs');
-  const content = fs.readFileSync(commandsFile, 'utf8');
+test('tagger download code contains ModelScope repository URL for BerryUIKI tagger', () => {
+  // Shared download logic lives in omera-tagger since M5 (#511); older
+  // layouts kept it inline in src-tauri/src/commands.rs.
+  const candidates = [
+    path.join(projectRoot, 'crates', 'omera-tagger', 'src', 'download.rs'),
+    path.join(projectRoot, 'src-tauri', 'src', 'commands.rs'),
+  ];
+  const contents = candidates
+    .filter((candidate) => fs.existsSync(candidate))
+    .map((candidate) => fs.readFileSync(candidate, 'utf8'));
+  assert.ok(contents.length > 0, 'tagger download source must exist');
   assert.ok(
-    content.includes('https://modelscope.cn/models/BerryUIKI/'),
-    'commands.rs must contain ModelScope repository URLs for BerryUIKI'
+    contents.some((content) => content.includes('https://modelscope.cn/models/BerryUIKI/')),
+    'tagger download source must contain ModelScope repository URLs for BerryUIKI'
   );
 });
 
