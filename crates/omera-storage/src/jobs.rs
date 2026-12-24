@@ -115,8 +115,10 @@ fn optional_json(value: Option<String>) -> Option<Value> {
 fn row_to_job(row: &Row<'_>) -> rusqlite::Result<JobRecord> {
     let stored_state: String = row.get(2)?;
     let owner_pid: Option<i64> = row.get(9)?;
-    let owner_dead = matches!(stored_state.as_str(), "queued" | "running")
-        && owner_pid.is_some_and(|pid| !process_alive(pid));
+    // Only a job that was claimed by a worker (`running`) can be orphaned by
+    // its owner dying. A `queued` row may legitimately hold the creator's pid
+    // while a detached worker is starting up, so its owner is not checked.
+    let owner_dead = stored_state == "running" && owner_pid.is_some_and(|pid| !process_alive(pid));
     let required_json: String = row.get(5)?;
     let required_permissions: Vec<String> =
         serde_json::from_str(&required_json).unwrap_or_default();
@@ -448,6 +450,24 @@ mod tests {
         let queued = requeue_job(&db, &job.id).unwrap().unwrap();
         assert_eq!(queued.state, "queued");
         assert!(!queued.cancel_requested);
+    }
+
+    #[test]
+    fn a_queued_job_with_a_dead_creator_pid_is_not_interrupted() {
+        let db = db();
+        let job = create_job(&db, "scan", &serde_json::json!({}), &[], None).unwrap();
+        // Between creating a queued job and its detached worker claiming it,
+        // the creator process may have exited; the job is still queued.
+        db.connection()
+            .execute(
+                "UPDATE jobs SET owner_pid = 0 WHERE id = ?1",
+                params![job.id],
+            )
+            .unwrap();
+        let queued = get_job(&db, &job.id).unwrap().unwrap();
+        assert_eq!(queued.state, "queued");
+        assert!(!queued.interrupted);
+        assert!(requeue_job(&db, &job.id).unwrap().is_none());
     }
 
     #[test]
