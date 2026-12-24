@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { INCLUDED, packageExtension, readManifest, sha256 } from "../scripts/package-extension.mjs";
 import { readZip } from "../scripts/zip.mjs";
@@ -96,14 +96,12 @@ test("a manifest that widens its reach is refused at packaging time", () => {
     for (const file of INCLUDED) {
       const source = join(root, "extension/capture", file);
       const target = join(dir, file);
-      readFileSync(source);
-      const parent = join(target, "..");
-      spawnSync("mkdir", ["-p", parent]);
-      spawnSync("cp", [source, target]);
+      mkdirSync(dirname(target), { recursive: true });
+      cpSync(source, target);
     }
     const writable = join(dir, "manifest.json");
     const widened = { ...manifest, host_permissions: ["http://127.0.0.1/*", "https://*/*"] };
-    spawnSync("sh", ["-c", `printf '%s' '${JSON.stringify(widened).replace(/'/g, "")}' > '${writable}'`]);
+    writeFileSync(writable, JSON.stringify(widened));
     assert.throws(() => readManifest(dir), /host_permissions/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
