@@ -1,4 +1,4 @@
-# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 jobs and plans)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations and jobs)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
@@ -7,8 +7,9 @@ storage foundation; M2 adds the stdio MCP server with granular permissions,
 library pinning, read/search tools and preview image tools (bounded thumbnails
 and numbered contact sheets). M3 adds the metadata write commands and the
 `organize` MCP tools (tags, albums, ratings, favorites, NSFW flags). M4 adds
-persisted background jobs and dry-run execution plans, followed by file
-operations, transform/export and manifests in the remaining M4 issues. This
+folder registration/scan, managed import, move, trash, stack-draft cull,
+persisted background jobs and dry-run execution plans; transform/export and
+manifests follow in the remaining M4 issue. This
 implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
 ([#501](https://github.com/BerryUIKI/Omera/issues/501)). Inference and
 multi-library support follow in later milestones
@@ -159,6 +160,63 @@ omera-cli nsfw 42 off
   Deleting an album or tag removes only membership rows, never files or media.
 - JSON output includes the created/renamed object (`tag`/`album`), and for
   deletes `deleted: true` with `files_deleted: 0`.
+
+## Folder, scan and file-operation commands (M4)
+
+```bash
+omera-cli folders add <path> [--mode link|managed|pipeline] [--source <path>]
+             [--ingest-action copy|move] [--grace-hours N] [--auto-harvest on|off]
+omera-cli scan [--folder <id>] [--wait] [--detach]
+omera-cli import <paths...> --folder <id> [--copy|--move] [--transform-spec <json>]
+             [--dry-run | --plan <id>]
+omera-cli move <ids...> --to <folder-id> [--dry-run | --plan <id>]
+omera-cli trash <ids...> [--dry-run | --plan <id>]
+omera-cli cull --stack <id> --min-rating <1..=10> [--dry-run | --plan <id>]
+```
+
+- `folders add` mirrors the desktop validation and takes the shared
+  file-operation lock: managed mode creates the directory, the path must exist
+  and be a directory (otherwise `invalid_path`, exit 1), and the canonicalized
+  path is stored. Duplicate paths return `already_exists` (exit 4). Modes are
+  `link` (default, read-only), `managed` (vault) and `pipeline`.
+- `scan` creates a `scan` job (required permission `ingest`). Foreground is the
+  default; `--detach` returns a job handle and runs a detached worker; `--wait`
+  is accepted as the foreground spelling and cannot be combined with
+  `--detach`. Each folder scan takes the file-operation lock internally, and
+  scan jobs resume from their completed-folder checkpoint.
+- `import` publishes external files into a managed vault folder using the
+  existing managed-import rules (duplicate/collision handling, owned sidecar
+  copy, optional `TransformSpec` and metadata policy). `--copy` is the default;
+  `--move` publishes the managed copy, verifies it exists, then moves the source
+  file to the OS trash (never a permanent delete); move-import requires the
+  combined `ingest`+`move` permissions in MCP. The source is preserved if the
+  import fails.
+- `move` and `trash` reuse `omera-scan::file_operations` rules: linked sources
+  are read-only (`linked_source_read_only`), destination collisions are never
+  overwritten (`destination_exists`), owned sidecars travel with their media
+  while shared/ambiguous or non-metadata sidecars stay behind, and trash uses
+  the OS trash only. Per-item outcomes are returned; failed items preserve
+  their source.
+- `cull` is stack-draft cleanup mirroring the desktop `cull_stack_drafts`
+  through one shared core: it selects candidates below `--min-rating` that are
+  not the hero (`stack_order > 0`) and are not already missing, never selects
+  files at or above the threshold, and is not a gallery-wide rating cull.
+  Blocked/linked candidates are reported per item and never trashed.
+- Destructive commands are dry-run by default: without `--plan` they resolve
+  the target set once and return a persisted plan (`dry_run: true`, `plan_id`,
+  preview `items` with allowed/blocked reasons) without touching media,
+  metadata or the database rows. Execution passes the same selection and
+  parameters with `--plan <id>`; the plan is claimed only after all bound
+  attributes (library identity, operation, target directory, root ids,
+  parameters, required permissions) and target states match, then the
+  file-operation lock is held across the mutation and journal reconciliation.
+  `--dry-run` and `--plan` cannot be combined. `recover [--dry-run]` reconciles
+  an interrupted operation journal.
+- All list-accepting commands are capped at 10,000 items per call; over-limit
+  requests fail with `payload_too_large` (exit 2). `--read-only` refuses these
+  commands with `read_only` (exit 5). Lock conflicts map to
+  `operation_in_progress` (exit 4), and pending recovery blocks mutation with
+  `recovery_pending` (exit 5).
 
 ## Background jobs and plans (M4)
 
@@ -337,6 +395,27 @@ returns `invalid_rating`; an empty id array is a protocol invalid-params error.
   `wait_seconds` bound waits inline and reports `timed_out` when the job is
   still running. A job that is not resumable returns `job_not_resumable`.
 
+### M4 file-operation tools
+
+- `add_folder` (`path`, optional `mode`, `source_path`, `ingest_action`,
+  `grace_period_hours`, `auto_harvest`) requires `ingest`.
+- `scan_folder` (optional `folder_id`, `wait_seconds` 1–300) requires `ingest`
+  and returns a detached job handle by default; `wait_seconds` waits inline.
+- `import_files` (`paths`, `folder_id`, optional `move`, `transform_spec`,
+  `dry_run`, `plan_id`) requires `ingest`; setting `move: true` additionally
+  requires `move` (`permission_denied` without it).
+- `move_files` (`file_ids`, `destination_folder_id`, optional `dry_run`,
+  `plan_id`) requires `move`; `trash_files` (`file_ids`, optional `dry_run`,
+  `plan_id`) and `cull_files` (`stack_id`, `min_rating` 1–10, optional
+  `dry_run`, `plan_id`) require `trash`.
+- The four destructive tools (`import_files`, `move_files`, `trash_files`,
+  `cull_files`) are annotated `destructiveHint: true` and `dry_run: true` is
+  the default: with no `plan_id` they return the plan. Execution passes
+  `dry_run: false` and `plan_id`; `dry_run: false` without a plan and
+  `dry_run: true` with a plan are usage errors. A `min_rating` outside 1–10
+  returns `invalid_rating`; over 10,000 ids/paths returns `payload_too_large`;
+  an empty array is an invalid-params protocol error.
+
 Malformed argument types/unknown arguments return JSON-RPC invalid-params
 (`-32602`) without terminating the server. Preview caps (more than 25 contact
 sheet ids, an edge above the cap, or encoded output above its byte cap) return
@@ -404,9 +483,9 @@ library has several roots.
 
 ## Known limitations
 
-- M4 currently provides the persisted job lifecycle and plan foundation; the
-  folder/file-operation commands, transform/export/manifest commands and their
-  MCP tools land with the remaining M4 issues, and inference with M5.
+- M4 currently provides folders, scan, import, move, trash, cull, the persisted
+  job lifecycle and the plan foundation; transform/export/manifest commands and
+  their MCP tools land with the remaining M4 issue, and inference with M5.
 - M2's Preview release still requires field acceptance against the Huayuqi
   library in Berry Workspace (find programmer-style avatars, 25-image numbered
   contact sheet, first pixel-smile draft, version compare, duplicate
@@ -414,9 +493,12 @@ library has several roots.
   [#506](https://github.com/BerryUIKI/Omera/issues/506).
 - MCP serves a single pinned library per process; the allowed-library set and
   multi-library registry arrive in M6.
-- The jobs table, operation plans and operation journal are used by the M4
-  job/plan engine; scan jobs can be created through the M4 file-operation
-  commands and resumed across restarts.
+- Move-import moves only the source media file to the OS trash after the
+  managed copy is verified; source sidecars that were copied into the vault
+  are left in the source directory rather than trashed.
+- Scan jobs are created by `scan`/`scan_folder`; a detached worker survives CLI
+  or MCP exit, and interrupted workers are reported as `interrupted` until
+  `jobs resume`.
 - The `app_running_hint` is a best-effort process-name check and may be `null`
   when the lookup tool is unavailable.
 - No installer/PATH integration yet; invoke the built binary by path.

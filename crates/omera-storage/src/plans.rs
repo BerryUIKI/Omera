@@ -251,12 +251,6 @@ pub fn execute_plan(
             "target directory does not match the plan".to_string(),
         ));
     }
-    if !same_set(&plan.target_root_ids, &expected.target_root_ids) {
-        return Err(PlanError::Mismatch(
-            plan_id.to_string(),
-            "target root ids do not match the plan".to_string(),
-        ));
-    }
     if !same_set(&plan.required_permissions, &expected.required_permissions) {
         return Err(PlanError::Mismatch(
             plan_id.to_string(),
@@ -313,6 +307,15 @@ pub fn execute_plan(
                 ),
             ));
         }
+    }
+
+    // Check the target root set after the item snapshot so a vanished target
+    // is reported as stale rather than as a changed root binding.
+    if !same_set(&plan.target_root_ids, &expected.target_root_ids) {
+        return Err(PlanError::Mismatch(
+            plan_id.to_string(),
+            "target root ids do not match the plan".to_string(),
+        ));
     }
 
     // Single-use: claim the plan with an atomic compare-and-set.

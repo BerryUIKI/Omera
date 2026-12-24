@@ -4662,85 +4662,8 @@ pub(crate) fn cull_stack_drafts_core(
 ) -> Result<u64, String> {
     let _mutation_lock = omera_storage::mutation::begin_file_mutation(db, "cull")
         .map_err(|error| error.to_string())?;
-    let files_to_cull: Vec<(i64, String)> = {
-        let cull_ids = db
-            .get_stack_cull_candidate_ids(stack_id, min_rating)
-            .map_err(|e| e.to_string())?;
-
-        let mut list = Vec::new();
-        for id in cull_ids {
-            if let Ok(Some(file)) = db.get_file_by_id(id) {
-                list.push((id, file.path));
-            }
-        }
-        list
-    };
-    if files_to_cull.is_empty() {
-        return Ok(0);
-    }
-    let paths: Vec<String> = files_to_cull.iter().map(|(_, path)| path.clone()).collect();
-    let plan = omera_scan::file_operations::plan_with_database(
-        db,
-        &paths,
-        None,
-        omera_scan::file_operations::Operation::Trash,
-    )?;
-    let plan_for_path = |path: &str| plan.items.iter().find(|item| item.path == path);
-
-    let mut trashed = 0;
-
-    for (id, path) in files_to_cull {
-        let Some(item) = plan_for_path(&path) else {
-            continue;
-        };
-        if !item.allowed {
-            continue;
-        }
-        // Collect only the planned files: owned sidecars are verified against
-        // sibling media and content, and read-only linked sources stay blocked.
-        let to_delete: Vec<PathBuf> = item
-            .affected_files
-            .iter()
-            .map(PathBuf::from)
-            .filter(|p| p.exists())
-            .collect();
-
-        let journal_side = omera_storage::operation_journal::JournalSide::observe(Path::new(&path))
-            .unwrap_or(omera_storage::operation_journal::JournalSide {
-                path: path.clone(),
-                size_bytes: None,
-                modified_at: None,
-                sha256: None,
-            });
-        let mut journal = omera_storage::operation_journal::JournalHandle::plan_removal(
-            db,
-            "cull",
-            None,
-            &journal_side,
-        )
-        .map_err(|error| error.to_string())?;
-        // If files exist on disk, trash::delete_all must succeed before removing DB record
-        if !to_delete.is_empty() {
-            if let Err(e) = trash::delete_all(&to_delete) {
-                journal.failed();
-                eprintln!("Failed to trash file(s) for file_id {id}: {e}");
-                continue;
-            }
-        }
-        journal.applied();
-
-        // Only remove database row after confirmed filesystem success (or if file was already missing)
-        if let Err(e) = db.delete_file_by_id(id) {
-            journal.failed();
-            eprintln!("Failed to delete database record for file_id {id}: {e}");
-            continue;
-        }
-        journal.verified();
-
-        trashed += 1;
-    }
-
-    Ok(trashed)
+    let report = omera_scan::file_operations::execute_stack_cull_locked(db, stack_id, min_rating)?;
+    Ok(report.succeeded_count as u64)
 }
 
 #[tauri::command]

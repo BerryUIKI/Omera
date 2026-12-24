@@ -3,6 +3,7 @@
 pub mod args;
 pub mod commands;
 pub mod error;
+pub mod file_ops;
 pub mod jobs;
 pub mod library;
 pub mod mcp;
