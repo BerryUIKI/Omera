@@ -11,16 +11,18 @@ use std::path::PathBuf;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
 use omera_domain::{FileSortField, ImageFile, PageCursor, SortDirection};
+use omera_storage::jobs::{self as storage_jobs, JobRecord};
 use omera_storage::{Database, DatabaseError};
 use serde_json::{json, Map, Value};
 
 use crate::args::{
     AlbumCreateArgs, AlbumDeleteArgs, AlbumFilesArgs, AlbumRenameArgs, Command, FlagArgs,
-    GlobalOptions, McpArgs, RateArgs, ResolveArgs, SearchArgs, ShowArgs, StatsArgs, TagFilesArgs,
-    DEFAULT_LIMIT, MAX_ITEMS_PER_CALL, MAX_LIMIT,
+    GlobalOptions, JobsListArgs, JobsStatusArgs, McpArgs, RateArgs, ResolveArgs, SearchArgs,
+    ShowArgs, StatsArgs, TagFilesArgs, DEFAULT_LIMIT, MAX_ITEMS_PER_CALL, MAX_LIMIT,
 };
 use crate::commands;
 use crate::error::CliError;
+use crate::jobs as cli_jobs;
 use crate::library::{library_id, resolve};
 use crate::permissions::{missing_permissions_text, Permission, PermissionSet};
 use crate::preview::{
@@ -175,6 +177,24 @@ impl ServerState {
     fn open_pinned_db(&self) -> Result<Database, CliError> {
         let resolved = resolve(&self.global)?;
         let db = resolved.open_read_only()?;
+        let current = library_id(&db);
+        if current != self.library_id {
+            return Err(CliError::refused(
+                "library_not_allowed",
+                format!(
+                    "the pinned library '{}' changed in {} (now '{}'); restart the MCP server",
+                    self.library_id,
+                    resolved.db_path.display(),
+                    current
+                ),
+            ));
+        }
+        Ok(db)
+    }
+
+    fn open_pinned_write_db(&self) -> Result<Database, CliError> {
+        let resolved = resolve(&self.global)?;
+        let db = Database::open_read_write(&resolved.db_path)?;
         let current = library_id(&db);
         if current != self.library_id {
             return Err(CliError::refused(
@@ -1038,6 +1058,224 @@ fn schema_set_nsfw() -> Value {
         boolean_property("True to mark NSFW, false to clear the flag."),
     );
     object_schema(properties, &["file_ids", "nsfw"])
+}
+
+fn schema_list_jobs() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "limit".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50,
+            "description": "Maximum number of jobs to return.",
+        }),
+    );
+    properties.insert(
+        "type".into(),
+        string_property("Optional job type filter (e.g. scan, import, transform, export)."),
+    );
+    properties.insert(
+        "state".into(),
+        string_property("Optional job state filter (queued, running, succeeded, failed, cancelled, interrupted)."),
+    );
+    object_schema(properties, &[])
+}
+
+fn schema_job_id() -> Value {
+    let mut properties = Map::new();
+    properties.insert("job_id".into(), string_property("Persisted job id."));
+    object_schema(properties, &["job_id"])
+}
+
+fn schema_resume_job() -> Value {
+    let mut properties = Map::new();
+    properties.insert("job_id".into(), string_property("Persisted job id."));
+    properties.insert(
+        "wait_seconds".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": cli_jobs::MAX_JOB_WAIT_SECONDS,
+            "description": "Optional bounded inline wait for the resumed job to finish; omit to return the job handle immediately.",
+        }),
+    );
+    object_schema(properties, &["job_id"])
+}
+
+fn ensure_job_authority(state: &ServerState, job: &JobRecord) -> Result<(), ToolError> {
+    match job.library_id.as_deref() {
+        Some(library) if library == state.library_id => {}
+        None => {}
+        Some(other) => {
+            return Err(ToolError::Domain(CliError::refused(
+                "library_not_allowed",
+                format!(
+                    "job '{}' belongs to library '{other}', not the pinned '{}'",
+                    job.id, state.library_id
+                ),
+            )))
+        }
+    }
+    let mut required = Vec::with_capacity(job.required_permissions.len());
+    for name in &job.required_permissions {
+        let Some(permission) = Permission::parse(name) else {
+            return Err(ToolError::Domain(CliError::refused(
+                "permission_denied",
+                format!("job '{}' records unknown permission '{name}'", job.id),
+            )));
+        };
+        required.push(permission);
+    }
+    let missing = state.permissions.missing(&required);
+    if !missing.is_empty() {
+        return Err(ToolError::Domain(CliError::refused(
+            "permission_denied",
+            format!(
+                "job '{}' requires its full recorded permission set: {}; this server was started without {}",
+                job.id,
+                missing_permissions_text(&required),
+                missing_permissions_text(&missing)
+            ),
+        )));
+    }
+    Ok(())
+}
+
+fn tool_list_jobs(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["limit", "type", "state"])?;
+    let limit = parse_limit(args, "limit", 50, 200)?;
+    let job_type = args.optional_string("type")?;
+    let state_filter = args.optional_string("state")?;
+    if let Some(value) = &state_filter {
+        if !storage_jobs::JOB_STATES.contains(&value.as_str()) {
+            return Err(ToolError::InvalidParams(format!(
+                "'state' expects one of {}; got '{value}'",
+                storage_jobs::JOB_STATES.join(", ")
+            )));
+        }
+    }
+    commands::execute(
+        &state.global,
+        &Command::JobsList(JobsListArgs {
+            limit,
+            job_type,
+            state: state_filter,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_get_job(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["job_id"])?;
+    let job_id = args.required_string("job_id")?;
+    commands::execute(
+        &state.global,
+        &Command::JobsStatus(JobsStatusArgs { id: job_id }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_cancel_job(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["job_id"])?;
+    let job_id = args.required_string("job_id")?;
+    let job = {
+        let db = state.open_pinned_db()?;
+        storage_jobs::get_job(&db, &job_id)?.ok_or_else(|| {
+            CliError::not_found("job_not_found", format!("no job with id '{job_id}'"))
+        })?
+    };
+    ensure_job_authority(state, &job)?;
+    let db = state.open_pinned_write_db()?;
+    let updated = storage_jobs::request_cancel(&db, &job_id)?.ok_or_else(|| {
+        CliError::not_found("job_not_found", format!("no job with id '{job_id}'"))
+    })?;
+    Ok(json!({
+        "job": updated,
+        "cancel_requested": updated.cancel_requested,
+    }))
+}
+
+fn tool_resume_job(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["job_id", "wait_seconds"])?;
+    let job_id = args.required_string("job_id")?;
+    let wait_seconds = args
+        .optional_usize("wait_seconds")?
+        .map(|value| value as u64);
+    if let Some(timeout) = wait_seconds {
+        if timeout == 0 || timeout > cli_jobs::MAX_JOB_WAIT_SECONDS {
+            return Err(CliError::usage(format!(
+                "'wait_seconds' must be between 1 and {}",
+                cli_jobs::MAX_JOB_WAIT_SECONDS
+            ))
+            .into());
+        }
+    }
+    let job = {
+        let db = state.open_pinned_db()?;
+        storage_jobs::get_job(&db, &job_id)?.ok_or_else(|| {
+            CliError::not_found("job_not_found", format!("no job with id '{job_id}'"))
+        })?
+    };
+    ensure_job_authority(state, &job)?;
+    if !cli_jobs::is_resumable(&job.job_type) {
+        return Err(CliError::conflict(
+            "job_not_resumable",
+            format!("job type '{}' cannot be resumed", job.job_type),
+        )
+        .into());
+    }
+    {
+        let db = state.open_pinned_write_db()?;
+        if storage_jobs::requeue_job(&db, &job_id)?.is_none() {
+            return Err(CliError::conflict(
+                "job_not_resumable",
+                format!(
+                    "job '{job_id}' is '{}' and cannot be re-queued (only interrupted, failed or cancelled jobs can resume)",
+                    job.state
+                ),
+            )
+            .into());
+        }
+    }
+    let worker_pid = cli_jobs::spawn_worker(&state.global, &job_id)?;
+    let deadline = wait_seconds
+        .map(|seconds| std::time::Instant::now() + std::time::Duration::from_secs(seconds));
+    loop {
+        let db = state.open_pinned_db()?;
+        let current = storage_jobs::get_job(&db, &job_id)?.ok_or_else(|| {
+            CliError::not_found("job_not_found", format!("no job with id '{job_id}'"))
+        })?;
+        if storage_jobs::TERMINAL_STATES.contains(&current.state.as_str()) {
+            return Ok(json!({
+                "job": current,
+                "detached": true,
+                "worker_pid": worker_pid,
+                "timed_out": false,
+            }));
+        }
+        match deadline {
+            Some(deadline) if std::time::Instant::now() >= deadline => {
+                return Ok(json!({
+                    "job": current,
+                    "detached": true,
+                    "worker_pid": worker_pid,
+                    "timed_out": true,
+                }));
+            }
+            None => {
+                // No inline wait requested: return the handle by default.
+                return Ok(json!({
+                    "job": current,
+                    "detached": true,
+                    "worker_pid": worker_pid,
+                    "timed_out": false,
+                }));
+            }
+            Some(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
 }
 
 fn tool_tag_files(state: &ServerState, args: &ToolArgs, untag: bool) -> Result<Value, ToolError> {
@@ -1940,6 +2178,46 @@ static TOOLS: &[ToolSpec] = &[
         destructive: false,
         input_schema: schema_set_nsfw,
         handler: ToolHandler::Json(tool_set_nsfw),
+    },
+    ToolSpec {
+        name: "list_jobs",
+        description: "List persisted background jobs newest first, optionally filtered by type and state. Reports owner-dead jobs as interrupted.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_list_jobs,
+        handler: ToolHandler::Json(tool_list_jobs),
+    },
+    ToolSpec {
+        name: "get_job",
+        description: "Get one persisted job's state, progress, checkpoint, parameters, result and recorded required permission set.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_job_id,
+        handler: ToolHandler::Json(tool_get_job),
+    },
+    ToolSpec {
+        name: "cancel_job",
+        description: "Request cooperative cancellation of a job. Requires the job's full recorded permission set and the pinned library.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_job_id,
+        handler: ToolHandler::Json(tool_cancel_job),
+    },
+    ToolSpec {
+        name: "resume_job",
+        description: "Re-queue an interrupted, failed or cancelled resumable job and start a detached worker. Requires the job's full recorded permission set and the pinned library; optional wait_seconds waits inline.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_resume_job,
+        handler: ToolHandler::Json(tool_resume_job),
     },
 ];
 

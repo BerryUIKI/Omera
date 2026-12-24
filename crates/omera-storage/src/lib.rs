@@ -11,6 +11,7 @@ mod cloud_sync_roots;
 pub mod coherence;
 mod db;
 mod engine;
+pub mod jobs;
 pub mod legacy_activation;
 pub mod legacy_migration;
 pub mod library_location;
@@ -21,6 +22,7 @@ pub mod migration_paths;
 mod migrations;
 pub mod mutation;
 pub mod operation_journal;
+pub mod plans;
 pub mod recovery;
 
 pub use db::{Database, DatabaseError, FileAssetIdentity, FileHashState, ThumbnailCacheEntry};

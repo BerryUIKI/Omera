@@ -496,6 +496,16 @@ pub const MIGRATIONS: &[&str] = &[
 
     CREATE INDEX idx_operation_journal_state ON operation_journal(state);
     "#,
+    // v25: M4 background jobs. Run parameters, the library identity the job was
+    // created against, a cooperative cancel flag and the final result are kept
+    // on the job row so a detached worker can resume and report from the
+    // persisted record alone.
+    r#"
+    ALTER TABLE jobs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE jobs ADD COLUMN params_json TEXT;
+    ALTER TABLE jobs ADD COLUMN result_json TEXT;
+    ALTER TABLE jobs ADD COLUMN library_id TEXT;
+    "#,
 ];
 
 /// The schema version the current code migrates databases to.

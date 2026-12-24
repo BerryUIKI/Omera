@@ -3638,6 +3638,7 @@ dependencies = [
  "dirs",
  "image",
  "omera-domain",
+ "omera-scan",
  "omera-storage",
  "serde",
  "serde_json",
@@ -3742,6 +3743,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.20",
  "uuid",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
