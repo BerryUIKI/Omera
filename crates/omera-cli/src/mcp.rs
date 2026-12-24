@@ -15,8 +15,9 @@ use omera_storage::{Database, DatabaseError};
 use serde_json::{json, Map, Value};
 
 use crate::args::{
-    Command, GlobalOptions, McpArgs, ResolveArgs, SearchArgs, ShowArgs, StatsArgs, DEFAULT_LIMIT,
-    MAX_LIMIT,
+    AlbumCreateArgs, AlbumDeleteArgs, AlbumFilesArgs, AlbumRenameArgs, Command, FlagArgs,
+    GlobalOptions, McpArgs, RateArgs, ResolveArgs, SearchArgs, ShowArgs, StatsArgs, TagFilesArgs,
+    DEFAULT_LIMIT, MAX_ITEMS_PER_CALL, MAX_LIMIT,
 };
 use crate::commands;
 use crate::error::CliError;
@@ -582,6 +583,45 @@ impl ToolArgs {
         }
     }
 
+    /// Batch file ids for write tools: 1..=MAX_ITEMS_PER_CALL, with over-limit
+    /// requests reported as `payload_too_large` (RFC §5.8) rather than a
+    /// protocol validation error.
+    fn required_batch_ids(&self, key: &str) -> Result<Vec<i64>, ToolError> {
+        let Some(ids) = self.optional_id_array(key)? else {
+            return Err(ToolError::InvalidParams(format!(
+                "missing required argument '{key}'"
+            )));
+        };
+        if ids.is_empty() {
+            return Err(ToolError::InvalidParams(format!(
+                "'{key}' must contain at least 1 file id"
+            )));
+        }
+        if ids.len() > MAX_ITEMS_PER_CALL {
+            return Err(ToolError::Domain(CliError::payload_too_large(format!(
+                "'{key}' accepts at most {MAX_ITEMS_PER_CALL} file ids per call"
+            ))));
+        }
+        Ok(ids)
+    }
+
+    /// A tag selector: string name, or a JSON integer id.
+    fn required_tag(&self, key: &str) -> Result<String, ToolError> {
+        match self.raw.get(key) {
+            Some(Value::String(value)) if !value.trim().is_empty() => Ok(value.clone()),
+            Some(Value::Number(value)) if value.is_i64() => Ok(value.to_string()),
+            Some(Value::String(_)) => Err(ToolError::InvalidParams(format!(
+                "'{key}' must not be empty"
+            ))),
+            Some(_) => Err(ToolError::InvalidParams(format!(
+                "'{key}' must be a tag name or integer id"
+            ))),
+            None => Err(ToolError::InvalidParams(format!(
+                "missing required argument '{key}'"
+            ))),
+        }
+    }
+
     fn required_id_array(
         &self,
         key: &str,
@@ -905,6 +945,217 @@ fn schema_get_contact_sheet() -> Value {
         boolean_property("Allow previewing NSFW media (default false; NSFW requires opt-in)."),
     );
     object_schema(properties, &["file_ids"])
+}
+
+fn schema_tag_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "tag".into(),
+        json!({
+            "type": ["string", "integer"],
+            "description": "Tag name or integer tag id.",
+        }),
+    );
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids to tag or untag (up to 10000 per call)."),
+    );
+    object_schema(properties, &["tag", "file_ids"])
+}
+
+fn schema_create_album() -> Value {
+    let mut properties = Map::new();
+    properties.insert("name".into(), string_property("Album name."));
+    properties.insert(
+        "description".into(),
+        string_property("Optional album description."),
+    );
+    object_schema(properties, &["name"])
+}
+
+fn schema_rename_album() -> Value {
+    let mut properties = Map::new();
+    properties.insert("album_id".into(), integer_property("Album id."));
+    properties.insert("name".into(), string_property("New album name."));
+    object_schema(properties, &["album_id", "name"])
+}
+
+fn schema_delete_album() -> Value {
+    let mut properties = Map::new();
+    properties.insert("album_id".into(), integer_property("Album id to delete."));
+    object_schema(properties, &["album_id"])
+}
+
+fn schema_album_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert("album_id".into(), integer_property("Album id."));
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids to add or remove (up to 10000 per call)."),
+    );
+    object_schema(properties, &["album_id", "file_ids"])
+}
+
+fn schema_set_rating() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids whose rating to set (up to 10000 per call)."),
+    );
+    properties.insert(
+        "rating".into(),
+        json!({
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10,
+            "description": "Ten-point rating 1-10; 0 clears the rating.",
+        }),
+    );
+    object_schema(properties, &["file_ids", "rating"])
+}
+
+fn schema_set_favorite() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids whose favorite flag to set (up to 10000 per call)."),
+    );
+    properties.insert(
+        "favorite".into(),
+        boolean_property("True to favorite, false to clear the favorite flag."),
+    );
+    object_schema(properties, &["file_ids", "favorite"])
+}
+
+fn schema_set_nsfw() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids whose NSFW flag to set (up to 10000 per call)."),
+    );
+    properties.insert(
+        "nsfw".into(),
+        boolean_property("True to mark NSFW, false to clear the flag."),
+    );
+    object_schema(properties, &["file_ids", "nsfw"])
+}
+
+fn tool_tag_files(state: &ServerState, args: &ToolArgs, untag: bool) -> Result<Value, ToolError> {
+    args.check_allowed(&["tag", "file_ids"])?;
+    let tag = args.required_tag("tag")?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let command = if untag {
+        Command::FilesUntag(TagFilesArgs { tag, ids })
+    } else {
+        Command::FilesTag(TagFilesArgs { tag, ids })
+    };
+    commands::execute(&state.global, &command).map_err(Into::into)
+}
+
+fn tool_tag_files_add(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    tool_tag_files(state, args, false)
+}
+
+fn tool_tag_files_remove(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    tool_tag_files(state, args, true)
+}
+
+fn tool_create_album(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["name", "description"])?;
+    let name = args.required_string("name")?;
+    let description = args.optional_string("description")?;
+    commands::execute(
+        &state.global,
+        &Command::AlbumsCreate(AlbumCreateArgs { name, description }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_rename_album(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["album_id", "name"])?;
+    let album_id = args.required_i64("album_id")?;
+    let name = args.required_string("name")?;
+    commands::execute(
+        &state.global,
+        &Command::AlbumsRename(AlbumRenameArgs { id: album_id, name }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_delete_album(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["album_id"])?;
+    let album_id = args.required_i64("album_id")?;
+    commands::execute(
+        &state.global,
+        &Command::AlbumsDelete(AlbumDeleteArgs { id: album_id }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_album_files(
+    state: &ServerState,
+    args: &ToolArgs,
+    remove: bool,
+) -> Result<Value, ToolError> {
+    args.check_allowed(&["album_id", "file_ids"])?;
+    let album_id = args.required_i64("album_id")?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let command = if remove {
+        Command::AlbumsRemove(AlbumFilesArgs { album_id, ids })
+    } else {
+        Command::AlbumsAdd(AlbumFilesArgs { album_id, ids })
+    };
+    commands::execute(&state.global, &command).map_err(Into::into)
+}
+
+fn tool_add_files_to_album(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    tool_album_files(state, args, false)
+}
+
+fn tool_remove_files_from_album(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    tool_album_files(state, args, true)
+}
+
+fn tool_set_rating(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_ids", "rating"])?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let rating = args.required_i64("rating")?;
+    if !(0..=10).contains(&rating) {
+        return Err(ToolError::Domain(CliError::domain(
+            "invalid_rating",
+            format!("rating must be 1-10, or 0 to clear, got {rating}"),
+        )));
+    }
+    commands::execute(
+        &state.global,
+        &Command::Rate(RateArgs {
+            ids,
+            rating: rating as u8,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_set_favorite(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_ids", "favorite"])?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let favorite = args
+        .optional_bool("favorite")?
+        .ok_or_else(|| ToolError::InvalidParams("missing required argument 'favorite'".into()))?;
+    commands::execute(
+        &state.global,
+        &Command::Favorite(FlagArgs { ids, on: favorite }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_set_nsfw(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_ids", "nsfw"])?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let nsfw = args
+        .optional_bool("nsfw")?
+        .ok_or_else(|| ToolError::InvalidParams("missing required argument 'nsfw'".into()))?;
+    commands::execute(&state.global, &Command::Nsfw(FlagArgs { ids, on: nsfw })).map_err(Into::into)
 }
 
 fn tool_library_info(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
@@ -1589,6 +1840,106 @@ static TOOLS: &[ToolSpec] = &[
         destructive: false,
         input_schema: schema_get_contact_sheet,
         handler: ToolHandler::Image(tool_get_contact_sheet),
+    },
+    ToolSpec {
+        name: "tag_files",
+        description: "Attach an existing tag (by name or id) to up to 10000 files. Per-item outcomes; tagging an already-tagged file is a no-op success.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_tag_files,
+        handler: ToolHandler::Json(tool_tag_files_add),
+    },
+    ToolSpec {
+        name: "untag_files",
+        description: "Detach a tag (by name or id) from up to 10000 files. Per-item outcomes.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_tag_files,
+        handler: ToolHandler::Json(tool_tag_files_remove),
+    },
+    ToolSpec {
+        name: "create_album",
+        description: "Create a user album with an optional description.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_create_album,
+        handler: ToolHandler::Json(tool_create_album),
+    },
+    ToolSpec {
+        name: "rename_album",
+        description: "Rename a user album.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_rename_album,
+        handler: ToolHandler::Json(tool_rename_album),
+    },
+    ToolSpec {
+        name: "delete_album",
+        description: "Delete a user album and its membership rows. Files and media are never deleted.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: true,
+        input_schema: schema_delete_album,
+        handler: ToolHandler::Json(tool_delete_album),
+    },
+    ToolSpec {
+        name: "add_files_to_album",
+        description: "Add up to 10000 present files to a user album. Per-item outcomes; already-present files are no-op successes.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_album_files,
+        handler: ToolHandler::Json(tool_add_files_to_album),
+    },
+    ToolSpec {
+        name: "remove_files_from_album",
+        description: "Remove up to 10000 files from a user album. Files and media are never deleted.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_album_files,
+        handler: ToolHandler::Json(tool_remove_files_from_album),
+    },
+    ToolSpec {
+        name: "set_rating",
+        description: "Set a ten-point rating (1-10) on up to 10000 files; rating 0 clears the rating. Per-item outcomes.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_set_rating,
+        handler: ToolHandler::Json(tool_set_rating),
+    },
+    ToolSpec {
+        name: "set_favorite",
+        description: "Set or clear the favorite flag on up to 10000 files. Per-item outcomes.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_set_favorite,
+        handler: ToolHandler::Json(tool_set_favorite),
+    },
+    ToolSpec {
+        name: "set_nsfw",
+        description: "Set or clear the NSFW flag on up to 10000 files. Per-item outcomes.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_set_nsfw,
+        handler: ToolHandler::Json(tool_set_nsfw),
     },
 ];
 

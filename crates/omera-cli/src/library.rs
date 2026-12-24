@@ -72,6 +72,12 @@ impl ResolvedLibrary {
         Ok(db)
     }
 
+    pub fn open_read_write(&self) -> Result<Database, CliError> {
+        let db = Database::open_read_write(&self.db_path)?;
+        self.check_library_name(&db)?;
+        Ok(db)
+    }
+
     pub fn check_library_name(&self, db: &Database) -> Result<(), CliError> {
         let Some(requested) = self.requested_library.as_deref() else {
             return Ok(());

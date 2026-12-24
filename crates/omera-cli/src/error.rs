@@ -121,6 +121,14 @@ impl From<DatabaseError> for CliError {
             DatabaseError::TagNotFound(id) => {
                 Self::not_found("tag_not_found", format!("no tag with id {id}"))
             }
+            DatabaseError::InvalidRating(rating) => Self::domain(
+                "invalid_rating",
+                format!("rating must be between 1 and 10 (or 0 to clear), got {rating}"),
+            ),
+            DatabaseError::SystemAlbumReadOnly(id) => Self::refused(
+                "system_album_read_only",
+                format!("album {id} is a reserved system album and cannot be modified"),
+            ),
             other => Self::domain("database_error", other.to_string()),
         }
     }
