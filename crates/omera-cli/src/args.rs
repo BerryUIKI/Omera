@@ -49,6 +49,72 @@ pub enum Command {
     ContactSheet(ContactSheetArgs),
     Mcp(McpArgs),
     Recover(RecoverArgs),
+    TagsCreate(TagCreateArgs),
+    TagsDelete(TagDeleteArgs),
+    FilesTag(TagFilesArgs),
+    FilesUntag(TagFilesArgs),
+    AlbumsCreate(AlbumCreateArgs),
+    AlbumsRename(AlbumRenameArgs),
+    AlbumsDelete(AlbumDeleteArgs),
+    AlbumsAdd(AlbumFilesArgs),
+    AlbumsRemove(AlbumFilesArgs),
+    Rate(RateArgs),
+    Favorite(FlagArgs),
+    Nsfw(FlagArgs),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagCreateArgs {
+    pub name: String,
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagDeleteArgs {
+    pub target: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagFilesArgs {
+    /// Tag name or numeric id.
+    pub tag: String,
+    pub ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumCreateArgs {
+    pub name: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumRenameArgs {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumDeleteArgs {
+    pub id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumFilesArgs {
+    pub album_id: i64,
+    pub ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RateArgs {
+    pub ids: Vec<i64>,
+    /// 0 clears the rating; 1–10 sets it.
+    pub rating: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlagArgs {
+    pub ids: Vec<i64>,
+    pub on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,13 +257,54 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
             Command::Folders
         }
         "tags" => {
-            expect_no_args("tags", command_args)?;
-            Command::Tags
+            if command_args.is_empty() {
+                Command::Tags
+            } else {
+                match command_args[0].as_str() {
+                    "create" => Command::TagsCreate(parse_tag_create(&command_args[1..])?),
+                    "delete" => Command::TagsDelete(parse_tag_delete(&command_args[1..])?),
+                    other => {
+                        return Err(CliError::usage(format!(
+                            "unknown tags subcommand '{other}'; usage: omera-cli tags [create <name> [--color <hex>] | delete <id|name>]"
+                        )))
+                    }
+                }
+            }
         }
         "albums" => {
-            expect_no_args("albums", command_args)?;
-            Command::Albums
+            if command_args.is_empty() {
+                Command::Albums
+            } else {
+                match command_args[0].as_str() {
+                    "create" => Command::AlbumsCreate(parse_album_create(&command_args[1..])?),
+                    "rename" => Command::AlbumsRename(parse_album_rename(&command_args[1..])?),
+                    "delete" => Command::AlbumsDelete(parse_album_delete(&command_args[1..])?),
+                    "add" => Command::AlbumsAdd(parse_album_files(&command_args[1..], "albums add")?),
+                    "remove" => {
+                        Command::AlbumsRemove(parse_album_files(&command_args[1..], "albums remove")?)
+                    }
+                    other => {
+                        return Err(CliError::usage(format!(
+                            "unknown albums subcommand '{other}'; usage: omera-cli albums [create <name> [--description <text>] | rename <id> <name> | delete <id> | add <id> <file-ids...> | remove <id> <file-ids...>]"
+                        )))
+                    }
+                }
+            }
         }
+        "files" => match command_args.first().map(String::as_str) {
+            Some("tag") => Command::FilesTag(parse_tag_files(&command_args[1..], "files tag")?),
+            Some("untag") => {
+                Command::FilesUntag(parse_tag_files(&command_args[1..], "files untag")?)
+            }
+            _ => {
+                return Err(CliError::usage(
+                    "usage: omera-cli files <tag|untag> <tag-name-or-id> <file-ids...>",
+                ))
+            }
+        },
+        "rate" => Command::Rate(parse_rate(command_args)?),
+        "favorite" => Command::Favorite(parse_flag(command_args, "favorite")?),
+        "nsfw" => Command::Nsfw(parse_flag(command_args, "nsfw")?),
         "models" => {
             expect_no_args("models", command_args)?;
             Command::Models
@@ -616,6 +723,220 @@ fn parse_mcp(args: &[String]) -> Result<McpArgs, CliError> {
     })
 }
 
+fn parse_id_list(values: &[String], command: &str) -> Result<Vec<i64>, CliError> {
+    let mut ids = Vec::with_capacity(values.len());
+    for value in values {
+        if value.starts_with("--") {
+            return Err(CliError::usage(format!(
+                "unknown option '{value}' for {command}"
+            )));
+        }
+        ids.push(parse_id(value, command)?);
+        if ids.len() > MAX_ITEMS_PER_CALL {
+            return Err(CliError::payload_too_large(format!(
+                "at most {MAX_ITEMS_PER_CALL} items are accepted per call"
+            )));
+        }
+    }
+    Ok(ids)
+}
+
+/// Join positional words (names/descriptions may be passed unquoted).
+fn parse_words(values: &[String], command: &str) -> Result<String, CliError> {
+    let mut words = Vec::new();
+    for value in values {
+        if value.starts_with("--") {
+            return Err(CliError::usage(format!(
+                "unknown option '{value}' for {command}"
+            )));
+        }
+        words.push(value.as_str());
+    }
+    let joined = words.join(" ").trim().to_string();
+    if joined.is_empty() {
+        return Err(CliError::usage(format!("{command} requires a name")));
+    }
+    Ok(joined)
+}
+
+fn parse_tag_create(args: &[String]) -> Result<TagCreateArgs, CliError> {
+    let mut words = Vec::new();
+    let mut color = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "--color" => color = Some(take_value(args, &mut index, "--color")?.to_string()),
+            other if other.starts_with("--color=") => {
+                color = Some(other["--color=".len()..].to_string())
+            }
+            other if other.starts_with("--") => {
+                return Err(CliError::usage(format!(
+                    "unknown option '{other}' for tags create"
+                )))
+            }
+            other => words.push(other.to_string()),
+        }
+        index += 1;
+    }
+    let name = parse_words(&words, "tags create")?;
+    Ok(TagCreateArgs { name, color })
+}
+
+fn parse_tag_delete(args: &[String]) -> Result<TagDeleteArgs, CliError> {
+    match args {
+        [target] if !target.starts_with("--") => Ok(TagDeleteArgs {
+            target: target.clone(),
+        }),
+        _ => Err(CliError::usage(
+            "usage: omera-cli tags delete <tag-id|name>",
+        )),
+    }
+}
+
+fn parse_tag_files(args: &[String], command: &str) -> Result<TagFilesArgs, CliError> {
+    let Some((tag, rest)) = args.split_first() else {
+        return Err(CliError::usage(format!(
+            "usage: omera-cli {command} <tag-name-or-id> <file-ids...>"
+        )));
+    };
+    if tag.starts_with("--") {
+        return Err(CliError::usage(format!(
+            "unknown option '{tag}' for {command}"
+        )));
+    }
+    if tag.trim().is_empty() {
+        return Err(CliError::usage(format!(
+            "{command} requires a tag name or id"
+        )));
+    }
+    let ids = parse_id_list(rest, command)?;
+    if ids.is_empty() {
+        return Err(CliError::usage(format!(
+            "{command} requires at least one file id"
+        )));
+    }
+    Ok(TagFilesArgs {
+        tag: tag.clone(),
+        ids,
+    })
+}
+
+fn parse_album_create(args: &[String]) -> Result<AlbumCreateArgs, CliError> {
+    let mut words = Vec::new();
+    let mut description = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "--description" => {
+                description = Some(take_value(args, &mut index, "--description")?.to_string())
+            }
+            other if other.starts_with("--description=") => {
+                description = Some(other["--description=".len()..].to_string())
+            }
+            other if other.starts_with("--") => {
+                return Err(CliError::usage(format!(
+                    "unknown option '{other}' for albums create"
+                )))
+            }
+            other => words.push(other.to_string()),
+        }
+        index += 1;
+    }
+    let name = parse_words(&words, "albums create")?;
+    Ok(AlbumCreateArgs { name, description })
+}
+
+fn parse_album_rename(args: &[String]) -> Result<AlbumRenameArgs, CliError> {
+    let Some((id, rest)) = args.split_first() else {
+        return Err(CliError::usage(
+            "usage: omera-cli albums rename <id> <name>",
+        ));
+    };
+    let id = parse_id(id, "albums rename")?;
+    let name = parse_words(rest, "albums rename")?;
+    Ok(AlbumRenameArgs { id, name })
+}
+
+fn parse_album_delete(args: &[String]) -> Result<AlbumDeleteArgs, CliError> {
+    match args {
+        [id] if !id.starts_with("--") => Ok(AlbumDeleteArgs {
+            id: parse_id(id, "albums delete")?,
+        }),
+        _ => Err(CliError::usage("usage: omera-cli albums delete <id>")),
+    }
+}
+
+fn parse_album_files(args: &[String], command: &str) -> Result<AlbumFilesArgs, CliError> {
+    let Some((album_id, rest)) = args.split_first() else {
+        return Err(CliError::usage(format!(
+            "usage: omera-cli {command} <album-id> <file-ids...>"
+        )));
+    };
+    let album_id = parse_id(album_id, command)?;
+    let ids = parse_id_list(rest, command)?;
+    if ids.is_empty() {
+        return Err(CliError::usage(format!(
+            "{command} requires at least one file id"
+        )));
+    }
+    Ok(AlbumFilesArgs { album_id, ids })
+}
+
+fn parse_rate(args: &[String]) -> Result<RateArgs, CliError> {
+    if args.len() < 2 {
+        return Err(CliError::usage(
+            "usage: omera-cli rate <file-ids...> <1-10|0>",
+        ));
+    }
+    let (rating_token, id_tokens) = args.split_last().expect("checked length");
+    let rating = rating_token.parse::<i64>().map_err(|_| {
+        CliError::usage(format!(
+            "rate expects a numeric rating (1-10, or 0 to clear), got '{rating_token}'"
+        ))
+    })?;
+    if !(0..=10).contains(&rating) {
+        return Err(CliError::domain(
+            "invalid_rating",
+            format!("rating must be 1-10, or 0 to clear, got {rating}"),
+        ));
+    }
+    let ids = parse_id_list(id_tokens, "rate")?;
+    if ids.is_empty() {
+        return Err(CliError::usage("rate requires at least one file id"));
+    }
+    Ok(RateArgs {
+        ids,
+        rating: rating as u8,
+    })
+}
+
+fn parse_flag(args: &[String], command: &str) -> Result<FlagArgs, CliError> {
+    if args.len() < 2 {
+        return Err(CliError::usage(format!(
+            "usage: omera-cli {command} <file-ids...> <on|off>"
+        )));
+    }
+    let (mode, id_tokens) = args.split_last().expect("checked length");
+    let on = match mode.to_ascii_lowercase().as_str() {
+        "on" | "true" | "yes" | "1" => true,
+        "off" | "false" | "no" | "0" => false,
+        _ => {
+            return Err(CliError::usage(format!(
+                "{command} expects 'on' or 'off', got '{mode}'"
+            )))
+        }
+    };
+    let ids = parse_id_list(id_tokens, command)?;
+    if ids.is_empty() {
+        return Err(CliError::usage(format!(
+            "{command} requires at least one file id"
+        )));
+    }
+    Ok(FlagArgs { ids, on })
+}
+
 pub const HELP_TEXT: &str = "\
 omera-cli — local CLI and MCP access to an Omera library
 
@@ -629,7 +950,20 @@ COMMANDS:
     resolve <ID|PATH>       Resolve a file id or path/name to file records
     folders                 List registered folders with file counts
     tags                    List tags with counts
+    tags create <name> [--color <hex>]
+                            Create a tag
+    tags delete <id|name>   Delete a tag (never deletes files)
+    files tag <TAG> <ID...>     Attach a tag (name or id) to files
+    files untag <TAG> <ID...>   Detach a tag from files
     albums                  List albums with counts
+    albums create <name> [--description <text>]
+    albums rename <id> <name>
+    albums delete <id>      Delete an album (never deletes files)
+    albums add <id> <ID...>     Add files to an album
+    albums remove <id> <ID...>  Remove files from an album
+    rate <ID...> <1-10|0>   Set a rating (0 clears it)
+    favorite <ID...> on|off
+    nsfw <ID...> on|off     Set the NSFW flag
     models                  List checkpoint models and installed inference models
     stats [--limit N]       Library counts and prompt insights
     libraries list          List resolvable libraries

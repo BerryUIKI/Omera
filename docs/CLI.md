@@ -1,14 +1,16 @@
-# Omera CLI and MCP (M1 read-only, M2 MCP and previews)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
 does not need to be running. M1 delivered the read-only CLI commands and shared
 storage foundation; M2 adds the stdio MCP server with granular permissions,
 library pinning, read/search tools and preview image tools (bounded thumbnails
-and numbered contact sheets). This implements the
-[CLI/MCP RFC](CLI_MCP_RFC.md) ([#501](https://github.com/BerryUIKI/Omera/issues/501)).
-Writes, jobs and file operations follow in later milestones
-([#507](https://github.com/BerryUIKI/Omera/issues/507) onward).
+and numbered contact sheets). M3 adds the metadata write commands and the
+`organize` MCP tools (tags, albums, ratings, favorites, NSFW flags). This
+implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
+([#501](https://github.com/BerryUIKI/Omera/issues/501)). Jobs, dry-run plans,
+file operations and inference follow in later milestones
+([#508](https://github.com/BerryUIKI/Omera/issues/508) onward).
 
 ## Build and run
 
@@ -74,8 +76,12 @@ pending migrations under the exclusive schema/recovery lock.
 | `show <ID...> [--raw]` | Full metadata for one or more files. Raw `parameters`/`raw` metadata are omitted unless `--raw`. |
 | `resolve <ID\|PATH>` | Resolve a file id, exact path, or path/name text to file records. |
 | `folders` | Registered folders with `root_id` and file counts. |
-| `tags` | Tags with counts. |
-| `albums` | User albums with counts. |
+| `tags [create|delete]` | List tags with counts, or `tags create <name> [--color <hex>]` / `tags delete <tag-id\|name>` (deleting a tag never deletes files). |
+| `albums [create|rename|delete|add|remove]` | List albums, or manage albums and membership (`albums add <album-id> <file-ids...>`, `albums remove ...`); deleting an album never deletes files. |
+| `files tag\|untag <TAG> <ID...>` | Attach or detach an existing tag (name or id) on files. |
+| `rate <ID...> <1-10\|0>` | Set a ten-point rating; `0` clears it to null. |
+| `favorite <ID...> on\|off` | Set or clear the favorite flag. |
+| `nsfw <ID...> on\|off` | Set or clear the NSFW flag. |
 | `models` | Checkpoint model statistics and installed inference-model directories. |
 | `stats [--limit N]` | Library counts, missing-media count and prompt insights. |
 | `libraries list` | Resolvable libraries (active/default until the M6 registry). |
@@ -115,6 +121,42 @@ omera-cli contact-sheet 42 43 44 --out sheet.png --columns 3 --max-edge 1024
   database (`preview_output_conflict`, exit 5).
 - Encoded output is byte-capped (thumbnail 2 MiB, contact sheet 6 MiB); an
   over-cap image returns `payload_too_large` before any output is written.
+
+## Metadata write commands (M3)
+
+```bash
+omera-cli tags create hero --color "#abc"
+omera-cli files tag hero 42 43 44
+omera-cli files untag hero 44
+omera-cli tags delete hero
+omera-cli albums create "Episode 1" --description "selected shots"
+omera-cli albums add 7 42 43
+omera-cli rate 42 43 8        # 1-10 sets; 0 clears
+omera-cli favorite 42 on
+omera-cli nsfw 42 off
+```
+
+- Write commands open the database with `Database::open_read_write` (existing
+  library only; never creates one) and refuse `--read-only` with `read_only`
+  (exit 5). Writes are short SQLite transactions with last-write-wins
+  semantics: they take no file-operation lock and are not blocked by long scan
+  or inference jobs. The desktop app picks up external commits through its
+  coherence monitor.
+- Every batch command accepts at most 10,000 ids per call and returns per-item
+  outcomes: `matched`, `succeeded`, `failed`, `changed` and `items` (each
+  `{ file_id, ok, error? }`). A missing file fails only its own item
+  (`file_not_found`, `file_missing` for adding a missing-flagged file to an
+  album); other items still apply. Operations are idempotent where the app's
+  storage is (re-tagging or re-adding an existing membership is a successful
+  no-op).
+- `rate` accepts 1–10, or `0` to clear the rating to null; values outside
+  0–10 return `invalid_rating` (exit 1). `rating:0` is not a query grammar
+  value and there is no unrated predicate yet.
+- Duplicate tag/album names return `already_exists` (exit 4); reserved system
+  albums cannot be renamed or deleted (`system_album_read_only`, exit 5).
+  Deleting an album or tag removes only membership rows, never files or media.
+- JSON output includes the created/renamed object (`tag`/`album`), and for
+  deletes `deleted: true` with `files_deleted: 0`.
 
 ## MCP server (M2)
 
@@ -224,6 +266,24 @@ a text content block and as `structuredContent`.
   `relative_path`, `model`, `prompt`, `label`, tile rectangle). More than 25
   ids or an over-cap edge returns a `payload_too_large` tool error.
 
+### M3 organize tools (permission `organize`)
+
+Listed and callable only when `--allow organize` is granted (or the server is
+not started with `--read-only`). They share the CLI write path and return the
+same per-item outcome shape; annotations are `readOnlyHint: false`, with
+`destructiveHint: true` only for `delete_album`.
+
+- `tag_files` (`tag`, `file_ids`) / `untag_files` (`tag`, `file_ids`) — `tag`
+  is a tag name or integer id; 1–10,000 file ids per call.
+- `create_album` (`name`, optional `description`), `rename_album` (`album_id`,
+  `name`), `delete_album` (`album_id`; never deletes files).
+- `add_files_to_album`, `remove_files_from_album` (`album_id`, `file_ids`).
+- `set_rating` (`file_ids`, `rating` 0–10; 0 clears).
+- `set_favorite` (`file_ids`, `favorite`), `set_nsfw` (`file_ids`, `nsfw`).
+
+Over 10,000 ids returns the tool error `payload_too_large`; an invalid rating
+returns `invalid_rating`; an empty id array is a protocol invalid-params error.
+
 Malformed argument types/unknown arguments return JSON-RPC invalid-params
 (`-32602`) without terminating the server. Preview caps (more than 25 contact
 sheet ids, an edge above the cap, or encoded output above its byte cap) return
@@ -246,11 +306,15 @@ Errors:
 { "schema_version": 1, "ok": false, "error": { "code": "library_not_found", "message": "…" } }
 ```
 
-Exit codes: `0` success, `1` domain error (`preview_failed`), `2` usage error /
-payload too large, `3` not found (`file_not_found`, `source_missing`), `4`
-conflict (reserved), `5` refused (`library_not_found`,
+Exit codes: `0` success, `1` domain error (`preview_failed`,
+`invalid_rating`), `2` usage error / payload too large, `3` not found
+(`file_not_found`, `tag_not_found`, `album_not_found`, `source_missing`),
+`4` conflict (`already_exists`, `operation_in_progress`, plan conflicts
+`plan_stale` / `plan_mismatch` / `plan_expired` / `plan_used`,
+`destination_exists`), `5` refused (`library_not_found`,
 `schema_upgrade_required`, `schema_too_new`, `nsfw_opt_in_required`,
-`preview_output_conflict`, `read_only`, `permission_denied`).
+`preview_output_conflict`, `read_only`, `permission_denied`,
+`system_album_read_only`, `library_not_allowed`, `model_not_installed`).
 
 Batch calls accept at most 10,000 items (`show` in M1); `search` limits are 50
 by default and 200 maximum. Over-limit requests return `payload_too_large`.
@@ -287,8 +351,8 @@ library has several roots.
 
 ## Known limitations
 
-- M2 provides read/search and preview MCP tools only; writes, jobs, plans and
-  file operations are delivered in M3–M4.
+- M3 provides metadata writes; file operations, jobs, dry-run plans, transform,
+  export and inference are delivered in M4–M5.
 - M2's Preview release still requires field acceptance against the Huayuqi
   library in Berry Workspace (find programmer-style avatars, 25-image numbered
   contact sheet, first pixel-smile draft, version compare, duplicate

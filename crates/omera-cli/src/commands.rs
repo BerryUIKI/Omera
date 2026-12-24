@@ -214,6 +214,18 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         Command::Thumbnail(args) => preview_thumbnail(global, args),
         Command::ContactSheet(args) => preview_contact_sheet(global, args),
         Command::Recover(args) => recover(global, args),
+        Command::TagsCreate(_)
+        | Command::TagsDelete(_)
+        | Command::FilesTag(_)
+        | Command::FilesUntag(_)
+        | Command::AlbumsCreate(_)
+        | Command::AlbumsRename(_)
+        | Command::AlbumsDelete(_)
+        | Command::AlbumsAdd(_)
+        | Command::AlbumsRemove(_)
+        | Command::Rate(_)
+        | Command::Favorite(_)
+        | Command::Nsfw(_) => crate::organize::execute(global, command),
         Command::Help | Command::Version | Command::Mcp(_) => {
             Err(CliError::usage("not a data command"))
         }
