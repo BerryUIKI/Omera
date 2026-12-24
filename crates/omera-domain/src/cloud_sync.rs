@@ -145,36 +145,6 @@ impl Default for CloudSyncOptions {
     }
 }
 
-#[cfg(test)]
-mod namespace_contract_tests {
-    use super::*;
-
-    #[test]
-    fn namespace_preview_matches_shared_frontend_fixture() {
-        let value: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/cloud-sync-namespace.json"
-        ))
-        .unwrap();
-        let preview: CloudSyncNamespacePreview = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(preview.manifest.version, 2);
-        assert!(preview.manifest.roots[0].legacy_ambiguous);
-        assert_eq!(serde_json::to_value(preview).unwrap(), value);
-    }
-
-    #[test]
-    fn legacy_options_deserialize_without_layout_acknowledgement() {
-        let options: CloudSyncOptions = serde_json::from_str("{}").unwrap();
-        assert_eq!(options.namespace_manifest_id, None);
-        assert_eq!(options.remote_prefix, "media/");
-        let options: CloudSyncOptions =
-            serde_json::from_str(r#"{"namespace_manifest_id":"acknowledged-manifest"}"#).unwrap();
-        assert_eq!(
-            options.namespace_manifest_id.as_deref(),
-            Some("acknowledged-manifest")
-        );
-    }
-}
-
 /// Live progress status emitted during media delta sync.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloudSyncProgress {
@@ -236,5 +206,35 @@ impl Default for CloudSyncResult {
             dry_run: false,
             errors: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod namespace_contract_tests {
+    use super::*;
+
+    #[test]
+    fn namespace_preview_matches_shared_frontend_fixture() {
+        let value: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/cloud-sync-namespace.json"
+        ))
+        .unwrap();
+        let preview: CloudSyncNamespacePreview = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(preview.manifest.version, 2);
+        assert!(preview.manifest.roots[0].legacy_ambiguous);
+        assert_eq!(serde_json::to_value(preview).unwrap(), value);
+    }
+
+    #[test]
+    fn legacy_options_deserialize_without_layout_acknowledgement() {
+        let options: CloudSyncOptions = serde_json::from_str("{}").unwrap();
+        assert_eq!(options.namespace_manifest_id, None);
+        assert_eq!(options.remote_prefix, "media/");
+        let options: CloudSyncOptions =
+            serde_json::from_str(r#"{"namespace_manifest_id":"acknowledged-manifest"}"#).unwrap();
+        assert_eq!(
+            options.namespace_manifest_id.as_deref(),
+            Some("acknowledged-manifest")
+        );
     }
 }
