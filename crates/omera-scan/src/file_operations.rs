@@ -385,9 +385,33 @@ pub fn execute(
         db_path.parent(),
     )
     .map_err(|error| error.to_string())?;
+    execute_inner(&db, db_path, paths, destination, operation)
+}
+
+/// Execute a file operation against an already-open database while the caller
+/// holds the exclusive file-operation lock and has reconciled the journal.
+pub fn execute_with_database(
+    db: &Database,
+    paths: &[String],
+    destination: Option<i64>,
+    operation: Operation,
+) -> Result<FileOperationReport, String> {
+    let db_path = db
+        .path()
+        .ok_or_else(|| "file operations require a file-backed database".to_string())?;
+    execute_inner(db, db_path, paths, destination, operation)
+}
+
+fn execute_inner(
+    db: &Database,
+    db_path: &Path,
+    paths: &[String],
+    destination: Option<i64>,
+    operation: Operation,
+) -> Result<FileOperationReport, String> {
     let all_folders = db.list_folders().map_err(|e| e.to_string())?;
     let target = validate_destination(&all_folders, destination)?;
-    let operation_plan = plan_with_folders(&db, &all_folders, target.as_ref(), paths, operation)?;
+    let operation_plan = plan_with_folders(db, &all_folders, target.as_ref(), paths, operation)?;
 
     let journal_path = db_path.with_extension("file-operations.jsonl");
     let mut journal = fs::OpenOptions::new()
@@ -456,7 +480,7 @@ pub fn execute(
                 let expected = destination_side.as_ref().unwrap_or(&source_side);
                 journal_row = Some(
                     operation_journal::record_planned(
-                        &db,
+                        db,
                         journal_operation,
                         None,
                         &source_side,
@@ -477,7 +501,7 @@ pub fn execute(
                 let expected = destination_side.as_ref().unwrap_or(&fallback_side);
                 journal_row = Some(
                     operation_journal::record_planned(
-                        &db,
+                        db,
                         journal_operation,
                         None,
                         &fallback_side,
@@ -534,8 +558,8 @@ pub fn execute(
                 }
             }
             if let Some(journal_id) = journal_row {
-                operation_journal::mark_applied(&db, journal_id)
-                    .and_then(|_| operation_journal::mark_verified(&db, journal_id))
+                operation_journal::mark_applied(db, journal_id)
+                    .and_then(|_| operation_journal::mark_verified(db, journal_id))
                     .map_err(|error| error.to_string())?;
             }
             writeln!(
@@ -556,7 +580,7 @@ pub fn execute(
             }),
             Err(error) => {
                 if let Some(journal_id) = journal_row {
-                    let _ = operation_journal::mark_failed(&db, journal_id);
+                    let _ = operation_journal::mark_failed(db, journal_id);
                 }
                 outcomes.push(FileOperationItemOutcome {
                     path: item.path.clone(),
@@ -576,6 +600,149 @@ pub fn execute(
         outcomes,
         failed.then(|| journal_path.display().to_string()),
     ))
+}
+
+/// Per-candidate outcome of a stack draft cull.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackCullItemOutcome {
+    pub file_id: i64,
+    pub path: String,
+    pub ok: bool,
+    pub reason: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Aggregate report of a stack draft cull.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackCullReport {
+    pub stack_id: String,
+    pub min_rating: u8,
+    pub matched: usize,
+    pub succeeded_count: usize,
+    pub failed_count: usize,
+    pub items: Vec<StackCullItemOutcome>,
+}
+
+/// Remove the drafts of a stack below `min_rating`, never selecting the hero
+/// or files at/above the threshold. The caller must hold the exclusive
+/// file-operation lock and have reconciled the journal; the desktop command
+/// and the CLI share this core so the safety rules and journaling cannot drift.
+pub fn execute_stack_cull_locked(
+    db: &Database,
+    stack_id: &str,
+    min_rating: u8,
+) -> Result<StackCullReport, String> {
+    let candidate_ids = db
+        .get_stack_cull_candidate_ids(stack_id, min_rating)
+        .map_err(|e| e.to_string())?;
+    let mut candidates = Vec::new();
+    for id in candidate_ids {
+        if let Some(file) = db.get_file_by_id(id).map_err(|e| e.to_string())? {
+            candidates.push((id, file.path));
+        }
+    }
+    let paths: Vec<String> = candidates.iter().map(|(_, path)| path.clone()).collect();
+    let plan = plan_with_database(db, &paths, None, Operation::Trash)?;
+    let plan_for_path = |path: &str| plan.items.iter().find(|item| item.path == path);
+
+    let mut items = Vec::with_capacity(candidates.len());
+    let mut succeeded = 0usize;
+    for (id, path) in candidates {
+        let Some(item) = plan_for_path(&path) else {
+            items.push(StackCullItemOutcome {
+                file_id: id,
+                path,
+                ok: false,
+                reason: Some("plan_missing".into()),
+                error: Some("cull candidate missing from trash plan".into()),
+            });
+            continue;
+        };
+        if !item.allowed {
+            let reason = item.reason.clone();
+            let error = block_error_message(
+                Operation::Trash,
+                &path,
+                reason.as_deref().unwrap_or("unavailable"),
+            );
+            items.push(StackCullItemOutcome {
+                file_id: id,
+                path,
+                ok: false,
+                reason,
+                error: Some(error),
+            });
+            continue;
+        }
+        // Collect only the planned files: owned sidecars are verified against
+        // sibling media and content, and read-only linked sources stay blocked.
+        let to_delete: Vec<PathBuf> = item
+            .affected_files
+            .iter()
+            .map(PathBuf::from)
+            .filter(|path| path.exists())
+            .collect();
+        let journal_side = JournalSide::observe(Path::new(&path)).unwrap_or(JournalSide {
+            path: path.clone(),
+            size_bytes: None,
+            modified_at: None,
+            sha256: None,
+        });
+        let mut journal = omera_storage::operation_journal::JournalHandle::plan_removal(
+            db,
+            "cull",
+            None,
+            &journal_side,
+        )
+        .map_err(|error| error.to_string())?;
+        // If files exist on disk, OS trash must succeed before removing the DB row.
+        if !to_delete.is_empty() {
+            if let Err(error) = trash::delete_all(&to_delete) {
+                journal.failed();
+                items.push(StackCullItemOutcome {
+                    file_id: id,
+                    path,
+                    ok: false,
+                    reason: Some("trash_failed".into()),
+                    error: Some(error.to_string()),
+                });
+                continue;
+            }
+        }
+        journal.applied();
+
+        // Only remove the database row after confirmed filesystem success (or
+        // if the file was already missing).
+        if let Err(error) = db.delete_file_by_id(id) {
+            journal.failed();
+            items.push(StackCullItemOutcome {
+                file_id: id,
+                path,
+                ok: false,
+                reason: Some("database_delete_failed".into()),
+                error: Some(error.to_string()),
+            });
+            continue;
+        }
+        journal.verified();
+        succeeded += 1;
+        items.push(StackCullItemOutcome {
+            file_id: id,
+            path,
+            ok: true,
+            reason: None,
+            error: None,
+        });
+    }
+    let matched = items.len();
+    Ok(StackCullReport {
+        stack_id: stack_id.to_string(),
+        min_rating,
+        matched,
+        succeeded_count: succeeded,
+        failed_count: matched - succeeded,
+        items,
+    })
 }
 
 fn operation_name(operation: Operation) -> &'static str {

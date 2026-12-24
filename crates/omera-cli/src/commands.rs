@@ -231,6 +231,12 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         | Command::JobsCancel(_)
         | Command::JobsResume(_)
         | Command::JobWorker(_) => crate::jobs::execute(global, command),
+        Command::FoldersAdd(_)
+        | Command::Scan(_)
+        | Command::Import(_)
+        | Command::Move(_)
+        | Command::Trash(_)
+        | Command::Cull(_) => crate::file_ops::execute(global, command),
         Command::Help | Command::Version | Command::Mcp(_) => {
             Err(CliError::usage("not a data command"))
         }

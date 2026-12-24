@@ -1,6 +1,7 @@
 //! CLI error model mapped to stable codes and exit statuses.
 
 use omera_storage::locks::{LockClass, LockError};
+use omera_storage::mutation::MutationError;
 use omera_storage::DatabaseError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +86,22 @@ impl From<LockError> for CliError {
                 )
             }
             LockError::Io(message) => Self::domain("lock_error", message),
+        }
+    }
+}
+
+impl From<MutationError> for CliError {
+    fn from(error: MutationError) -> Self {
+        match error {
+            MutationError::Lock(lock) => lock.into(),
+            MutationError::RecoveryPending(reason) => Self::refused("recovery_pending", reason),
+            MutationError::Unresolved { count } => Self::refused(
+                "recovery_pending",
+                format!(
+                    "{count} interrupted operation item(s) are unresolved; run `omera-cli recover` before mutating files"
+                ),
+            ),
+            MutationError::Database(error) => error.into(),
         }
     }
 }

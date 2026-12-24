@@ -10,15 +10,16 @@ use std::path::PathBuf;
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
-use omera_domain::{FileSortField, ImageFile, PageCursor, SortDirection};
+use omera_domain::{FileSortField, ImageFile, PageCursor, SortDirection, TransformSpec};
 use omera_storage::jobs::{self as storage_jobs, JobRecord};
 use omera_storage::{Database, DatabaseError};
 use serde_json::{json, Map, Value};
 
 use crate::args::{
-    AlbumCreateArgs, AlbumDeleteArgs, AlbumFilesArgs, AlbumRenameArgs, Command, FlagArgs,
-    GlobalOptions, JobsListArgs, JobsStatusArgs, McpArgs, RateArgs, ResolveArgs, SearchArgs,
-    ShowArgs, StatsArgs, TagFilesArgs, DEFAULT_LIMIT, MAX_ITEMS_PER_CALL, MAX_LIMIT,
+    AddFolderArgs, AlbumCreateArgs, AlbumDeleteArgs, AlbumFilesArgs, AlbumRenameArgs, Command,
+    CullArgs, FlagArgs, GlobalOptions, ImportArgs, JobsListArgs, JobsStatusArgs, McpArgs, MoveArgs,
+    RateArgs, ResolveArgs, SearchArgs, ShowArgs, StatsArgs, TagFilesArgs, TrashArgs, DEFAULT_LIMIT,
+    MAX_ITEMS_PER_CALL, MAX_LIMIT,
 };
 use crate::commands;
 use crate::error::CliError;
@@ -625,6 +626,46 @@ impl ToolArgs {
         Ok(ids)
     }
 
+    fn required_batch_strings(&self, key: &str) -> Result<Vec<String>, ToolError> {
+        let Some(value) = self.raw.get(key) else {
+            return Err(ToolError::InvalidParams(format!(
+                "missing required argument '{key}'"
+            )));
+        };
+        let Value::Array(values) = value else {
+            return Err(ToolError::InvalidParams(format!(
+                "'{key}' must be an array of strings"
+            )));
+        };
+        if values.is_empty() {
+            return Err(ToolError::InvalidParams(format!(
+                "'{key}' must contain at least 1 item"
+            )));
+        }
+        if values.len() > MAX_ITEMS_PER_CALL {
+            return Err(ToolError::Domain(CliError::payload_too_large(format!(
+                "'{key}' accepts at most {MAX_ITEMS_PER_CALL} items per call"
+            ))));
+        }
+        let mut strings = Vec::with_capacity(values.len());
+        for value in values {
+            match value {
+                Value::String(text) if !text.is_empty() => strings.push(text.clone()),
+                Value::String(_) => {
+                    return Err(ToolError::InvalidParams(format!(
+                        "'{key}' must not contain empty strings"
+                    )))
+                }
+                _ => {
+                    return Err(ToolError::InvalidParams(format!(
+                        "'{key}' must contain only strings"
+                    )))
+                }
+            }
+        }
+        Ok(strings)
+    }
+
     /// A tag selector: string name, or a JSON integer id.
     fn required_tag(&self, key: &str) -> Result<String, ToolError> {
         match self.raw.get(key) {
@@ -1102,6 +1143,372 @@ fn schema_resume_job() -> Value {
         }),
     );
     object_schema(properties, &["job_id"])
+}
+
+fn schema_add_folder() -> Value {
+    let mut properties = Map::new();
+    properties.insert("path".into(), string_property("Folder path to register."));
+    properties.insert(
+        "mode".into(),
+        json!({
+            "type": "string",
+            "enum": ["link", "managed", "pipeline"],
+            "default": "link",
+            "description": "Folder mode: linked read-only, managed vault or pipeline.",
+        }),
+    );
+    properties.insert(
+        "source_path".into(),
+        string_property("Optional pipeline source path."),
+    );
+    properties.insert(
+        "ingest_action".into(),
+        json!({
+            "type": "string",
+            "enum": ["copy", "move"],
+            "description": "Optional pipeline ingest action.",
+        }),
+    );
+    properties.insert(
+        "grace_period_hours".into(),
+        json!({
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional pipeline cleanup grace period in hours.",
+        }),
+    );
+    properties.insert(
+        "auto_harvest".into(),
+        boolean_property("Whether the pipeline folder auto-harvests (default true)."),
+    );
+    object_schema(properties, &["path"])
+}
+
+fn schema_scan_folder() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "folder_id".into(),
+        integer_property("Folder id to scan; omit to scan every registered folder."),
+    );
+    properties.insert(
+        "wait_seconds".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": cli_jobs::MAX_JOB_WAIT_SECONDS,
+            "description": "Optional bounded inline wait; omit to return a detached job handle immediately.",
+        }),
+    );
+    object_schema(properties, &[])
+}
+
+fn add_plan_properties(properties: &mut Map<String, Value>) {
+    properties.insert(
+        "dry_run".into(),
+        json!({
+            "type": "boolean",
+            "default": true,
+            "description": "Default true: resolve the target set and return a persisted plan without changing files or metadata. Pass false together with plan_id to execute.",
+        }),
+    );
+    properties.insert(
+        "plan_id".into(),
+        string_property(
+            "Plan id from a previous dry run; executes the operation after re-validating every bound attribute and target state.",
+        ),
+    );
+}
+
+fn schema_import_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "paths".into(),
+        json!({
+            "type": "array",
+            "description": "External source file paths to import (1 to 10000 per call).",
+            "items": { "type": "string" },
+        }),
+    );
+    properties.insert(
+        "folder_id".into(),
+        integer_property("Destination managed vault folder id."),
+    );
+    properties.insert(
+        "move".into(),
+        boolean_property(
+            "Move-import: publish the managed copy, then send the source to the OS trash. Requires the move permission in addition to ingest.",
+        ),
+    );
+    properties.insert(
+        "transform_spec".into(),
+        json!({
+            "type": "object",
+            "description": "Optional TransformSpec applied while publishing the managed copy.",
+        }),
+    );
+    add_plan_properties(&mut properties);
+    object_schema(properties, &["paths", "folder_id"])
+}
+
+fn schema_move_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids to move (1 to 10000 per call)."),
+    );
+    properties.insert(
+        "destination_folder_id".into(),
+        integer_property("Destination folder id (cannot be an external linked folder)."),
+    );
+    add_plan_properties(&mut properties);
+    object_schema(properties, &["file_ids", "destination_folder_id"])
+}
+
+fn schema_trash_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids to send to the OS trash (1 to 10000 per call)."),
+    );
+    add_plan_properties(&mut properties);
+    object_schema(properties, &["file_ids"])
+}
+
+fn schema_cull_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "stack_id".into(),
+        string_property("Stack id whose drafts below min_rating are culled."),
+    );
+    properties.insert(
+        "min_rating".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Files at or above this rating are kept; the hero (stack_order 0) is never selected.",
+        }),
+    );
+    add_plan_properties(&mut properties);
+    object_schema(properties, &["stack_id", "min_rating"])
+}
+
+fn parse_mcp_plan_arguments(args: &ToolArgs) -> Result<(bool, Option<String>), ToolError> {
+    let dry_run = args.optional_bool("dry_run")?;
+    let plan_id = args.optional_string("plan_id")?;
+    let plan_id = match plan_id {
+        Some(id) if id.trim().is_empty() => {
+            return Err(ToolError::Domain(CliError::usage(
+                "'plan_id' must not be empty",
+            )))
+        }
+        some => some,
+    };
+    if plan_id.is_some() && dry_run == Some(true) {
+        return Err(ToolError::Domain(CliError::usage(
+            "'plan_id' and 'dry_run: true' cannot be combined",
+        )));
+    }
+    if plan_id.is_none() && dry_run == Some(false) {
+        return Err(ToolError::Domain(CliError::usage(
+            "'dry_run: false' requires the 'plan_id' returned by a previous dry run",
+        )));
+    }
+    Ok((dry_run == Some(true), plan_id))
+}
+
+fn conditional_import_permissions(args: &ToolArgs) -> Result<Vec<Permission>, ToolError> {
+    if args.optional_bool("move")?.unwrap_or(false) {
+        Ok(vec![Permission::Ingest, Permission::Move])
+    } else {
+        Ok(vec![Permission::Ingest])
+    }
+}
+
+fn tool_add_folder(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[
+        "path",
+        "mode",
+        "source_path",
+        "ingest_action",
+        "grace_period_hours",
+        "auto_harvest",
+    ])?;
+    let path = args.required_string("path")?;
+    if path.trim().is_empty() {
+        return Err(ToolError::InvalidParams(
+            "'path' must not be empty".to_string(),
+        ));
+    }
+    let mode = args
+        .optional_string("mode")?
+        .unwrap_or_else(|| "link".to_string())
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(mode.as_str(), "link" | "managed" | "pipeline") {
+        return Err(ToolError::InvalidParams(
+            "'mode' expects link, managed or pipeline".to_string(),
+        ));
+    }
+    let source_path = args.optional_string("source_path")?;
+    let ingest_action = match args.optional_string("ingest_action")? {
+        None => None,
+        Some(action) => {
+            let action = action.trim().to_ascii_lowercase();
+            if !matches!(action.as_str(), "copy" | "move") {
+                return Err(ToolError::InvalidParams(
+                    "'ingest_action' expects copy or move".to_string(),
+                ));
+            }
+            Some(action)
+        }
+    };
+    let grace_period_hours = match args.optional_i64("grace_period_hours")? {
+        None => None,
+        Some(value) if (0..=i32::MAX as i64).contains(&value) => Some(value as i32),
+        Some(_) => {
+            return Err(ToolError::InvalidParams(
+                "'grace_period_hours' must be a non-negative 32-bit integer".to_string(),
+            ))
+        }
+    };
+    let auto_harvest = args.optional_bool("auto_harvest")?.unwrap_or(true);
+    commands::execute(
+        &state.global,
+        &Command::FoldersAdd(AddFolderArgs {
+            path,
+            mode,
+            source: source_path,
+            ingest_action,
+            grace_period_hours,
+            auto_harvest,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_scan_folder(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["folder_id", "wait_seconds"])?;
+    let folder_id = args.optional_i64("folder_id")?;
+    let wait_seconds = args
+        .optional_usize("wait_seconds")?
+        .map(|value| value as u64);
+    if let Some(timeout) = wait_seconds {
+        if timeout == 0 || timeout > cli_jobs::MAX_JOB_WAIT_SECONDS {
+            return Err(ToolError::Domain(CliError::usage(format!(
+                "'wait_seconds' must be between 1 and {}",
+                cli_jobs::MAX_JOB_WAIT_SECONDS
+            ))));
+        }
+    }
+    let folder_ids = {
+        let db = state.open_pinned_db()?;
+        cli_jobs::resolve_scan_folders(&db, folder_id)?
+    };
+    cli_jobs::submit_job_and_wait(
+        &state.global,
+        "scan",
+        json!({ "folder_ids": folder_ids }),
+        wait_seconds,
+    )
+    .map_err(Into::into)
+}
+
+fn tool_import_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[
+        "paths",
+        "folder_id",
+        "move",
+        "transform_spec",
+        "dry_run",
+        "plan_id",
+    ])?;
+    let paths = args.required_batch_strings("paths")?;
+    let folder_id = args.required_i64("folder_id")?;
+    let move_files = args.optional_bool("move")?.unwrap_or(false);
+    let transform_spec = match args.raw.get("transform_spec") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            serde_json::from_value::<TransformSpec>(value.clone()).map_err(|error| {
+                ToolError::InvalidParams(format!(
+                    "'transform_spec' must be a TransformSpec object: {error}"
+                ))
+            })?,
+        ),
+    };
+    let (dry_run, plan_id) = parse_mcp_plan_arguments(args)?;
+    commands::execute(
+        &state.global,
+        &Command::Import(ImportArgs {
+            paths,
+            folder_id,
+            move_files,
+            transform_spec,
+            dry_run,
+            plan_id,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_move_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_ids", "destination_folder_id", "dry_run", "plan_id"])?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let to = args.required_i64("destination_folder_id")?;
+    let (dry_run, plan_id) = parse_mcp_plan_arguments(args)?;
+    commands::execute(
+        &state.global,
+        &Command::Move(MoveArgs {
+            ids,
+            to,
+            dry_run,
+            plan_id,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_trash_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_ids", "dry_run", "plan_id"])?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let (dry_run, plan_id) = parse_mcp_plan_arguments(args)?;
+    commands::execute(
+        &state.global,
+        &Command::Trash(TrashArgs {
+            ids,
+            dry_run,
+            plan_id,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_cull_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["stack_id", "min_rating", "dry_run", "plan_id"])?;
+    let stack_id = args.required_string("stack_id")?;
+    if stack_id.trim().is_empty() {
+        return Err(ToolError::InvalidParams(
+            "'stack_id' must not be empty".to_string(),
+        ));
+    }
+    let min_rating = args.required_i64("min_rating")?;
+    if !(1..=10).contains(&min_rating) {
+        return Err(ToolError::Domain(CliError::domain(
+            "invalid_rating",
+            format!("min_rating must be between 1 and 10, got {min_rating}"),
+        )));
+    }
+    let (dry_run, plan_id) = parse_mcp_plan_arguments(args)?;
+    commands::execute(
+        &state.global,
+        &Command::Cull(CullArgs {
+            stack_id,
+            min_rating: min_rating as u8,
+            dry_run,
+            plan_id,
+        }),
+    )
+    .map_err(Into::into)
 }
 
 fn ensure_job_authority(state: &ServerState, job: &JobRecord) -> Result<(), ToolError> {
@@ -2218,6 +2625,66 @@ static TOOLS: &[ToolSpec] = &[
         destructive: false,
         input_schema: schema_resume_job,
         handler: ToolHandler::Json(tool_resume_job),
+    },
+    ToolSpec {
+        name: "add_folder",
+        description: "Register a folder using the app's validation rules: link (read-only), managed vault or pipeline. Rejects missing paths, non-directories and duplicates.",
+        base_permissions: &[Permission::Ingest],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_add_folder,
+        handler: ToolHandler::Json(tool_add_folder),
+    },
+    ToolSpec {
+        name: "scan_folder",
+        description: "Queue a reconciliation scan for one folder or all folders. Returns a detached job handle by default; optional wait_seconds waits inline for up to 300 seconds.",
+        base_permissions: &[Permission::Ingest],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_scan_folder,
+        handler: ToolHandler::Json(tool_scan_folder),
+    },
+    ToolSpec {
+        name: "import_files",
+        description: "Import external files into a managed vault folder using the app's publication rules. Move-import additionally requires the move permission. Dry-run by default; returns a plan that must be executed with dry_run=false and plan_id.",
+        base_permissions: &[Permission::Ingest],
+        conditional_permissions: Some(conditional_import_permissions),
+        read_only: false,
+        destructive: true,
+        input_schema: schema_import_files,
+        handler: ToolHandler::Json(tool_import_files),
+    },
+    ToolSpec {
+        name: "move_files",
+        description: "Move up to 10000 files to another folder with linked-folder and shared-sidecar protection. Dry-run by default; returns a plan that must be executed with dry_run=false and plan_id.",
+        base_permissions: &[Permission::Move],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: true,
+        input_schema: schema_move_files,
+        handler: ToolHandler::Json(tool_move_files),
+    },
+    ToolSpec {
+        name: "trash_files",
+        description: "Send up to 10000 files to the OS trash (never a permanent delete) with linked-folder and shared-sidecar protection. Dry-run by default; returns a plan that must be executed with dry_run=false and plan_id.",
+        base_permissions: &[Permission::Trash],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: true,
+        input_schema: schema_trash_files,
+        handler: ToolHandler::Json(tool_trash_files),
+    },
+    ToolSpec {
+        name: "cull_files",
+        description: "Trash stack draft candidates below min_rating, mirroring cull_stack_drafts: the hero and files at/above the threshold are never selected. This is not a gallery-wide rating cull. Dry-run by default; returns a plan that must be executed with dry_run=false and plan_id.",
+        base_permissions: &[Permission::Trash],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: true,
+        input_schema: schema_cull_files,
+        handler: ToolHandler::Json(tool_cull_files),
     },
 ];
 

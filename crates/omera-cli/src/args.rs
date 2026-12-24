@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use omera_domain::{FileSortField, PageCursor, SortDirection};
+use omera_domain::{FileSortField, PageCursor, SortDirection, TransformSpec};
 
 use crate::error::CliError;
 use crate::permissions::{parse_allow_values, Permission};
@@ -67,6 +67,63 @@ pub enum Command {
     JobsResume(JobsResumeArgs),
     /// Hidden detached-worker entry point (`__job-worker <id>`).
     JobWorker(JobWorkerArgs),
+    FoldersAdd(AddFolderArgs),
+    Scan(ScanArgs),
+    Import(ImportArgs),
+    Move(MoveArgs),
+    Trash(TrashArgs),
+    Cull(CullArgs),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddFolderArgs {
+    pub path: String,
+    /// `link`, `managed` or `pipeline`.
+    pub mode: String,
+    pub source: Option<String>,
+    pub ingest_action: Option<String>,
+    pub grace_period_hours: Option<i32>,
+    pub auto_harvest: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanArgs {
+    pub folder_id: Option<i64>,
+    pub wait: bool,
+    pub detach: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportArgs {
+    pub paths: Vec<String>,
+    pub folder_id: i64,
+    pub move_files: bool,
+    pub transform_spec: Option<TransformSpec>,
+    pub dry_run: bool,
+    pub plan_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveArgs {
+    pub ids: Vec<i64>,
+    pub to: i64,
+    pub dry_run: bool,
+    pub plan_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashArgs {
+    pub ids: Vec<i64>,
+    pub dry_run: bool,
+    pub plan_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CullArgs {
+    pub stack_id: String,
+    pub min_rating: u8,
+    pub dry_run: bool,
+    pub plan_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,8 +296,17 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
             }
             "--library" => global.library = Some(value_after(args, &mut index, "--library")?),
             "--wait" => {
-                let value = value_after(args, &mut index, "--wait")?;
-                global.wait_seconds = Some(parse_wait_seconds(&value)?);
+                // `--wait <seconds>` is a global lock-wait bound; a bare
+                // `--wait` (for example on `scan`) is left for the subcommand.
+                let has_numeric_value = args
+                    .get(index + 1)
+                    .is_some_and(|value| value.parse::<u64>().is_ok());
+                if has_numeric_value {
+                    let value = value_after(args, &mut index, "--wait")?;
+                    global.wait_seconds = Some(parse_wait_seconds(&value)?);
+                } else {
+                    rest.push("--wait".to_string());
+                }
             }
             other if other.starts_with("--wait=") => {
                 global.wait_seconds = Some(parse_wait_seconds(&other["--wait=".len()..])?);
@@ -286,10 +352,12 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
         "search" => Command::Search(parse_search(command_args)?),
         "show" => Command::Show(parse_show(command_args)?),
         "resolve" => Command::Resolve(parse_resolve(command_args)?),
-        "folders" => {
-            expect_no_args("folders", command_args)?;
-            Command::Folders
-        }
+        "folders" => parse_folders(command_args)?,
+        "scan" => Command::Scan(parse_scan(command_args)?),
+        "import" => Command::Import(parse_import(command_args)?),
+        "move" => Command::Move(parse_move(command_args)?),
+        "trash" => Command::Trash(parse_trash(command_args)?),
+        "cull" => Command::Cull(parse_cull(command_args)?),
         "tags" => {
             if command_args.is_empty() {
                 Command::Tags
@@ -976,6 +1044,457 @@ fn parse_flag(args: &[String], command: &str) -> Result<FlagArgs, CliError> {
     Ok(FlagArgs { ids, on })
 }
 
+fn parse_folders(args: &[String]) -> Result<Command, CliError> {
+    match args.first().map(String::as_str) {
+        None => Ok(Command::Folders),
+        Some("add") => Ok(Command::FoldersAdd(parse_folder_add(&args[1..])?)),
+        Some(other) => Err(CliError::usage(format!(
+            "unknown folders subcommand '{other}'; usage: omera-cli folders [add <path> [--mode link|managed|pipeline] [--source <path>] [--ingest-action copy|move] [--grace-hours N] [--auto-harvest on|off]]"
+        ))),
+    }
+}
+
+fn parse_folder_mode(value: &str) -> Result<String, CliError> {
+    let mode = value.trim().to_ascii_lowercase();
+    match mode.as_str() {
+        "link" | "managed" | "pipeline" => Ok(mode),
+        _ => Err(CliError::usage(format!(
+            "--mode expects link, managed or pipeline, got '{value}'"
+        ))),
+    }
+}
+
+fn parse_ingest_action(value: &str) -> Result<String, CliError> {
+    let action = value.trim().to_ascii_lowercase();
+    match action.as_str() {
+        "copy" | "move" => Ok(action),
+        _ => Err(CliError::usage(format!(
+            "--ingest-action expects copy or move, got '{value}'"
+        ))),
+    }
+}
+
+fn parse_on_off(value: &str, flag: &str) -> Result<bool, CliError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "on" | "true" | "yes" | "1" => Ok(true),
+        "off" | "false" | "no" | "0" => Ok(false),
+        _ => Err(CliError::usage(format!(
+            "{flag} expects on or off, got '{value}'"
+        ))),
+    }
+}
+
+fn parse_folder_add(args: &[String]) -> Result<AddFolderArgs, CliError> {
+    let mut path = None;
+    let mut mode = "link".to_string();
+    let mut source = None;
+    let mut ingest_action = None;
+    let mut grace_period_hours = None;
+    let mut auto_harvest = true;
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "--mode" => mode = parse_folder_mode(take_value(args, &mut index, "--mode")?)?,
+            "--source" => source = Some(take_value(args, &mut index, "--source")?.to_string()),
+            "--ingest-action" => {
+                ingest_action = Some(parse_ingest_action(take_value(
+                    args,
+                    &mut index,
+                    "--ingest-action",
+                )?)?)
+            }
+            "--grace-hours" => {
+                let raw = take_value(args, &mut index, "--grace-hours")?;
+                let parsed = raw.parse::<i32>().map_err(|_| {
+                    CliError::usage(format!(
+                        "--grace-hours expects a non-negative integer, got '{raw}'"
+                    ))
+                })?;
+                if parsed < 0 {
+                    return Err(CliError::usage("--grace-hours must not be negative"));
+                }
+                grace_period_hours = Some(parsed);
+            }
+            "--auto-harvest" => {
+                auto_harvest = parse_on_off(
+                    take_value(args, &mut index, "--auto-harvest")?,
+                    "--auto-harvest",
+                )?
+            }
+            "--no-auto-harvest" => auto_harvest = false,
+            other if other.starts_with("--mode=") => mode = parse_folder_mode(&other[7..])?,
+            other if other.starts_with("--source=") => {
+                source = Some(other["--source=".len()..].to_string())
+            }
+            other if other.starts_with("--ingest-action=") => {
+                ingest_action = Some(parse_ingest_action(&other["--ingest-action=".len()..])?)
+            }
+            other if other.starts_with("--grace-hours=") => {
+                let raw = &other["--grace-hours=".len()..];
+                let parsed = raw.parse::<i32>().map_err(|_| {
+                    CliError::usage(format!(
+                        "--grace-hours expects a non-negative integer, got '{raw}'"
+                    ))
+                })?;
+                if parsed < 0 {
+                    return Err(CliError::usage("--grace-hours must not be negative"));
+                }
+                grace_period_hours = Some(parsed);
+            }
+            other if other.starts_with("--auto-harvest=") => {
+                auto_harvest = parse_on_off(&other["--auto-harvest=".len()..], "--auto-harvest")?
+            }
+            other if other.starts_with("--") => {
+                return Err(CliError::usage(format!(
+                    "unknown option '{other}' for folders add"
+                )))
+            }
+            other => {
+                if path.is_some() {
+                    return Err(CliError::usage("folders add accepts exactly one path"));
+                }
+                path = Some(other.to_string());
+            }
+        }
+        index += 1;
+    }
+
+    let path = path.ok_or_else(|| {
+        CliError::usage(
+            "usage: omera-cli folders add <path> [--mode link|managed|pipeline] [--source <path>] [--ingest-action copy|move] [--grace-hours N] [--auto-harvest on|off]",
+        )
+    })?;
+    if path.trim().is_empty() {
+        return Err(CliError::usage("folders add requires a non-empty path"));
+    }
+    Ok(AddFolderArgs {
+        path,
+        mode,
+        source,
+        ingest_action,
+        grace_period_hours,
+        auto_harvest,
+    })
+}
+
+fn parse_scan(args: &[String]) -> Result<ScanArgs, CliError> {
+    let mut folder_id = None;
+    let mut wait = false;
+    let mut detach = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "--folder" => folder_id = Some(parse_id(take_value(args, &mut index, arg)?, arg)?),
+            other if other.starts_with("--folder=") => {
+                folder_id = Some(parse_id(&other["--folder=".len()..], "--folder")?)
+            }
+            "--wait" => wait = true,
+            "--detach" => detach = true,
+            other if other.starts_with("--") => {
+                return Err(CliError::usage(format!(
+                    "unknown option '{other}' for scan"
+                )))
+            }
+            other => {
+                return Err(CliError::usage(format!(
+                    "scan accepts no positional arguments, got '{other}'"
+                )))
+            }
+        }
+        index += 1;
+    }
+    if wait && detach {
+        return Err(CliError::usage("--wait and --detach cannot be combined"));
+    }
+    Ok(ScanArgs {
+        folder_id,
+        wait,
+        detach,
+    })
+}
+
+fn parse_plan_arguments(
+    dry_run: bool,
+    plan_id: Option<String>,
+    command: &str,
+) -> Result<Option<String>, CliError> {
+    let plan_id = match plan_id {
+        Some(id) if id.trim().is_empty() => {
+            return Err(CliError::usage(format!(
+                "{command}: --plan requires a non-empty plan id"
+            )))
+        }
+        Some(id) => Some(id),
+        None => None,
+    };
+    if dry_run && plan_id.is_some() {
+        return Err(CliError::usage(format!(
+            "{command}: --dry-run and --plan cannot be combined"
+        )));
+    }
+    Ok(plan_id)
+}
+
+fn parse_transform_spec(raw: &str) -> Result<TransformSpec, CliError> {
+    serde_json::from_str::<TransformSpec>(raw).map_err(|error| {
+        CliError::usage(format!(
+            "--transform-spec expects a JSON TransformSpec object: {error}"
+        ))
+    })
+}
+
+fn parse_import(args: &[String]) -> Result<ImportArgs, CliError> {
+    let mut paths = Vec::new();
+    let mut folder_id = None;
+    let mut copy = false;
+    let mut move_files = false;
+    let mut transform_spec = None;
+    let mut dry_run = false;
+    let mut plan_id = None;
+    let mut positional_only = false;
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if positional_only {
+            paths.push(arg.to_string());
+        } else {
+            match arg {
+                "--" => positional_only = true,
+                "--folder" => folder_id = Some(parse_id(take_value(args, &mut index, arg)?, arg)?),
+                "--copy" => copy = true,
+                "--move" => move_files = true,
+                "--transform-spec" => {
+                    transform_spec = Some(parse_transform_spec(take_value(
+                        args,
+                        &mut index,
+                        "--transform-spec",
+                    )?)?)
+                }
+                "--dry-run" => dry_run = true,
+                "--plan" => plan_id = Some(take_value(args, &mut index, "--plan")?.to_string()),
+                other if other.starts_with("--folder=") => {
+                    folder_id = Some(parse_id(&other["--folder=".len()..], "--folder")?)
+                }
+                other if other.starts_with("--transform-spec=") => {
+                    transform_spec =
+                        Some(parse_transform_spec(&other["--transform-spec=".len()..])?)
+                }
+                other if other.starts_with("--plan=") => {
+                    plan_id = Some(other["--plan=".len()..].to_string())
+                }
+                other if other.starts_with("--") => {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{other}' for import"
+                    )))
+                }
+                other => paths.push(other.to_string()),
+            }
+        }
+        index += 1;
+    }
+
+    if copy && move_files {
+        return Err(CliError::usage("--copy and --move cannot be combined"));
+    }
+    if paths.is_empty() {
+        return Err(CliError::usage(
+            "usage: omera-cli import <paths...> --folder <id> [--copy|--move] [--transform-spec <json>] [--dry-run | --plan <id>]",
+        ));
+    }
+    if paths.len() > MAX_ITEMS_PER_CALL {
+        return Err(CliError::payload_too_large(format!(
+            "import accepts at most {MAX_ITEMS_PER_CALL} paths per call"
+        )));
+    }
+    let folder_id = folder_id.ok_or_else(|| CliError::usage("import requires --folder <id>"))?;
+    let plan_id = parse_plan_arguments(dry_run, plan_id, "import")?;
+    Ok(ImportArgs {
+        paths,
+        folder_id,
+        move_files,
+        transform_spec,
+        dry_run,
+        plan_id,
+    })
+}
+
+fn parse_move(args: &[String]) -> Result<MoveArgs, CliError> {
+    let mut ids = Vec::new();
+    let mut to = None;
+    let mut dry_run = false;
+    let mut plan_id = None;
+    let mut positional_only = false;
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if positional_only {
+            ids.push(parse_id(arg, "move")?);
+        } else {
+            match arg {
+                "--" => positional_only = true,
+                "--to" => to = Some(parse_id(take_value(args, &mut index, arg)?, arg)?),
+                "--dry-run" => dry_run = true,
+                "--plan" => plan_id = Some(take_value(args, &mut index, "--plan")?.to_string()),
+                other if other.starts_with("--to=") => {
+                    to = Some(parse_id(&other["--to=".len()..], "--to")?)
+                }
+                other if other.starts_with("--plan=") => {
+                    plan_id = Some(other["--plan=".len()..].to_string())
+                }
+                other if other.starts_with("--") => {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{other}' for move"
+                    )))
+                }
+                other => ids.push(parse_id(other, "move")?),
+            }
+        }
+        if ids.len() > MAX_ITEMS_PER_CALL {
+            return Err(CliError::payload_too_large(format!(
+                "at most {MAX_ITEMS_PER_CALL} items are accepted per call"
+            )));
+        }
+        index += 1;
+    }
+
+    let to = to.ok_or_else(|| CliError::usage("move requires --to <folder-id>"))?;
+    if ids.is_empty() {
+        return Err(CliError::usage(
+            "usage: omera-cli move <file-ids...> --to <folder-id> [--dry-run | --plan <id>]",
+        ));
+    }
+    let plan_id = parse_plan_arguments(dry_run, plan_id, "move")?;
+    Ok(MoveArgs {
+        ids,
+        to,
+        dry_run,
+        plan_id,
+    })
+}
+
+fn parse_trash(args: &[String]) -> Result<TrashArgs, CliError> {
+    let mut ids = Vec::new();
+    let mut dry_run = false;
+    let mut plan_id = None;
+    let mut positional_only = false;
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if positional_only {
+            ids.push(parse_id(arg, "trash")?);
+        } else {
+            match arg {
+                "--" => positional_only = true,
+                "--dry-run" => dry_run = true,
+                "--plan" => plan_id = Some(take_value(args, &mut index, "--plan")?.to_string()),
+                other if other.starts_with("--plan=") => {
+                    plan_id = Some(other["--plan=".len()..].to_string())
+                }
+                other if other.starts_with("--") => {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{other}' for trash"
+                    )))
+                }
+                other => ids.push(parse_id(other, "trash")?),
+            }
+        }
+        if ids.len() > MAX_ITEMS_PER_CALL {
+            return Err(CliError::payload_too_large(format!(
+                "at most {MAX_ITEMS_PER_CALL} items are accepted per call"
+            )));
+        }
+        index += 1;
+    }
+
+    if ids.is_empty() {
+        return Err(CliError::usage(
+            "usage: omera-cli trash <file-ids...> [--dry-run | --plan <id>]",
+        ));
+    }
+    let plan_id = parse_plan_arguments(dry_run, plan_id, "trash")?;
+    Ok(TrashArgs {
+        ids,
+        dry_run,
+        plan_id,
+    })
+}
+
+fn parse_cull(args: &[String]) -> Result<CullArgs, CliError> {
+    let mut stack_id = None;
+    let mut min_rating = None;
+    let mut dry_run = false;
+    let mut plan_id = None;
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "--stack" => stack_id = Some(take_value(args, &mut index, arg)?.to_string()),
+            "--min-rating" => {
+                let raw = take_value(args, &mut index, arg)?;
+                min_rating = Some(parse_cull_rating(raw)?);
+            }
+            "--dry-run" => dry_run = true,
+            "--plan" => plan_id = Some(take_value(args, &mut index, "--plan")?.to_string()),
+            other if other.starts_with("--stack=") => {
+                stack_id = Some(other["--stack=".len()..].to_string())
+            }
+            other if other.starts_with("--min-rating=") => {
+                min_rating = Some(parse_cull_rating(&other["--min-rating=".len()..])?);
+            }
+            other if other.starts_with("--plan=") => {
+                plan_id = Some(other["--plan=".len()..].to_string())
+            }
+            other if other.starts_with("--") => {
+                return Err(CliError::usage(format!(
+                    "unknown option '{other}' for cull"
+                )))
+            }
+            other => {
+                return Err(CliError::usage(format!(
+                    "cull accepts no positional arguments, got '{other}'"
+                )))
+            }
+        }
+        index += 1;
+    }
+
+    let stack_id = stack_id
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| CliError::usage("cull requires --stack <stack-id>"))?;
+    let min_rating =
+        min_rating.ok_or_else(|| CliError::usage("cull requires --min-rating <1..=10>"))?;
+    let plan_id = parse_plan_arguments(dry_run, plan_id, "cull")?;
+    Ok(CullArgs {
+        stack_id,
+        min_rating,
+        dry_run,
+        plan_id,
+    })
+}
+
+fn parse_cull_rating(raw: &str) -> Result<u8, CliError> {
+    let parsed = raw.parse::<i64>().map_err(|_| {
+        CliError::domain(
+            "invalid_rating",
+            format!("--min-rating must be between 1 and 10, got '{raw}'"),
+        )
+    })?;
+    if !(1..=10).contains(&parsed) {
+        return Err(CliError::domain(
+            "invalid_rating",
+            format!("--min-rating must be between 1 and 10, got {parsed}"),
+        ));
+    }
+    Ok(parsed as u8)
+}
+
 fn parse_job_id(args: &[String], command: &str) -> Result<String, CliError> {
     match args {
         [id] if !id.starts_with("--") && !id.trim().is_empty() => Ok(id.clone()),
@@ -1089,6 +1608,20 @@ COMMANDS:
     show <ID...> [--raw]    Show full metadata for one or more files
     resolve <ID|PATH>       Resolve a file id or path/name to file records
     folders                 List registered folders with file counts
+    folders add <path> [--mode link|managed|pipeline] [--source <path>]
+                [--ingest-action copy|move] [--grace-hours N] [--auto-harvest on|off]
+                            Register a folder using the app's validation rules
+    scan [--folder <ID>] [--wait] [--detach]
+                            Run a reconciliation scan (detached worker with --detach)
+    import <paths...> --folder <ID> [--copy|--move] [--transform-spec <json>]
+                [--dry-run | --plan <ID>]
+                            Import files into a managed vault folder (plan required)
+    move <ID...> --to <folder-id> [--dry-run | --plan <ID>]
+                            Move files between folders (dry-run plan by default)
+    trash <ID...> [--dry-run | --plan <ID>]
+                            Send files to the OS trash (dry-run plan by default)
+    cull --stack <id> --min-rating <1-10> [--dry-run | --plan <ID>]
+                            Trash stack drafts below the rating threshold (never the hero)
     tags                    List tags with counts
     tags create <name> [--color <hex>]
                             Create a tag
