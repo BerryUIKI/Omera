@@ -271,6 +271,8 @@ export const de: typeof en = {
     semanticPlaceholder: "KI-Semantische Suche: Beschreiben Sie das Bild (z.B. Mädchen im Regen mit Katze)...",
     semanticSearch: "Semantische Suche",
     syntaxSearch: "Syntaxsuche",
+    searchInput: "Bibliothek durchsuchen",
+    suggestionsLabel: "Suchvorschläge",
     clipManager: "CLIP-Semantiksuchindex...",
     filters: "Filter",
     autoTagger: "KI-Tagging",

@@ -271,6 +271,8 @@ export const zhCN: typeof en = {
     semanticPlaceholder: "AI 语义搜索：输入自然语言描述 (例: 雨中撑伞的女孩)...",
     semanticSearch: "语义搜图",
     syntaxSearch: "语法搜索",
+    searchInput: "搜索图库",
+    suggestionsLabel: "搜索建议",
     clipManager: "CLIP 语义检索模型与索引...",
     filters: "筛选器",
     autoTagger: "AI打标",

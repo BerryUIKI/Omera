@@ -271,6 +271,8 @@ export const ja: typeof en = {
     semanticPlaceholder: "AIセマンティック検索：自然言語で描写 (例: 雨の中で傘を差す少女)...",
     semanticSearch: "セマンティック検索",
     syntaxSearch: "構文検索",
+    searchInput: "ライブラリを検索",
+    suggestionsLabel: "検索候補",
     clipManager: "CLIPセマンティック検索インデックス...",
     filters: "フィルター",
     autoTagger: "AIタグ付け",

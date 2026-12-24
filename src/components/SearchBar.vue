@@ -36,7 +36,14 @@ const localQuery = ref(props.modelValue);
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 const showSuggestions = ref(false);
-const activeSuggestionIndex = ref(0);
+// -1 means no option is active: typing never silently highlights a match and
+// Tab/Enter keep their normal behavior until the user moves with arrow keys.
+const activeSuggestionIndex = ref(-1);
+const listboxId = "search-suggestions-listbox";
+
+function optionId(index: number): string {
+  return `search-suggestion-option-${index}`;
+}
 
 interface SuggestionItem {
   prefix: string;
@@ -100,7 +107,7 @@ function computeSuggestions(cursorPos: number) {
       }));
     suggestions.value = matched;
     showSuggestions.value = matched.length > 0;
-    activeSuggestionIndex.value = 0;
+    activeSuggestionIndex.value = -1;
     return;
   }
 
@@ -117,12 +124,13 @@ function computeSuggestions(cursorPos: number) {
       }));
     suggestions.value = matched;
     showSuggestions.value = matched.length > 0;
-    activeSuggestionIndex.value = 0;
+    activeSuggestionIndex.value = -1;
     return;
   }
 
   showSuggestions.value = false;
   suggestions.value = [];
+  activeSuggestionIndex.value = -1;
 }
 
 function cancelPendingSearch() {
@@ -143,6 +151,7 @@ function applySuggestion(item: SuggestionItem) {
   const newQuery = `${words.join(" ")} ${textAfter.trimStart()}`;
   localQuery.value = newQuery;
   showSuggestions.value = false;
+  activeSuggestionIndex.value = -1;
   emit("update:modelValue", newQuery);
   emit("search", newQuery.trim());
   if (input) {
@@ -175,31 +184,42 @@ function onInput(e: Event) {
 }
 
 function onKeyDown(e: KeyboardEvent) {
-  if (showSuggestions.value && suggestions.value.length > 0) {
+  const open = showSuggestions.value && suggestions.value.length > 0;
+  if (open) {
+    const count = suggestions.value.length;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      activeSuggestionIndex.value = (activeSuggestionIndex.value + 1) % suggestions.value.length;
+      activeSuggestionIndex.value =
+        activeSuggestionIndex.value < 0 ? 0 : (activeSuggestionIndex.value + 1) % count;
       return;
     }
     if (e.key === "ArrowUp") {
       e.preventDefault();
-      activeSuggestionIndex.value = (activeSuggestionIndex.value - 1 + suggestions.value.length) % suggestions.value.length;
+      activeSuggestionIndex.value =
+        activeSuggestionIndex.value < 0 ? count - 1 : (activeSuggestionIndex.value - 1 + count) % count;
       return;
     }
-    if (e.key === "Enter" || e.key === "Tab") {
-      e.preventDefault();
+    if (e.key === "Enter" && activeSuggestionIndex.value >= 0) {
       const selected = suggestions.value[activeSuggestionIndex.value];
       if (selected) {
+        e.preventDefault();
         applySuggestion(selected);
         return;
       }
     }
     if (e.key === "Escape") {
+      // Dismiss only the suggestions: consume Escape so the window handler
+      // does not also blur the field.
+      e.preventDefault();
+      e.stopPropagation();
       showSuggestions.value = false;
+      activeSuggestionIndex.value = -1;
       return;
     }
   }
 
+  // Tab is deliberately not intercepted: it keeps moving focus through the
+  // surrounding controls.
   if (e.key === "Enter") {
     onEnter();
   }
@@ -208,6 +228,7 @@ function onKeyDown(e: KeyboardEvent) {
 function onEnter() {
   cancelPendingSearch();
   showSuggestions.value = false;
+  activeSuggestionIndex.value = -1;
   emit("search", localQuery.value.trim());
 }
 
@@ -215,6 +236,7 @@ function clear() {
   cancelPendingSearch();
   localQuery.value = "";
   showSuggestions.value = false;
+  activeSuggestionIndex.value = -1;
   syntaxWarning.value = null;
   emit("update:modelValue", "");
   emit("clear");
@@ -244,6 +266,7 @@ function toggleMode() {
   const next = !props.isSemantic;
   cancelPendingSearch();
   showSuggestions.value = false;
+  activeSuggestionIndex.value = -1;
   emit("update:isSemantic", next);
   emit("search", localQuery.value.trim());
 }
@@ -268,6 +291,13 @@ function toggleMode() {
         :value="localQuery"
         type="text"
         class="search-input"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-haspopup="listbox"
+        :aria-expanded="showSuggestions && suggestions.length > 0"
+        :aria-controls="listboxId"
+        :aria-activedescendant="activeSuggestionIndex >= 0 ? optionId(activeSuggestionIndex) : undefined"
+        :aria-label="isSemantic ? t.search.semanticSearch : t.search.searchInput"
         :placeholder="isSemantic ? t.search.semanticPlaceholder : (placeholder || t.search.placeholder)"
         @input="onInput"
         @keydown="onKeyDown"
@@ -300,12 +330,20 @@ function toggleMode() {
     </div>
 
     <!-- Autocomplete suggestions dropdown -->
-    <ul v-if="showSuggestions && suggestions.length > 0" class="suggestions-list" role="listbox">
+    <ul
+      v-if="showSuggestions && suggestions.length > 0"
+      :id="listboxId"
+      class="suggestions-list"
+      role="listbox"
+      :aria-label="t.search.suggestionsLabel"
+    >
       <li
         v-for="(item, idx) in suggestions"
+        :id="optionId(idx)"
         :key="item.value"
         :class="['suggestion-item', { active: idx === activeSuggestionIndex }]"
         role="option"
+        :aria-selected="idx === activeSuggestionIndex ? 'true' : 'false'"
         @mousedown.prevent="applySuggestion(item)"
       >
         <span class="suggestion-tag">{{ item.type }}:</span>

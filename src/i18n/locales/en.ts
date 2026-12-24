@@ -269,6 +269,8 @@ export const en = {
     semanticPlaceholder: "AI Semantic Search: describe in natural language (e.g. girl with cat in rain)...",
     semanticSearch: "Semantic Search",
     syntaxSearch: "Syntax Search",
+    searchInput: "Search library",
+    suggestionsLabel: "Search suggestions",
     clipManager: "CLIP Semantic Search Index...",
     filters: "Filters",
     autoTagger: "Auto-Tag",
