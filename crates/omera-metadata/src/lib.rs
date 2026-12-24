@@ -16,6 +16,7 @@ pub mod easydiffusion;
 pub mod exif;
 pub mod fooocus;
 pub mod invokeai;
+pub mod lfs;
 pub mod lora;
 pub mod novelai;
 pub mod parameters;
@@ -24,6 +25,7 @@ pub mod sidecar;
 pub mod video;
 
 pub use container::detect_container;
+pub use lfs::{parse_pointer as parse_lfs_pointer, read_pointer as read_lfs_pointer, LfsPointer};
 
 /// Extract structured metadata from a media file, dispatching on its container.
 ///
@@ -36,6 +38,9 @@ pub fn extract_metadata(container: Container, path: &Path) -> Option<ExtractedMe
         Container::Mp4 => video::extract_mp4_metadata(path),
         Container::Webm => video::extract_webm_metadata(path),
         Container::Txt => None,
+        // A Git LFS pointer is never decoded as media; fetch the real file
+        // before extracting metadata.
+        Container::GitLfs => None,
     };
     embedded.or_else(|| extract_sidecar_metadata(path))
 }

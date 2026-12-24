@@ -274,6 +274,8 @@ impl Scanner {
 
         // Files awaiting upsert, flushed in batches of BATCH_SIZE.
         let mut pending: Vec<ImageFile> = Vec::with_capacity(BATCH_SIZE);
+        // Git LFS pointer rows in the same batch: path + expected remote size.
+        let mut pending_lfs: Vec<(String, i64)> = Vec::new();
 
         // Track walk errors to determine if deletion is safe.
         let (media_files, walk_errors) = walk_media_files_with_errors(root);
@@ -298,6 +300,49 @@ impl Scanner {
                 });
             if unchanged {
                 stats.unchanged += 1;
+                progress.report(scanned, stats.found, current, true, false);
+                continue;
+            }
+
+            // A Git LFS pointer is not media: index its object id and size
+            // as a remote-only asset instead of decoding the text as an image.
+            if let Ok(Some(pointer)) = omera_metadata::read_lfs_pointer(&file.path) {
+                pending.push(ImageFile {
+                    id: None,
+                    folder_id: Some(folder_id),
+                    path: path_str.clone(),
+                    size_bytes: file.size_bytes,
+                    modified_at: file.modified_at,
+                    container: Container::GitLfs,
+                    metadata: None,
+                    rating: None,
+                    aesthetic_score: None,
+                    motion_score: None,
+                    is_favorite: false,
+                    is_nsfw: false,
+                    stack_id: None,
+                    stack_order: 0,
+                    notes: None,
+                    source_url: None,
+                    content_hash: Some(pointer.oid),
+                    source_title: None,
+                    captured_at: None,
+                    capture_channel: None,
+                    missing_at: None,
+                });
+                pending_lfs.push((path_str.clone(), pointer.size as i64));
+                if cache.is_some() {
+                    stats.updated += 1;
+                } else {
+                    stats.added += 1;
+                }
+                if pending.len() >= BATCH_SIZE {
+                    db.upsert_files(&pending)?;
+                    for (lfs_path, lfs_size) in pending_lfs.drain(..) {
+                        db.mark_file_git_lfs_by_path(&lfs_path, lfs_size)?;
+                    }
+                    pending.clear();
+                }
                 progress.report(scanned, stats.found, current, true, false);
                 continue;
             }
@@ -350,6 +395,9 @@ impl Scanner {
 
             if pending.len() >= BATCH_SIZE {
                 db.upsert_files(&pending)?;
+                for (lfs_path, lfs_size) in pending_lfs.drain(..) {
+                    db.mark_file_git_lfs_by_path(&lfs_path, lfs_size)?;
+                }
                 pending.clear();
             }
 
@@ -358,6 +406,9 @@ impl Scanner {
 
         if !pending.is_empty() {
             db.upsert_files(&pending)?;
+            for (lfs_path, lfs_size) in pending_lfs.drain(..) {
+                db.mark_file_git_lfs_by_path(&lfs_path, lfs_size)?;
+            }
         }
 
         // Only mark unobserved paths missing if the walk completed without errors.
@@ -439,46 +490,85 @@ impl Scanner {
         for (index, path) in candidates.into_iter().enumerate() {
             let path_str = path.to_string_lossy().to_string();
             if path.is_file() && is_media(&path) {
-                match media_file_from_path(&path).and_then(|file| {
-                    detect_container(&file.path).map(|container| (file, container))
-                }) {
-                    Ok((file, Some(container))) => {
+                let pointer = omera_metadata::read_lfs_pointer(&path).ok().flatten();
+                if let Some(pointer) = pointer {
+                    let file = media_file_from_path(&path);
+                    if let Ok(file) = file {
                         let existing = db.get_file_by_path(&path_str)?;
-                        let metadata = (self.extractor)(container, &file.path);
-                        let is_nsfw = metadata
-                            .as_ref()
-                            .map(omera_metadata::detect_nsfw_from_metadata)
-                            .unwrap_or(false);
                         db.upsert_file(&ImageFile {
                             id: None,
                             folder_id: Some(folder_id),
                             path: path_str.clone(),
                             size_bytes: file.size_bytes,
                             modified_at: file.modified_at,
-                            container,
-                            metadata,
+                            container: Container::GitLfs,
+                            metadata: None,
                             rating: None,
                             aesthetic_score: None,
                             motion_score: None,
                             is_favorite: false,
-                            is_nsfw,
+                            is_nsfw: false,
                             stack_id: None,
                             stack_order: 0,
                             notes: None,
                             source_url: None,
-                            content_hash: None,
+                            content_hash: Some(pointer.oid),
                             source_title: None,
                             captured_at: None,
                             capture_channel: None,
                             missing_at: None,
                         })?;
+                        db.mark_file_git_lfs_by_path(&path_str, pointer.size as i64)?;
                         if existing.is_some() {
                             stats.updated += 1;
                         } else {
                             stats.added += 1;
                         }
+                    } else {
+                        stats.failed += 1;
                     }
-                    Ok((_, None)) | Err(_) => stats.failed += 1,
+                } else {
+                    match media_file_from_path(&path).and_then(|file| {
+                        detect_container(&file.path).map(|container| (file, container))
+                    }) {
+                        Ok((file, Some(container))) => {
+                            let existing = db.get_file_by_path(&path_str)?;
+                            let metadata = (self.extractor)(container, &file.path);
+                            let is_nsfw = metadata
+                                .as_ref()
+                                .map(omera_metadata::detect_nsfw_from_metadata)
+                                .unwrap_or(false);
+                            db.upsert_file(&ImageFile {
+                                id: None,
+                                folder_id: Some(folder_id),
+                                path: path_str.clone(),
+                                size_bytes: file.size_bytes,
+                                modified_at: file.modified_at,
+                                container,
+                                metadata,
+                                rating: None,
+                                aesthetic_score: None,
+                                motion_score: None,
+                                is_favorite: false,
+                                is_nsfw,
+                                stack_id: None,
+                                stack_order: 0,
+                                notes: None,
+                                source_url: None,
+                                content_hash: None,
+                                source_title: None,
+                                captured_at: None,
+                                capture_channel: None,
+                                missing_at: None,
+                            })?;
+                            if existing.is_some() {
+                                stats.updated += 1;
+                            } else {
+                                stats.added += 1;
+                            }
+                        }
+                        Ok((_, None)) | Err(_) => stats.failed += 1,
+                    }
                 }
             } else if !path.exists() {
                 let missing_at = omera_scan_now_iso8601();

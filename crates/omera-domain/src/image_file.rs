@@ -23,6 +23,13 @@ pub enum Container {
     Webm,
     /// Plain text (`.txt`) sidecar metadata file.
     Txt,
+    /// An undownloaded Git LFS pointer file standing in for a remote asset.
+    ///
+    /// The pointer itself is not media: its bytes are never decoded or parsed
+    /// as an image. The indexed row records the pointer's SHA-256 object id as
+    /// its content hash and the asset is reported as `remote_only` until an
+    /// explicit fetch materializes the real file.
+    GitLfs,
 }
 
 impl Container {
@@ -46,12 +53,16 @@ impl Container {
             Self::Mp4 => "mp4",
             Self::Webm => "webm",
             Self::Txt => "txt",
+            Self::GitLfs => "lfs",
         }
     }
 
     /// A stable identifier used for database storage and display.
     pub const fn id(self) -> &'static str {
-        self.extension()
+        match self {
+            Self::GitLfs => "git_lfs",
+            other => other.extension(),
+        }
     }
 
     /// Look up a container by its stable [`id`](Self::id).
@@ -64,6 +75,7 @@ impl Container {
             "mp4" => Some(Self::Mp4),
             "webm" => Some(Self::Webm),
             "txt" => Some(Self::Txt),
+            "git_lfs" | "lfs" => Some(Self::GitLfs),
             _ => None,
         }
     }
@@ -230,6 +242,7 @@ mod tests {
             Container::Mp4,
             Container::Webm,
             Container::Txt,
+            Container::GitLfs,
         ] {
             assert_eq!(Container::from_id(container.id()), Some(container));
         }

@@ -652,6 +652,22 @@ fn publish_managed_import_item_with_sidecars(
         };
     }
 
+    if let Ok(Some(pointer)) = omera_metadata::read_lfs_pointer(src_path) {
+        return PublishedImportItem {
+            receipt: TransformItemReceipt {
+                source_id_or_path: src_path_str.to_string(),
+                output_id_or_path: None,
+                status: TransformItemStatus::Failed,
+                error_code: Some(format!(
+                    "Git LFS pointer for oid sha256:{} ({} bytes) has not been downloaded; fetch the asset before importing",
+                    pointer.oid, pointer.size
+                )),
+                original_action: Some("kept_intact".to_string()),
+            },
+            file_id: None,
+        };
+    }
+
     if let Err(error) = validate_managed_codec(src_path, transform_spec) {
         return PublishedImportItem {
             receipt: TransformItemReceipt {
