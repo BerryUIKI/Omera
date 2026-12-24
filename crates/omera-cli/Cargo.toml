@@ -14,6 +14,8 @@ omera-domain = { path = "../omera-domain" }
 omera-storage = { path = "../omera-storage" }
 omera-scan = { path = "../omera-scan" }
 omera-metadata = { path = "../omera-metadata" }
+omera-clip = { path = "../omera-clip" }
+omera-tagger = { path = "../omera-tagger" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"

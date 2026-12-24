@@ -4275,10 +4275,7 @@ impl Database {
     }
 
     /// Validate and serialize one embedding vector (little-endian f32 bytes).
-    fn encode_embedding(
-        file_id: i64,
-        embedding: &[f32],
-    ) -> Result<(i64, Vec<u8>), DatabaseError> {
+    fn encode_embedding(file_id: i64, embedding: &[f32]) -> Result<(i64, Vec<u8>), DatabaseError> {
         if embedding.is_empty() {
             return Err(DatabaseError::EmptyVector);
         }
@@ -4814,9 +4811,9 @@ impl Database {
 
     /// Distinct model ids that currently have stored embeddings.
     pub fn get_embedding_model_ids(&self) -> Result<Vec<String>, DatabaseError> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT DISTINCT model_id FROM file_embeddings ORDER BY model_id ASC")?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT model_id FROM file_embeddings ORDER BY model_id ASC",
+        )?;
         let rows = stmt.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }

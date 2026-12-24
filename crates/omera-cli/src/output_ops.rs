@@ -492,7 +492,7 @@ fn claim_output_plan(
     plan_tools::claim(db, plan_id, &expected)
 }
 
-fn flatten_job_output(mut value: Value) -> Value {
+pub(crate) fn flatten_job_output(mut value: Value) -> Value {
     let result = value.pointer("/job/result").cloned();
     if let Some(Value::Object(result_object)) = result {
         if let Some(object) = value.as_object_mut() {
@@ -503,6 +503,16 @@ fn flatten_job_output(mut value: Value) -> Value {
                 "skipped",
                 "canceled",
                 "items",
+                "tags_added",
+                "indexed_count",
+                "failed_count",
+                "remaining_count",
+                "total_count",
+                "total_indexed",
+                "processed_count",
+                "model_id",
+                "write",
+                "model",
             ] {
                 if let Some(field) = result_object.get(key) {
                     object.insert(key.to_string(), field.clone());
@@ -513,7 +523,7 @@ fn flatten_job_output(mut value: Value) -> Value {
     value
 }
 
-fn submit_output_job(
+pub(crate) fn submit_output_job(
     global: &GlobalOptions,
     job_type: &str,
     params: Value,

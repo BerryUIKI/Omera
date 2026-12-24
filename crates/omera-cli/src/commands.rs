@@ -104,6 +104,12 @@ struct InferenceModel {
 struct ModelsOutput {
     checkpoint_models: Vec<CheckpointModelStat>,
     inference_models: Vec<InferenceModel>,
+    default_clip_model: String,
+    default_tagger_model: Option<String>,
+    clip_models: Vec<omera_clip::InstalledClipModel>,
+    tagger_models: Vec<omera_tagger::InstalledTaggerModel>,
+    downloadable_clip_models: Vec<omera_clip::DownloadableModel>,
+    downloadable_tagger_models: Vec<crate::inference::DownloadableTaggerModel>,
 }
 
 #[derive(Debug, Serialize)]
@@ -172,7 +178,11 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         Command::Search(args) => {
             let resolved = resolve(global)?;
             let db = resolved.open_read_only()?;
-            to_value(search(&db, args)?)
+            if args.semantic.is_some() {
+                crate::inference::run_semantic_search(&resolved, &db, args)
+            } else {
+                to_value(search(&db, args)?)
+            }
         }
         Command::Show(args) => {
             let resolved = resolve(global)?;
@@ -256,6 +266,25 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         | Command::Export(_)
         | Command::EstimateExport(_)
         | Command::ExportManifest(_) => crate::output_ops::execute(global, command),
+        Command::Similar(args) => crate::inference::run_similar(global, args),
+        Command::EmbeddingsStatus(args) => crate::inference::run_embeddings_status(global, args),
+        Command::EmbeddingsIndex(args) => {
+            let mode = if args.detach {
+                crate::output_ops::RunMode::Detached
+            } else {
+                crate::output_ops::RunMode::Inline
+            };
+            crate::inference::run_embeddings_index(global, args, mode)
+        }
+        Command::Autotag(args) => {
+            let mode = if args.detach {
+                crate::output_ops::RunMode::Detached
+            } else {
+                crate::output_ops::RunMode::Inline
+            };
+            crate::inference::run_autotag(global, args, mode)
+        }
+        Command::ModelsDownload(args) => crate::inference::run_models_download(global, args),
         Command::Help | Command::Version | Command::Mcp(_) => {
             Err(CliError::usage("not a data command"))
         }
@@ -595,6 +624,12 @@ fn models(db: &Database, data_dir: &Path) -> Result<ModelsOutput, CliError> {
     Ok(ModelsOutput {
         checkpoint_models: db.get_checkpoint_models()?,
         inference_models: list_inference_models(data_dir),
+        default_clip_model: crate::inference::default_clip_model_id(),
+        default_tagger_model: crate::inference::default_tagger_model_id(data_dir),
+        clip_models: crate::inference::installed_clip_models(data_dir),
+        tagger_models: crate::inference::installed_tagger_models(data_dir),
+        downloadable_clip_models: crate::inference::downloadable_clip_models(data_dir),
+        downloadable_tagger_models: crate::inference::downloadable_tagger_models(data_dir),
     })
 }
 
