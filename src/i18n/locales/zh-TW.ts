@@ -271,6 +271,8 @@ export const zhTW: typeof en = {
     semanticPlaceholder: "AI 語意搜尋：輸入自然語言描述 (例: 雨中撐傘的女孩)...",
     semanticSearch: "語意搜尋",
     syntaxSearch: "語法搜尋",
+    searchInput: "搜尋圖庫",
+    suggestionsLabel: "搜尋建議",
     clipManager: "CLIP 語意檢索模型與索引...",
     filters: "篩選器",
     autoTagger: "AI標記",

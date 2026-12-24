@@ -271,6 +271,8 @@ export const es: typeof en = {
     semanticPlaceholder: "Búsqueda semántica IA: describa en lenguaje natural (ej: chica bajo la lluvia con gato)...",
     semanticSearch: "Búsqueda semántica",
     syntaxSearch: "Búsqueda por sintaxis",
+    searchInput: "Buscar en la biblioteca",
+    suggestionsLabel: "Sugerencias de búsqueda",
     clipManager: "Índice de búsqueda semántica CLIP...",
     filters: "Filtros",
     autoTagger: "Etiquetado IA",

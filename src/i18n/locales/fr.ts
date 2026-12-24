@@ -271,6 +271,8 @@ export const fr: typeof en = {
     semanticPlaceholder: "Recherche sémantique IA : décrivez en langage naturel (ex: fille sous la pluie avec chat)...",
     semanticSearch: "Recherche sémantique",
     syntaxSearch: "Recherche syntaxique",
+    searchInput: "Rechercher dans la bibliothèque",
+    suggestionsLabel: "Suggestions de recherche",
     clipManager: "Index sémantique CLIP...",
     filters: "Filtres",
     autoTagger: "Taggage IA",
