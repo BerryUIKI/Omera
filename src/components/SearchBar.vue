@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AppIcon from "./AppIcon.vue";
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { t } from "../i18n";
 
 const props = withDefaults(
@@ -54,6 +54,13 @@ interface SuggestionItem {
 
 const suggestions = ref<SuggestionItem[]>([]);
 const syntaxWarning = ref<string | null>(null);
+const inputFocused = ref(false);
+const helpId = "search-focus-help";
+
+const suggestionsOpen = computed(() => showSuggestions.value && suggestions.value.length > 0);
+// The syntax example lives in focus help instead of the placeholder so a
+// narrow toolbar never cuts an example in half.
+const showFocusHelp = computed(() => inputFocused.value && !suggestionsOpen.value);
 
 function checkSyntax(text: string) {
   if (props.isSemantic || !text.trim()) {
@@ -294,11 +301,14 @@ function toggleMode() {
         role="combobox"
         aria-autocomplete="list"
         aria-haspopup="listbox"
-        :aria-expanded="showSuggestions && suggestions.length > 0"
+        :aria-expanded="suggestionsOpen"
         :aria-controls="listboxId"
         :aria-activedescendant="activeSuggestionIndex >= 0 ? optionId(activeSuggestionIndex) : undefined"
+        :aria-describedby="helpId"
         :aria-label="isSemantic ? t.search.semanticSearch : t.search.searchInput"
         :placeholder="isSemantic ? t.search.semanticPlaceholder : (placeholder || t.search.placeholder)"
+        @focus="inputFocused = true"
+        @blur="inputFocused = false"
         @input="onInput"
         @keydown="onKeyDown"
       />
@@ -327,6 +337,11 @@ function toggleMode() {
       >
         <AppIcon name="close" :size="12" />
       </button>
+    </div>
+
+    <!-- Focus help: examples moved out of the placeholder -->
+    <div v-if="showFocusHelp" :id="helpId" class="search-help" role="note">
+      {{ isSemantic ? t.search.semanticFocusHelp : t.search.focusHelp }}
     </div>
 
     <!-- Autocomplete suggestions dropdown -->
@@ -494,6 +509,26 @@ function toggleMode() {
   color: var(--om-signal-value);
   cursor: help;
   user-select: none;
+}
+
+.search-help {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 4px;
+  max-width: min(100%, 34rem);
+  padding: 6px 10px;
+  border: 1px solid var(--om-line-rule);
+  border-radius: var(--om-radius-sm);
+  background: var(--color-bg-secondary);
+  box-shadow: 0 4px 12px var(--om-shadow);
+  color: var(--color-text-muted);
+  font-size: 0.74rem;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  z-index: 100;
 }
 
 .suggestions-list {
