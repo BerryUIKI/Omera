@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod legacy_activation;
 pub mod legacy_migration;
 pub mod library_location;
+pub mod library_registry;
 pub mod locks;
 mod migration_export;
 pub mod migration_fingerprint;
@@ -25,7 +26,10 @@ pub mod operation_journal;
 pub mod plans;
 pub mod recovery;
 
-pub use db::{Database, DatabaseError, FileAssetIdentity, FileHashState, ThumbnailCacheEntry};
+pub use db::{
+    Database, DatabaseError, FileAssetIdentity, FileHashState, RootRemapOutcome,
+    ThumbnailCacheEntry,
+};
 pub use engine::{DatabaseDialect, StorageEngine};
 pub use migrations::LATEST_VERSION as SCHEMA_VERSION;
 pub use omera_domain::CapturePairing;

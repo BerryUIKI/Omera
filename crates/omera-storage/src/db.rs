@@ -41,6 +41,23 @@ pub struct FileAssetIdentity {
     pub content_hash: Option<String>,
     /// Missing marker timestamp, if the indexed path vanished.
     pub missing_at: Option<String>,
+    /// Storage backend recorded for the file (`local` or `git_lfs`).
+    pub storage_backend: String,
+    /// Expected remote object size in bytes for an undownloaded Git LFS pointer.
+    pub remote_size_bytes: Option<i64>,
+}
+
+/// Result of rebinding one registered root to a new local directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootRemapOutcome {
+    pub folder_id: i64,
+    pub root_id: Option<String>,
+    pub old_path: String,
+    pub new_path: String,
+    pub files_total: usize,
+    pub files_remapped: usize,
+    pub files_present: usize,
+    pub files_missing: usize,
 }
 
 /// Lightweight hash/NSFW state for present files, used by duplicate listing.
@@ -194,7 +211,9 @@ const UPSERT_FILE_SQL: &str =
          source_title    = coalesce(excluded.source_title, files.source_title),
          captured_at     = coalesce(excluded.captured_at, files.captured_at),
          capture_channel = coalesce(excluded.capture_channel, files.capture_channel),
-         missing_at      = NULL";
+         missing_at      = NULL,
+         storage_backend = 'local',
+         remote_size_bytes = NULL";
 
 /// SQL that inserts or updates a file row keyed by its unique path, returning the affected row id.
 const UPSERT_FILE_RETURNING_ID_SQL: &str =
@@ -219,7 +238,9 @@ const UPSERT_FILE_RETURNING_ID_SQL: &str =
          source_title    = coalesce(excluded.source_title, files.source_title),
          captured_at     = coalesce(excluded.captured_at, files.captured_at),
          capture_channel = coalesce(excluded.capture_channel, files.capture_channel),
-         missing_at      = NULL
+         missing_at      = NULL,
+         storage_backend = 'local',
+         remote_size_bytes = NULL
      RETURNING id";
 
 /// Zero-based index of the `total_count` window column in the page queries.
@@ -259,6 +280,29 @@ macro_rules! upsert_params {
 }
 
 /// Current UTC time as an ISO-8601 string with second precision.
+/// Path of `file_path` relative to `root_path`, using `/` separators.
+///
+/// Prefix matching is ASCII case-insensitive so paths remapped between Windows,
+/// macOS and NAS mounts with differing case still line up.
+fn normalized_relative_path(file_path: &str, root_path: &str) -> Option<String> {
+    let normalized_file = file_path.replace('\\', "/");
+    let normalized_root = root_path.replace('\\', "/");
+    let normalized_root = normalized_root.trim_end_matches('/');
+    if normalized_root.is_empty() {
+        return None;
+    }
+    let prefix = format!("{normalized_root}/");
+    if normalized_file.len() <= prefix.len() {
+        return None;
+    }
+    let head = normalized_file.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(&prefix) {
+        Some(normalized_file[prefix.len()..].to_string())
+    } else {
+        None
+    }
+}
+
 fn utc_now_iso8601() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -638,8 +682,11 @@ impl Database {
             ],
         )?;
         let id = self.conn.last_insert_rowid();
-        self.find_folder_by_id(id)?
-            .ok_or(DatabaseError::FolderNotFound(id))
+        let folder = self
+            .find_folder_by_id(id)?
+            .ok_or(DatabaseError::FolderNotFound(id))?;
+        self.sync_folder_root_mapping(&folder)?;
+        Ok(folder)
     }
 
     /// All folders, ordered by id.
@@ -669,6 +716,204 @@ impl Database {
         Ok(roots)
     }
 
+    /// Stable root id of one folder, when it has been assigned.
+    pub fn root_id_for_folder(&self, folder_id: i64) -> Result<Option<String>, DatabaseError> {
+        let root_id = self
+            .conn
+            .query_row(
+                "SELECT root_id FROM folders WHERE id = ?1",
+                [folder_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        Ok(root_id.flatten())
+    }
+
+    /// Find the folder bound to a stable root id.
+    pub fn find_folder_by_root_id(&self, root_id: &str) -> Result<Option<Folder>, DatabaseError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, path, added_at, folder_type, source_path, ingest_action, grace_period_hours, auto_harvest, parent_id, inherit_tags
+             FROM folders WHERE root_id = ?1 LIMIT 1",
+        )?;
+        let mut rows = stmt.query([root_id])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(Self::map_folder(row)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Insert a folder with an explicit stable root id (manifest remapping).
+    pub fn add_folder_with_root_id(
+        &self,
+        path: &str,
+        folder_type: &str,
+        root_id: &str,
+    ) -> Result<Folder, DatabaseError> {
+        self.conn.execute(
+            "INSERT INTO folders (path, folder_type, root_id) VALUES (?1, ?2, ?3)",
+            params![path, folder_type, root_id],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        let folder = self
+            .find_folder_by_id(id)?
+            .ok_or(DatabaseError::FolderNotFound(id))?;
+        self.set_root_mapping(root_id, &folder.path)?;
+        Ok(folder)
+    }
+
+    fn sync_folder_root_mapping(&self, folder: &Folder) -> Result<(), DatabaseError> {
+        let Some(root_id) = self.root_id_for_folder(folder.id)? else {
+            return Ok(());
+        };
+        self.set_root_mapping(&root_id, &folder.path)
+    }
+
+    /// Local directory bound to a stable root id on this device.
+    pub fn root_mapping(&self, root_id: &str) -> Result<Option<String>, DatabaseError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT local_path FROM root_mappings WHERE root_id = ?1",
+                [root_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
+    /// All per-device root mappings, ordered by root id.
+    pub fn list_root_mappings(&self) -> Result<Vec<(String, String)>, DatabaseError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT root_id, local_path FROM root_mappings ORDER BY root_id")?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Bind a stable root id to a local directory path.
+    pub fn set_root_mapping(&self, root_id: &str, local_path: &str) -> Result<(), DatabaseError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs() as i64)
+            .unwrap_or(0);
+        self.conn.execute(
+            "INSERT INTO root_mappings (root_id, local_path, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(root_id) DO UPDATE SET local_path = excluded.local_path, updated_at = excluded.updated_at",
+            params![root_id, local_path, now],
+        )?;
+        Ok(())
+    }
+
+    /// Rebind a registered root to a new local directory, rewriting the
+    /// absolute paths of its indexed files under the same relative paths.
+    pub fn remap_folder_root(
+        &self,
+        folder_id: i64,
+        new_path: &str,
+    ) -> Result<RootRemapOutcome, DatabaseError> {
+        let folder = self
+            .find_folder_by_id(folder_id)?
+            .ok_or(DatabaseError::FolderNotFound(folder_id))?;
+        let root_id = self.root_id_for_folder(folder_id)?;
+        if let Some(existing) = self.find_folder_by_path(new_path)? {
+            if existing.id != folder_id {
+                return Err(DatabaseError::DuplicatePath(new_path.to_string()));
+            }
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, path, missing_at FROM files WHERE folder_id = ?1")?;
+        let files: Vec<(i64, String, Option<String>)> = stmt
+            .query_map([folder_id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+
+        let now_iso = utc_now_iso8601();
+        let mut plan: Vec<(i64, String, String, bool, Option<String>)> = Vec::new();
+        for (id, old_file_path, old_missing_at) in &files {
+            let Some(relative) = normalized_relative_path(old_file_path, &folder.path) else {
+                continue;
+            };
+            let relative_native = relative.replace('/', std::path::MAIN_SEPARATOR_STR);
+            let new_file_path = Path::new(new_path)
+                .join(relative_native)
+                .to_string_lossy()
+                .to_string();
+            if let Some(existing_id) = self
+                .conn
+                .query_row(
+                    "SELECT id FROM files WHERE path = ?1 LIMIT 1",
+                    [new_file_path.as_str()],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+            {
+                if existing_id != *id {
+                    return Err(DatabaseError::DuplicatePath(new_file_path));
+                }
+            }
+            let present = Path::new(&new_file_path).is_file();
+            plan.push((
+                *id,
+                old_file_path.clone(),
+                new_file_path,
+                present,
+                old_missing_at.clone(),
+            ));
+        }
+        let present_count = plan.iter().filter(|entry| entry.3).count();
+        let missing_count = plan.len() - present_count;
+
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE folders SET path = ?1 WHERE id = ?2",
+            params![new_path, folder_id],
+        )?;
+        for (id, _old_path, new_file_path, present, old_missing_at) in &plan {
+            let missing_at = if *present {
+                None
+            } else {
+                old_missing_at.clone().or_else(|| Some(now_iso.clone()))
+            };
+            tx.execute(
+                "UPDATE files SET path = ?1, missing_at = ?2 WHERE id = ?3",
+                params![new_file_path, missing_at, id],
+            )?;
+        }
+        if let Some(root_id) = &root_id {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_secs() as i64)
+                .unwrap_or(0);
+            tx.execute(
+                "INSERT INTO root_mappings (root_id, local_path, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(root_id) DO UPDATE SET local_path = excluded.local_path, updated_at = excluded.updated_at",
+                params![root_id, new_path, now],
+            )?;
+        }
+        tx.commit()?;
+
+        Ok(RootRemapOutcome {
+            folder_id,
+            root_id,
+            old_path: folder.path,
+            new_path: new_path.to_string(),
+            files_total: files.len(),
+            files_remapped: plan.len(),
+            files_present: present_count,
+            files_missing: missing_count,
+        })
+    }
+
     /// Identity fields for the given file ids. Unknown ids are simply absent.
     pub fn file_asset_identities(
         &self,
@@ -679,7 +924,7 @@ impl Database {
         }
         let placeholders = vec!["?"; ids.len()].join(",");
         let sql = format!(
-            "SELECT f.id, f.asset_id, fo.root_id, fo.path, f.content_hash, f.missing_at
+            "SELECT f.id, f.asset_id, fo.root_id, fo.path, f.content_hash, f.missing_at, f.storage_backend, f.remote_size_bytes
              FROM files f LEFT JOIN folders fo ON fo.id = f.folder_id
              WHERE f.id IN ({placeholders})"
         );
@@ -693,6 +938,8 @@ impl Database {
                     folder_path: row.get(3)?,
                     content_hash: row.get(4)?,
                     missing_at: row.get(5)?,
+                    storage_backend: row.get(6)?,
+                    remote_size_bytes: row.get(7)?,
                 },
             ))
         })?;
@@ -741,8 +988,11 @@ impl Database {
             params![path, folder_type, parent_id],
         )?;
         let id = self.conn.last_insert_rowid();
-        self.find_folder_by_id(id)?
-            .ok_or(DatabaseError::FolderNotFound(id))
+        let folder = self
+            .find_folder_by_id(id)?
+            .ok_or(DatabaseError::FolderNotFound(id))?;
+        self.sync_folder_root_mapping(&folder)?;
+        Ok(folder)
     }
 
     /// Whether this folder applies its tags to items beneath it.
@@ -1487,6 +1737,33 @@ impl Database {
         }
     }
 
+    /// Retrieve a file by its file path, including rows marked missing.
+    pub fn get_file_by_path_including_missing(
+        &self,
+        path: &str,
+    ) -> Result<Option<ImageFile>, DatabaseError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order, notes, source_url, content_hash, source_title, captured_at, capture_channel, missing_at
+             FROM files WHERE path = ?1 LIMIT 1",
+        )?;
+        let mut rows = stmt.query_and_then([path], Self::map_row)?;
+        match rows.next() {
+            Some(r) => Ok(Some(r?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Every file row in the library, including missing and unfiled rows, for
+    /// cross-device manifests.
+    pub fn list_all_files(&self) -> Result<Vec<ImageFile>, DatabaseError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order, notes, source_url, content_hash, source_title, captured_at, capture_channel, missing_at
+             FROM files ORDER BY id",
+        )?;
+        let rows = stmt.query_and_then([], Self::map_row)?;
+        rows.collect::<Result<Vec<_>, _>>()
+    }
+
     /// Retrieve a file by its database row ID.
     pub fn get_file_by_id(&self, id: i64) -> Result<Option<ImageFile>, DatabaseError> {
         let mut stmt = self.conn.prepare_cached(
@@ -1494,6 +1771,19 @@ impl Database {
              FROM files WHERE id = ?1 LIMIT 1",
         )?;
         let mut rows = stmt.query_and_then([id], Self::map_row)?;
+        match rows.next() {
+            Some(r) => Ok(Some(r?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Retrieve a file by its persistent cross-device asset id.
+    pub fn get_file_by_asset_id(&self, asset_id: &str) -> Result<Option<ImageFile>, DatabaseError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order, notes, source_url, content_hash, source_title, captured_at, capture_channel, missing_at
+             FROM files WHERE asset_id = ?1 LIMIT 1",
+        )?;
+        let mut rows = stmt.query_and_then([asset_id], Self::map_row)?;
         match rows.next() {
             Some(r) => Ok(Some(r?)),
             None => Ok(None),
@@ -1642,6 +1932,75 @@ impl Database {
             "UPDATE files SET content_hash = ?1 WHERE id = ?2",
             params![hash, file_id],
         )?;
+        Ok(())
+    }
+
+    /// Replace a file's persistent asset id (cross-device manifest merge).
+    pub fn set_file_asset_id(&self, file_id: i64, asset_id: &str) -> Result<(), DatabaseError> {
+        let affected = self.conn.execute(
+            "UPDATE files SET asset_id = ?1 WHERE id = ?2",
+            params![asset_id, file_id],
+        )?;
+        if affected == 0 {
+            return Err(DatabaseError::FileNotFound(file_id));
+        }
+        Ok(())
+    }
+
+    /// Mark an indexed file as an undownloaded Git LFS pointer.
+    pub fn mark_file_git_lfs_by_path(
+        &self,
+        path: &str,
+        remote_size_bytes: i64,
+    ) -> Result<bool, DatabaseError> {
+        let affected = self.conn.execute(
+            "UPDATE files SET storage_backend = 'git_lfs', remote_size_bytes = ?2 WHERE path = ?1",
+            params![path, remote_size_bytes],
+        )?;
+        Ok(affected > 0)
+    }
+
+    /// Drop recorded Git LFS pointer state after a local file was observed.
+    pub fn mark_file_local_storage(&self, file_id: i64) -> Result<(), DatabaseError> {
+        self.conn.execute(
+            "UPDATE files SET storage_backend = 'local', remote_size_bytes = NULL WHERE id = ?1",
+            [file_id],
+        )?;
+        Ok(())
+    }
+
+    /// Update a file row after an explicit Git LFS fetch materialized its bytes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_file_after_fetch(
+        &self,
+        file_id: i64,
+        container: Container,
+        size_bytes: u64,
+        modified_at: i64,
+        metadata: Option<&ExtractedMetadata>,
+        is_nsfw: bool,
+        content_hash: Option<&str>,
+    ) -> Result<(), DatabaseError> {
+        let metadata_json = metadata.map(serde_json::to_string).transpose()?;
+        let affected = self.conn.execute(
+            "UPDATE files
+             SET container = ?2, size_bytes = ?3, modified_at = ?4, metadata = ?5,
+                 is_nsfw = ?6, content_hash = coalesce(?7, content_hash),
+                 storage_backend = 'local', remote_size_bytes = NULL, missing_at = NULL
+             WHERE id = ?1",
+            params![
+                file_id,
+                container.id(),
+                size_bytes as i64,
+                modified_at,
+                metadata_json,
+                is_nsfw as i64,
+                content_hash,
+            ],
+        )?;
+        if affected == 0 {
+            return Err(DatabaseError::FileNotFound(file_id));
+        }
         Ok(())
     }
 
@@ -3633,7 +3992,7 @@ impl Database {
         folder_id: i64,
     ) -> Result<Vec<(String, u64, i64, bool)>, DatabaseError> {
         let mut stmt = self.conn.prepare(
-            "SELECT path, size_bytes, modified_at, (metadata IS NOT NULL)
+            "SELECT path, size_bytes, modified_at, (metadata IS NOT NULL OR storage_backend = 'git_lfs')
              FROM files WHERE folder_id = ?1 AND missing_at IS NULL",
         )?;
         let rows = stmt
