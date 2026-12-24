@@ -31,6 +31,7 @@ pub struct FileDto {
     pub content_sha256: Option<String>,
     pub availability: String,
     pub storage_backend: &'static str,
+    pub remote_size_bytes: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -148,10 +149,12 @@ struct StatsOutput {
 
 #[derive(Debug, Serialize)]
 struct LibraryEntry {
-    name: &'static str,
+    name: String,
     library_id: String,
     database_path: String,
     active: bool,
+    exists: bool,
+    registered: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -211,6 +214,18 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
             let db = resolved.open_read_only()?;
             to_value(libraries(&resolved, &db)?)
         }
+        Command::LibrariesAdd(args) => crate::library_ops::libraries_add(global, args),
+        Command::LibrariesRemove(args) => crate::library_ops::libraries_remove(global, args),
+        Command::LibrariesSwitch(args) => crate::library_ops::libraries_switch(global, args),
+        Command::LibrariesExportManifest(args) => {
+            crate::library_ops::libraries_export_manifest(global, args)
+        }
+        Command::LibrariesImportManifest(args) => {
+            crate::library_ops::libraries_import_manifest(global, args)
+        }
+        Command::AssetsAvailability(args) => crate::library_ops::assets_availability(global, args),
+        Command::AssetsFetch(args) => crate::library_ops::assets_fetch(global, args),
+        Command::FoldersRemap(args) => crate::library_ops::folders_remap(global, args),
         Command::Thumbnail(args) => preview_thumbnail(global, args),
         Command::ContactSheet(args) => preview_contact_sheet(global, args),
         Command::Recover(args) => recover(global, args),
@@ -311,7 +326,7 @@ fn info(resolved: &ResolvedLibrary, db: &Database) -> Result<InfoOutput, CliErro
     })
 }
 
-fn relative_path(file_path: &str, folder_path: Option<&str>) -> Option<String> {
+pub(crate) fn relative_path(file_path: &str, folder_path: Option<&str>) -> Option<String> {
     let folder = folder_path?;
     let normalized_file = file_path.replace('\\', "/");
     let normalized_folder = folder.replace('\\', "/").trim_end_matches('/').to_string();
@@ -353,11 +368,20 @@ pub(crate) fn build_dtos(
             folder_path: None,
             content_hash: file.content_hash.clone(),
             missing_at: file.missing_at.clone(),
+            storage_backend: "local".to_string(),
+            remote_size_bytes: None,
         });
         let rel = relative_path(&file.path, identity.folder_path.as_deref());
+        let storage_backend = if identity.storage_backend == "git_lfs" {
+            "git_lfs"
+        } else {
+            "local"
+        };
         let availability = if identity.missing_at.is_some() || file.missing_at.as_deref().is_some()
         {
             "missing"
+        } else if storage_backend == "git_lfs" {
+            "remote_only"
         } else {
             "local"
         };
@@ -368,7 +392,8 @@ pub(crate) fn build_dtos(
             relative_path: rel,
             content_sha256: identity.content_hash,
             availability: availability.to_string(),
-            storage_backend: "local",
+            storage_backend,
+            remote_size_bytes: identity.remote_size_bytes,
             file,
         });
     }
@@ -480,6 +505,8 @@ fn resolve_file(db: &Database, args: &ResolveArgs) -> Result<ResolveOutput, CliE
         files.push(file);
     } else if let Some(file) = db.get_file_by_path(&args.query)? {
         files.push(file);
+    } else if let Some(file) = db.get_file_by_asset_id(&args.query)? {
+        files.push(file);
     } else {
         let criteria = SearchCriteria {
             text: Some(args.query.clone()),
@@ -579,15 +606,38 @@ fn stats(db: &Database, args: &StatsArgs) -> Result<StatsOutput, CliError> {
     })
 }
 
+fn same_library_path(left: &str, right: &str) -> bool {
+    let normalize = |value: &str| {
+        let value = value.strip_prefix(r"\\?\").unwrap_or(value);
+        value.replace('\\', "/").trim_end_matches('/').to_string()
+    };
+    normalize(left).eq_ignore_ascii_case(&normalize(right))
+}
+
 fn libraries(resolved: &ResolvedLibrary, db: &Database) -> Result<LibrariesOutput, CliError> {
-    Ok(LibrariesOutput {
-        libraries: vec![LibraryEntry {
-            name: "active",
-            library_id: library_id(db),
-            database_path: resolved.db_path.to_string_lossy().to_string(),
-            active: true,
-        }],
-    })
+    let active_path = resolved.db_path.to_string_lossy().to_string();
+    let mut entries = vec![LibraryEntry {
+        name: "active".to_string(),
+        library_id: library_id(db),
+        database_path: active_path.clone(),
+        active: true,
+        exists: true,
+        registered: false,
+    }];
+    let registered = omera_storage::library_registry::list(&resolved.data_dir)
+        .map_err(|error| CliError::domain("registry_error", error.to_string()))?;
+    for entry in registered {
+        let path_text = entry.database_path.to_string_lossy().to_string();
+        entries.push(LibraryEntry {
+            active: same_library_path(&path_text, &active_path),
+            exists: entry.database_path.is_file(),
+            name: entry.name,
+            library_id: entry.library_id,
+            database_path: path_text,
+            registered: true,
+        });
+    }
+    Ok(LibrariesOutput { libraries: entries })
 }
 
 fn recover(global: &GlobalOptions, args: &RecoverArgs) -> Result<Value, CliError> {

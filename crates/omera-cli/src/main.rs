@@ -254,6 +254,62 @@ fn emit_human(command: &Command, data: &Value) {
                 }
             }
         }
+        Command::AssetsAvailability(_) => {
+            if let Some(assets) = data.get("assets").and_then(Value::as_array) {
+                for asset in assets {
+                    println!(
+                        "{}\t{}\t{}\t{}",
+                        asset.get("file_id").and_then(Value::as_i64).unwrap_or(0),
+                        asset
+                            .get("availability")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        asset
+                            .get("storage_backend")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        asset.get("path").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+            }
+        }
+        Command::AssetsFetch(_) => {
+            println!(
+                "fetched: {}  already local: {}  failed: {}",
+                data.get("fetched").and_then(Value::as_u64).unwrap_or(0),
+                data.get("already_local")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                data.get("failed").and_then(Value::as_u64).unwrap_or(0)
+            );
+            if let Some(items) = data.get("items").and_then(Value::as_array) {
+                for item in items {
+                    println!(
+                        "{}\t{}\t{}",
+                        item.get("file_id").and_then(Value::as_i64).unwrap_or(0),
+                        item.get("status").and_then(Value::as_str).unwrap_or(""),
+                        item.get("path").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+            }
+        }
+        Command::FoldersRemap(_) => {
+            println!(
+                "{}\t{}\tremapped {} of {} files ({} present, {} missing)",
+                data.get("root_id").and_then(Value::as_str).unwrap_or(""),
+                data.get("new_path").and_then(Value::as_str).unwrap_or(""),
+                data.get("files_remapped")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                data.get("files_total").and_then(Value::as_u64).unwrap_or(0),
+                data.get("files_present")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                data.get("files_missing")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            );
+        }
         Command::Recover(_) => {
             println!(
                 "reconciled: {}  finalized: {}  rolled forward: {}  unresolved: {}",

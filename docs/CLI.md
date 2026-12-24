@@ -1,4 +1,4 @@
-# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M6 multi-library, Git LFS and cross-device manifests)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
@@ -9,11 +9,12 @@ and numbered contact sheets). M3 adds the metadata write commands and the
 `organize` MCP tools (tags, albums, ratings, favorites, NSFW flags). M4 adds
 folder registration/scan, managed import, move, trash, stack-draft cull,
 persisted background jobs, dry-run execution plans, batch transform/export
-(resumable jobs), export size estimates and asset manifests. This
+(resumable jobs), export size estimates and asset manifests. M6 adds the
+multi-library registry, Git LFS pointer awareness with explicit fetch,
+cross-device asset manifests and per-device root path remapping. This
 implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
-([#501](https://github.com/BerryUIKI/Omera/issues/501)). Inference and
-multi-library support follow in later milestones
-([#511](https://github.com/BerryUIKI/Omera/issues/511) onward).
+([#501](https://github.com/BerryUIKI/Omera/issues/501)). Inference follows in
+M5 ([#511](https://github.com/BerryUIKI/Omera/issues/511)).
 
 ## Build and run
 
@@ -32,10 +33,12 @@ The CLI resolves the library the same way as the desktop app:
 3. The OS app-data directory joined with `com.berryuiki.omera`: `omera.db`, or
    the database selected in `library-location.json`.
 
-`--library <name>` accepts `active` / `default` or the database's stored
-`library_id`; the full multi-library registry arrives in M6. The CLI never
-creates a library database implicitly: a missing path returns `library_not_found`
-(exit 5).
+`--library <name>` accepts `active` / `default`, a registered library name, its
+stored `library_id`, or the active database's `library_id`. Named libraries are
+resolved through the device-local registry (`libraries.json` in the app-data
+directory) maintained by `libraries add/remove/switch`; they never move or copy
+library databases or media. The CLI never creates a library database
+implicitly: a missing path or selector returns `library_not_found` (exit 5).
 
 ## Locking and recovery
 
@@ -89,7 +92,15 @@ pending migrations under the exclusive schema/recovery lock.
 | `nsfw <ID...> on\|off` | Set or clear the NSFW flag. |
 | `models` | Checkpoint model statistics and installed inference-model directories. |
 | `stats [--limit N]` | Library counts, missing-media count and prompt insights. |
-| `libraries list` | Resolvable libraries (active/default until the M6 registry). |
+| `libraries list` | Active library plus every registered library (`name`, `library_id`, `database_path`, `active`, `exists`, `registered`). |
+| `libraries add <NAME> <PATH>` | Additively register an existing `omera.db` (file or containing directory); refuses duplicates and reserved names. |
+| `libraries remove <NAME\|ID>` | Unregister a library; the database and media stay untouched (`data_deleted: false`). |
+| `libraries switch <NAME\|ID>` | Select the active library by updating `library-location.json` after identity validation. |
+| `libraries export-manifest --out <FILE> [--overwrite]` | Export a portable cross-device manifest of all roots and asset identity fields. |
+| `libraries import-manifest <FILE> [--map <ROOT_ID>=<PATH>]... [--dry-run] [--adopt-library-id]` | Resolve a portable manifest against local roots: link asset ids, register mapped roots and index local files. |
+| `assets availability <ID...>` | Live availability (`local`, `missing`, `remote_only`), storage backend and Git LFS pointer state. |
+| `assets fetch <ID...>` | Explicitly materialize Git LFS pointer assets after verifying the pointer's SHA-256 object id and size. |
+| `folders remap <ROOT_ID> <NEW_PATH>` | Rebind a registered root to a new local directory and rewrite its indexed file paths under the same relative paths. |
 | `thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]` | Render one bounded thumbnail (default/max edge 512 px) and write it to an explicit path. |
 | `contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]` | Render up to 25 numbered thumbnails into one bounded grid (default 4 columns, max edge 2048 px) and return the index → file mapping. |
 | `mcp [--allow <LIST>]` | Run the local stdio MCP server (read-only by default; see below). |
@@ -324,6 +335,91 @@ omera-cli jobs resume <job-id> [--detach]
   owner process exiting between creation and worker startup does not mark it
   interrupted; an orphaned `running` job is reported as `interrupted`.
 
+## Multi-library, Git LFS and cross-device manifests (M6)
+
+### Library registry
+
+```bash
+omera-cli libraries add Studio /mnt/nas/studio
+omera-cli libraries list
+omera-cli libraries switch Studio
+omera-cli --library Studio info
+omera-cli libraries remove Studio
+```
+
+- The registry is additive and lives beside `library-location.json` in the
+  app-data directory. `add` validates that the path is an existing `omera.db`
+  and reads its stored `library_id`; `remove` edits only the registry entry
+  (`data_deleted: false`) and never deletes data.
+- Duplicate names, ids or database paths return `library_exists` (exit 4);
+  reserved selectors (`active`, `default`) and malformed input return
+  `invalid_library` (exit 1). Switching validates the database identity and
+  updates the active selection (`library_identity_mismatch` on drift).
+- Commands accept `--library <name|id>` and resolve the selected database
+  handle before opening it; read-only commands remain read-only.
+
+### Git LFS awareness
+
+Git LFS pointer files (`version https://git-lfs.github.com/spec/v1`,
+`oid sha256:...`, `size ...`) are detected during scan before magic-byte or
+extension container detection:
+
+- A pointer is indexed with container `git_lfs`, `availability: remote_only`,
+  `storage_backend: git_lfs`, `content_sha256` set to the pointer's `oid`, and
+  `remote_size_bytes` set to the expected object size. It is never parsed as an
+  image or passed to metadata extraction.
+- `assets availability <ID...>` probes the filesystem live and reports
+  `availability`, `storage_backend`, `exists_on_disk`, `is_lfs_pointer`,
+  `pointer_oid`, `pointer_size_bytes`, `content_sha256` and `remote_size_bytes`.
+- `assets fetch <ID...>` is the explicit on-demand fetch. It looks up the
+  verified object in the repository's `.git/lfs/objects/<aa>/<bb>/<oid>` store
+  and publishes it atomically, or falls back to `git lfs pull --include <path>`
+  with prompts disabled. The object must match the pointer's SHA-256 oid and
+  size before the row is updated. A fetched file becomes `availability: local`,
+  `storage_backend: local`, and its container/metadata/size are refreshed.
+  Missing local objects, absent repositories, checksum mismatches and failed
+  git pulls are reported per item (`failed`, with an error code/message) while
+  the pointer remains untouched. Fetch is refused with `--read-only`.
+- Managed import and drag/drop ingest refuse undownloaded pointers with a
+  message naming the oid and size instead of copying or indexing pointer text
+  as media.
+
+### Cross-device manifests and path remapping
+
+```bash
+omera-cli libraries export-manifest --out library-manifest.json
+omera-cli libraries import-manifest library-manifest.json \
+  --map <root_id-a>=/Volumes/Assets/one --map <root_id-b>=/Volumes/Assets/two \
+  --dry-run
+```
+
+- Portable manifests (`manifest_version: 1`, `kind: omera.library.manifest`)
+  contain `library_id`, roots (`root_id`, name) and assets keyed by
+  `(library_id, root_id, relative_path)` with `asset_id`, `content_sha256`,
+  `container`, `availability`, `storage_backend` and `remote_size_bytes`.
+  Two roots with the same `relative_path` are disambiguated by `root_id`; no
+  device-local `file_id` or absolute path is written.
+- `libraries import-manifest` checks the manifest `library_id` against the
+  opened library (`manifest_library_mismatch`, exit 4) unless
+  `--adopt-library-id` is passed. Explicit `--map <root_id>=<path>` bindings
+  register a missing root with the same `root_id`, rebind an existing root to
+  the mapped local directory, or report `root_path_conflict` when another
+  folder already owns that path. Unmapped roots report assets as
+  `unmatched` (`root_unmapped`).
+- For each manifest asset the importer resolves the local file from
+  `(root_id, relative_path)`: an existing row at that location is `matched`
+  (same `asset_id`) or `linked` to the manifest asset id (refusing collisions
+  with `asset_id_conflict`); a local file without a row is `indexed` at the
+  mapped path with the manifest asset id; missing files report `unmatched`
+  (`file_missing`). `--dry-run` reports `would_register`, `would_remap`,
+  `would_link`, `would_index` and unmatched/conflict counts without writing.
+  Relative paths are validated and cannot escape the mapped root.
+- `folders remap <ROOT_ID> <NEW_PATH>` updates one device's root mapping,
+  folder path, indexed file absolute paths, and present/missing state (files
+  absent at the new path become `missing`; present files stay `local`). Media
+  is not moved; the operation only repairs local path mapping. A conflicting
+  destination path returns `path_conflict` (exit 4).
+
 ## MCP server (M2)
 
 ```bash
@@ -362,10 +458,10 @@ no blanket write switch; capabilities are independent:
 
 | Permission | Capabilities in the RFC |
 | --- | --- |
-| `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files. |
+| `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files, `get_asset_availability`. |
 | `preview` | Thumbnails and contact sheets (image content); image-returning compare (M2, #506). |
 | `organize` | Tags, albums, ratings, favorites, NSFW flags (M3). |
-| `ingest` | Add folder, scan, copy import; move-import also needs `move` (M4). |
+| `ingest` | Add folder, scan, copy import, `fetch_assets` (Git LFS fetch); move-import also needs `move` (M4/M6). |
 | `export` | Transform, export, export manifest; overwrite also needs explicit opt-in and a plan (M4). |
 | `move` | Move files; `import --move` also needs `ingest` (M4). |
 | `trash` | Trash files and cull (M4). |
@@ -380,14 +476,27 @@ tools; calling a known tool without its permission returns a tool error with
 code `permission_denied`; unknown tool names return JSON-RPC invalid-params
 (`-32602`).
 
-### Library pinning
+### Library pinning and allowed-library sets
 
 The server resolves `--library` / `--db` / `--data-dir` / active library once
-at startup and pins that library for the session. Every tool accepts an
-optional `library` argument, but it is accepted only when it names the pinned
-library (`active`, `default` or its `library_id`); any other library returns a
-tool error with code `library_not_allowed`. Serving multiple libraries is
-planned for M6.
+at startup and pins that library as its primary scope. Every tool accepts an
+optional `library` argument, but it is accepted only when it names the primary
+library (`active`, `default`, its `library_id`, or a registered name with that
+id) or a library explicitly allowed with `--allow-libraries <name|id,...>`; any
+other selector returns a tool error with code `library_not_allowed`.
+
+- With no `--allow-libraries`, only the pinned library is servable (single
+  library behavior). Each allowed selector is resolved through the registry at
+  startup and must exist (`library_not_found`, exit 5, fails closed); unknown
+  or conflicting selectors stop the server before serving.
+- When a tool call selects an allowed library, the command, database read/write
+  handle, job worker, previews and inference all use that library's database and
+  data directory; `library_info` reports the scoped `library_id` plus
+  `allowed_libraries` and `library_scope: "pinned" | "allowed_set"`.
+- The allowed set remains a security boundary: the selected library is
+  validated on every call; jobs live in their library's database and job
+  authority checks the scoped `library_id`, so a session cannot act on another
+  library's files, plans, or jobs through an allowed selector.
 
 ### M2 tools
 
@@ -521,6 +630,17 @@ inside a tool result with `isError: true`. Previews never write the library
 database or source media and take no output path in MCP. Write tools arrive in
 their milestones with the same permission checks.
 
+### M6 availability and Git LFS tools
+
+- `get_asset_availability` — permission `read`, read-only. Accepts
+  `file_ids` (1–10,000) and returns live `availability`, `storage_backend`,
+  `exists_on_disk`, `is_lfs_pointer`, `pointer_oid`, `pointer_size_bytes`,
+  `content_sha256` and `remote_size_bytes` per asset.
+- `fetch_assets` — permission `ingest`, non-destructive write. Accepts
+  `file_ids` (1–10,000), materializes Git LFS pointers after SHA-256/size
+  verification, refreshes availability, and returns per-item `fetched` /
+  `already_local` / `failed` outcomes. Refused in `--read-only` sessions.
+
 ## JSON output contract
 
 With `--json` every command returns one versioned envelope on stdout:
@@ -538,7 +658,8 @@ Errors:
 Exit codes: `0` success, `1` domain error (`preview_failed`,
 `invalid_rating`), `2` usage error / payload too large, `3` not found
 (`file_not_found`, `tag_not_found`, `album_not_found`, `source_missing`),
-`4` conflict (`already_exists`, `operation_in_progress`, plan conflicts
+`4` conflict (`already_exists`, `library_exists`, `manifest_library_mismatch`,
+`path_conflict`, `operation_in_progress`, plan conflicts
 `plan_stale` / `plan_mismatch` / `plan_expired` / `plan_used`,
 `destination_exists`), `5` refused (`library_not_found`,
 `schema_upgrade_required`, `schema_too_new`, `nsfw_opt_in_required`,
@@ -572,11 +693,20 @@ File objects returned by `search`, `show` and `resolve` include:
 - `relative_path` — path relative to the registered root, using `/` (null for
   unfiled items).
 - `content_sha256` — the stored SHA-256 content hash, or null until hashed.
-- `availability` — `local` or `missing` (the stored missing marker).
-- `storage_backend` — `local` (Git LFS awareness is planned for M6).
+- `availability` — `local`, `missing` (the stored missing marker), or
+  `remote_only` (an undownloaded Git LFS pointer; `assets availability` /
+  `get_asset_availability` checks the local filesystem live).
+- `storage_backend` — `local` or `git_lfs` for undownloaded Git LFS pointer
+  assets. For pointers `content_sha256` is the pointer's `oid sha256:` value
+  and `remote_size_bytes` is the expected object size.
+- `remote_size_bytes` — expected remote object size for Git LFS pointer rows,
+  otherwise null.
 
 `(library_id, root_id, relative_path)` is the unambiguous location key when a
-library has several roots.
+library has several roots and is the cross-device manifest matching key.
+`libraries export-manifest` / `libraries import-manifest` exchange portable
+asset identity with stable `asset_id` and per-device `root_id` mappings;
+`folders remap` updates local path bindings without moving media.
 
 ## Known limitations
 
@@ -592,8 +722,15 @@ library has several roots.
   contact sheet, first pixel-smile draft, version compare, duplicate
   inspection and standard-reference selection); tracked on
   [#506](https://github.com/BerryUIKI/Omera/issues/506).
-- MCP serves a single pinned library per process; the allowed-library set and
-  multi-library registry arrive in M6.
+- Git LFS fetch is explicit and offline-verifiable: it reads the repository's
+  local `.git/lfs/objects` store or runs `git lfs pull` without terminal
+  credential prompts. It does not implement its own LFS HTTP batch client;
+  missing objects or repository credentials surface as per-item `failed`
+  outcomes. WD14/LFS network authentication remains git's responsibility.
+- Portable manifest import matches by `(root_id, relative_path)`; it links or
+  indexes files that exist under mapped local roots and reports unmatched
+  entries instead of creating phantom remote rows. `--adopt-library-id` adopts
+  the manifest's library id when bootstrapping a fresh device library.
 - Move-import moves only the source media file to the OS trash after the
   managed copy is verified; source sidecars that were copied into the vault
   are left in the source directory rather than trashed.
