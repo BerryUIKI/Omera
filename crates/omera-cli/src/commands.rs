@@ -237,6 +237,10 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         | Command::Move(_)
         | Command::Trash(_)
         | Command::Cull(_) => crate::file_ops::execute(global, command),
+        Command::Transform(_)
+        | Command::Export(_)
+        | Command::EstimateExport(_)
+        | Command::ExportManifest(_) => crate::output_ops::execute(global, command),
         Command::Help | Command::Version | Command::Mcp(_) => {
             Err(CliError::usage("not a data command"))
         }

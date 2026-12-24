@@ -3,7 +3,10 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use omera_domain::{FileSortField, PageCursor, SortDirection, TransformSpec};
+use omera_domain::{
+    ExportFormat, ExportSidecar, FileSortField, MetadataPrivacyMode, PageCursor, SortDirection,
+    TransformFormat, TransformMetadataPolicy, TransformSpec,
+};
 
 use crate::error::CliError;
 use crate::permissions::{parse_allow_values, Permission};
@@ -17,6 +20,7 @@ use omera_storage::locks::MAX_WAIT_SECONDS;
 pub const DEFAULT_LIMIT: usize = 50;
 pub const MAX_LIMIT: usize = 200;
 pub const MAX_ITEMS_PER_CALL: usize = 10_000;
+pub const MAX_MANIFEST_IDS: usize = 100;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GlobalOptions {
@@ -73,7 +77,66 @@ pub enum Command {
     Move(MoveArgs),
     Trash(TrashArgs),
     Cull(CullArgs),
+    Transform(TransformArgs),
+    Export(ExportArgs),
+    EstimateExport(EstimateExportArgs),
+    ExportManifest(ExportManifestArgs),
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransformArgs {
+    pub ids: Vec<i64>,
+    pub format: TransformFormat,
+    pub out: PathBuf,
+    pub quality: Option<u8>,
+    pub max_edge: Option<u32>,
+    pub scale_percent: Option<u32>,
+    pub align_multiple: Option<u32>,
+    pub target_size_kb: Option<u32>,
+    pub metadata_policy: TransformMetadataPolicy,
+    pub overwrite: bool,
+    pub dry_run: bool,
+    pub plan_id: Option<String>,
+    pub detach: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportArgs {
+    pub ids: Vec<i64>,
+    pub format: ExportFormat,
+    pub out: PathBuf,
+    pub quality: u8,
+    pub privacy: MetadataPrivacyMode,
+    pub sidecar: ExportSidecar,
+    pub filename_template: String,
+    pub max_edge: Option<u32>,
+    pub overwrite: bool,
+    pub dry_run: bool,
+    pub plan_id: Option<String>,
+    pub detach: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EstimateExportArgs {
+    pub ids: Vec<i64>,
+    pub format: ExportFormat,
+    pub quality: u8,
+    pub privacy: MetadataPrivacyMode,
+    pub sidecar: ExportSidecar,
+    pub filename_template: String,
+    pub max_edge: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportManifestArgs {
+    pub ids: Vec<i64>,
+    pub out: PathBuf,
+    pub format: Option<String>,
+    pub overwrite: bool,
+}
+
+pub const DEFAULT_EXPORT_QUALITY: u8 = 85;
+pub const DEFAULT_EXPORT_TEMPLATE: &str = "{name}";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddFolderArgs {
@@ -358,6 +421,10 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
         "move" => Command::Move(parse_move(command_args)?),
         "trash" => Command::Trash(parse_trash(command_args)?),
         "cull" => Command::Cull(parse_cull(command_args)?),
+        "transform" => Command::Transform(parse_transform(command_args)?),
+        "export" => Command::Export(parse_export(command_args)?),
+        "estimate-export" => Command::EstimateExport(parse_estimate_export(command_args)?),
+        "export-manifest" => Command::ExportManifest(parse_export_manifest(command_args)?),
         "tags" => {
             if command_args.is_empty() {
                 Command::Tags
@@ -1495,6 +1562,585 @@ fn parse_cull_rating(raw: &str) -> Result<u8, CliError> {
     Ok(parsed as u8)
 }
 
+pub(crate) fn parse_transform_format(value: &str) -> Result<TransformFormat, CliError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "original" => Ok(TransformFormat::Original),
+        "jpeg" | "jpg" => Ok(TransformFormat::Jpeg),
+        "webp" => Ok(TransformFormat::Webp),
+        "png" => Ok(TransformFormat::Png),
+        "avif" => Ok(TransformFormat::Avif),
+        _ => Err(CliError::usage(format!(
+            "--format expects original, jpeg, webp, png or avif, got '{value}'"
+        ))),
+    }
+}
+
+pub(crate) fn parse_export_format(value: &str) -> Result<ExportFormat, CliError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "original" => Ok(ExportFormat::Original),
+        "jpeg" | "jpg" => Ok(ExportFormat::Jpeg),
+        "webp" => Ok(ExportFormat::Webp),
+        "png" => Ok(ExportFormat::Png),
+        "avif" => Ok(ExportFormat::Avif),
+        _ => Err(CliError::usage(format!(
+            "--format expects original, jpeg, webp, png or avif, got '{value}'"
+        ))),
+    }
+}
+
+pub(crate) fn parse_metadata_policy(value: &str) -> Result<TransformMetadataPolicy, CliError> {
+    match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "keep_supported" => Ok(TransformMetadataPolicy::KeepSupported),
+        "strip_ai" => Ok(TransformMetadataPolicy::StripAi),
+        "strip_all" => Ok(TransformMetadataPolicy::StripAll),
+        _ => Err(CliError::usage(format!(
+            "--metadata-policy expects keep_supported, strip_ai or strip_all, got '{value}'"
+        ))),
+    }
+}
+
+pub(crate) fn parse_privacy_mode(value: &str) -> Result<MetadataPrivacyMode, CliError> {
+    match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "keep_all" => Ok(MetadataPrivacyMode::KeepAll),
+        "strip_prompt_only" => Ok(MetadataPrivacyMode::StripPromptOnly),
+        "strip_all_ai_metadata" => Ok(MetadataPrivacyMode::StripAllAiMetadata),
+        "strip_all" => Ok(MetadataPrivacyMode::StripAll),
+        _ => Err(CliError::usage(format!(
+            "--privacy expects keep_all, strip_prompt_only, strip_all_ai_metadata or strip_all, got '{value}'"
+        ))),
+    }
+}
+
+pub(crate) fn parse_sidecar_mode(value: &str) -> Result<ExportSidecar, CliError> {
+    match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "none" => Ok(ExportSidecar::None),
+        "text_prompt" => Ok(ExportSidecar::TextPrompt),
+        "json_metadata" => Ok(ExportSidecar::JsonMetadata),
+        _ => Err(CliError::usage(format!(
+            "--sidecar expects none, text_prompt or json_metadata, got '{value}'"
+        ))),
+    }
+}
+
+fn parse_positive_u32(raw: &str, flag: &str) -> Result<u32, CliError> {
+    let parsed = raw
+        .parse::<u32>()
+        .map_err(|_| CliError::usage(format!("{flag} expects a positive integer, got '{raw}'")))?;
+    if parsed == 0 {
+        return Err(CliError::usage(format!("{flag} must be at least 1")));
+    }
+    Ok(parsed)
+}
+
+fn parse_quality_value(raw: &str, flag: &str) -> Result<u8, CliError> {
+    let parsed = raw
+        .parse::<i64>()
+        .map_err(|_| CliError::usage(format!("{flag} expects an integer 1-100, got '{raw}'")))?;
+    if !(1..=100).contains(&parsed) {
+        return Err(CliError::usage(format!("{flag} must be between 1 and 100")));
+    }
+    Ok(parsed as u8)
+}
+
+fn parse_percent_value(raw: &str, flag: &str) -> Result<u32, CliError> {
+    let parsed = parse_positive_u32(raw, flag)?;
+    if parsed > 100 {
+        return Err(CliError::usage(format!("{flag} must be between 1 and 100")));
+    }
+    Ok(parsed)
+}
+
+fn parse_transform(args: &[String]) -> Result<TransformArgs, CliError> {
+    let mut ids = Vec::new();
+    let mut format = None;
+    let mut out = None;
+    let mut quality = None;
+    let mut max_edge = None;
+    let mut scale_percent = None;
+    let mut align_multiple = None;
+    let mut target_size_kb = None;
+    let mut metadata_policy = TransformMetadataPolicy::KeepSupported;
+    let mut overwrite = false;
+    let mut dry_run = false;
+    let mut plan_id = None;
+    let mut detach = false;
+    let mut positional_only = false;
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if positional_only {
+            ids.push(parse_id(arg, "transform")?);
+        } else {
+            match arg {
+                "--" => positional_only = true,
+                "--format" => {
+                    format = Some(parse_transform_format(take_value(
+                        args, &mut index, "--format",
+                    )?)?)
+                }
+                "--out" => out = Some(PathBuf::from(take_value(args, &mut index, "--out")?)),
+                "--quality" => {
+                    quality = Some(parse_quality_value(
+                        take_value(args, &mut index, "--quality")?,
+                        "--quality",
+                    )?)
+                }
+                "--max-edge" => {
+                    max_edge = Some(parse_positive_u32(
+                        take_value(args, &mut index, "--max-edge")?,
+                        "--max-edge",
+                    )?)
+                }
+                "--scale-percent" => {
+                    scale_percent = Some(parse_percent_value(
+                        take_value(args, &mut index, "--scale-percent")?,
+                        "--scale-percent",
+                    )?)
+                }
+                "--align-multiple" => {
+                    align_multiple = Some(parse_positive_u32(
+                        take_value(args, &mut index, "--align-multiple")?,
+                        "--align-multiple",
+                    )?)
+                }
+                "--target-size-kb" => {
+                    target_size_kb = Some(parse_positive_u32(
+                        take_value(args, &mut index, "--target-size-kb")?,
+                        "--target-size-kb",
+                    )?)
+                }
+                "--metadata-policy" => {
+                    metadata_policy =
+                        parse_metadata_policy(take_value(args, &mut index, "--metadata-policy")?)?;
+                }
+                "--overwrite" => overwrite = true,
+                "--dry-run" => dry_run = true,
+                "--detach" => detach = true,
+                "--plan" => plan_id = Some(take_value(args, &mut index, "--plan")?.to_string()),
+                other if other.starts_with("--format=") => {
+                    format = Some(parse_transform_format(&other["--format=".len()..])?)
+                }
+                other if other.starts_with("--out=") => {
+                    out = Some(PathBuf::from(&other["--out=".len()..]))
+                }
+                other if other.starts_with("--quality=") => {
+                    quality = Some(parse_quality_value(
+                        &other["--quality=".len()..],
+                        "--quality",
+                    )?)
+                }
+                other if other.starts_with("--max-edge=") => {
+                    max_edge = Some(parse_positive_u32(
+                        &other["--max-edge=".len()..],
+                        "--max-edge",
+                    )?)
+                }
+                other if other.starts_with("--scale-percent=") => {
+                    scale_percent = Some(parse_percent_value(
+                        &other["--scale-percent=".len()..],
+                        "--scale-percent",
+                    )?)
+                }
+                other if other.starts_with("--align-multiple=") => {
+                    align_multiple = Some(parse_positive_u32(
+                        &other["--align-multiple=".len()..],
+                        "--align-multiple",
+                    )?)
+                }
+                other if other.starts_with("--target-size-kb=") => {
+                    target_size_kb = Some(parse_positive_u32(
+                        &other["--target-size-kb=".len()..],
+                        "--target-size-kb",
+                    )?)
+                }
+                other if other.starts_with("--metadata-policy=") => {
+                    metadata_policy = parse_metadata_policy(&other["--metadata-policy=".len()..])?
+                }
+                other if other.starts_with("--plan=") => {
+                    plan_id = Some(other["--plan=".len()..].to_string())
+                }
+                other if other.starts_with("--") => {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{other}' for transform"
+                    )))
+                }
+                other => ids.push(parse_id(other, "transform")?),
+            }
+        }
+        if ids.len() > MAX_ITEMS_PER_CALL {
+            return Err(CliError::payload_too_large(format!(
+                "at most {MAX_ITEMS_PER_CALL} ids are accepted per call"
+            )));
+        }
+        index += 1;
+    }
+
+    let format = format
+        .ok_or_else(|| CliError::usage("transform requires --format <original|jpeg|webp|png>"))?;
+    if format == TransformFormat::Avif {
+        return Err(CliError::domain(
+            "avif_export_only",
+            "AVIF is export-only; transform supports original, png, jpeg or webp",
+        ));
+    }
+    let out = out.ok_or_else(|| CliError::usage("transform requires --out <dir>"))?;
+    if out.as_os_str().is_empty() {
+        return Err(CliError::usage("--out requires a non-empty path"));
+    }
+    if ids.is_empty() {
+        return Err(CliError::usage(
+            "usage: omera-cli transform <ids...> --format <fmt> --out <dir> [--max-edge N] [--overwrite] [--dry-run | --plan <id>]",
+        ));
+    }
+    let plan_id = parse_plan_arguments(dry_run, plan_id, "transform")?;
+    Ok(TransformArgs {
+        ids,
+        format,
+        out,
+        quality,
+        max_edge,
+        scale_percent,
+        align_multiple,
+        target_size_kb,
+        metadata_policy,
+        overwrite,
+        dry_run,
+        plan_id,
+        detach,
+    })
+}
+
+struct ExportCommon {
+    ids: Vec<i64>,
+    format: ExportFormat,
+    out: PathBuf,
+    quality: u8,
+    privacy: MetadataPrivacyMode,
+    sidecar: ExportSidecar,
+    filename_template: String,
+    max_edge: Option<u32>,
+    overwrite: bool,
+    dry_run: bool,
+    plan_id: Option<String>,
+    detach: bool,
+}
+
+fn parse_export_common(args: &[String], command: &str) -> Result<ExportCommon, CliError> {
+    let mut ids = Vec::new();
+    let mut format = None;
+    let mut out = None;
+    let mut quality = DEFAULT_EXPORT_QUALITY;
+    let mut privacy = MetadataPrivacyMode::StripAllAiMetadata;
+    let mut sidecar = ExportSidecar::None;
+    let mut filename_template = DEFAULT_EXPORT_TEMPLATE.to_string();
+    let mut max_edge = None;
+    let mut overwrite = false;
+    let mut dry_run = false;
+    let mut plan_id = None;
+    let mut detach = false;
+    let mut positional_only = false;
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if positional_only {
+            ids.push(parse_id(arg, command)?);
+        } else {
+            match arg {
+                "--" => positional_only = true,
+                "--format" => {
+                    format = Some(parse_export_format(take_value(
+                        args, &mut index, "--format",
+                    )?)?)
+                }
+                "--out" => out = Some(PathBuf::from(take_value(args, &mut index, "--out")?)),
+                "--quality" => {
+                    quality = parse_quality_value(
+                        take_value(args, &mut index, "--quality")?,
+                        "--quality",
+                    )?
+                }
+                "--privacy" => {
+                    privacy = parse_privacy_mode(take_value(args, &mut index, "--privacy")?)?
+                }
+                "--sidecar" => {
+                    sidecar = parse_sidecar_mode(take_value(args, &mut index, "--sidecar")?)?
+                }
+                "--filename-template" => {
+                    filename_template =
+                        take_value(args, &mut index, "--filename-template")?.to_string()
+                }
+                "--max-edge" => {
+                    max_edge = Some(parse_positive_u32(
+                        take_value(args, &mut index, "--max-edge")?,
+                        "--max-edge",
+                    )?)
+                }
+                "--overwrite" => overwrite = true,
+                "--dry-run" => dry_run = true,
+                "--detach" => detach = true,
+                "--plan" => plan_id = Some(take_value(args, &mut index, "--plan")?.to_string()),
+                other if other.starts_with("--format=") => {
+                    format = Some(parse_export_format(&other["--format=".len()..])?)
+                }
+                other if other.starts_with("--out=") => {
+                    out = Some(PathBuf::from(&other["--out=".len()..]))
+                }
+                other if other.starts_with("--quality=") => {
+                    quality = parse_quality_value(&other["--quality=".len()..], "--quality")?
+                }
+                other if other.starts_with("--privacy=") => {
+                    privacy = parse_privacy_mode(&other["--privacy=".len()..])?
+                }
+                other if other.starts_with("--sidecar=") => {
+                    sidecar = parse_sidecar_mode(&other["--sidecar=".len()..])?
+                }
+                other if other.starts_with("--filename-template=") => {
+                    filename_template = other["--filename-template=".len()..].to_string()
+                }
+                other if other.starts_with("--max-edge=") => {
+                    max_edge = Some(parse_positive_u32(
+                        &other["--max-edge=".len()..],
+                        "--max-edge",
+                    )?)
+                }
+                other if other.starts_with("--plan=") => {
+                    plan_id = Some(other["--plan=".len()..].to_string())
+                }
+                other if other.starts_with("--") => {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{other}' for {command}"
+                    )))
+                }
+                other => ids.push(parse_id(other, command)?),
+            }
+        }
+        if ids.len() > MAX_ITEMS_PER_CALL {
+            return Err(CliError::payload_too_large(format!(
+                "at most {MAX_ITEMS_PER_CALL} ids are accepted per call"
+            )));
+        }
+        index += 1;
+    }
+    if filename_template.trim().is_empty() {
+        filename_template = DEFAULT_EXPORT_TEMPLATE.to_string();
+    }
+    let format = format.ok_or_else(|| {
+        CliError::usage(format!(
+            "{command} requires --format <original|jpeg|webp|png|avif>"
+        ))
+    })?;
+    Ok(ExportCommon {
+        ids,
+        format,
+        out: out.unwrap_or_default(),
+        quality,
+        privacy,
+        sidecar,
+        filename_template,
+        max_edge,
+        overwrite,
+        dry_run,
+        plan_id,
+        detach,
+    })
+}
+
+fn parse_export(args: &[String]) -> Result<ExportArgs, CliError> {
+    let common = parse_export_common(args, "export")?;
+    if common.out.as_os_str().is_empty() {
+        return Err(CliError::usage("export requires --out <dir>"));
+    }
+    if common.ids.is_empty() {
+        return Err(CliError::usage(
+            "usage: omera-cli export <ids...> --format <fmt> --out <dir> [--max-edge N] [--overwrite] [--dry-run | --plan <id>]",
+        ));
+    }
+    let plan_id = parse_plan_arguments(common.dry_run, common.plan_id, "export")?;
+    Ok(ExportArgs {
+        ids: common.ids,
+        format: common.format,
+        out: common.out,
+        quality: common.quality,
+        privacy: common.privacy,
+        sidecar: common.sidecar,
+        filename_template: common.filename_template,
+        max_edge: common.max_edge,
+        overwrite: common.overwrite,
+        dry_run: common.dry_run,
+        plan_id,
+        detach: common.detach,
+    })
+}
+
+fn parse_estimate_export(args: &[String]) -> Result<EstimateExportArgs, CliError> {
+    let mut ids = Vec::new();
+    let mut format = ExportFormat::Webp;
+    let mut quality = DEFAULT_EXPORT_QUALITY;
+    let mut privacy = MetadataPrivacyMode::StripAllAiMetadata;
+    let mut sidecar = ExportSidecar::None;
+    let mut filename_template = DEFAULT_EXPORT_TEMPLATE.to_string();
+    let mut max_edge = None;
+    let mut positional_only = false;
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if positional_only {
+            ids.push(parse_id(arg, "estimate-export")?);
+        } else {
+            match arg {
+                "--" => positional_only = true,
+                "--format" => {
+                    format = parse_export_format(take_value(args, &mut index, "--format")?)?
+                }
+                "--quality" => {
+                    quality = parse_quality_value(
+                        take_value(args, &mut index, "--quality")?,
+                        "--quality",
+                    )?
+                }
+                "--privacy" => {
+                    privacy = parse_privacy_mode(take_value(args, &mut index, "--privacy")?)?
+                }
+                "--sidecar" => {
+                    sidecar = parse_sidecar_mode(take_value(args, &mut index, "--sidecar")?)?
+                }
+                "--filename-template" => {
+                    filename_template =
+                        take_value(args, &mut index, "--filename-template")?.to_string()
+                }
+                "--max-edge" => {
+                    max_edge = Some(parse_positive_u32(
+                        take_value(args, &mut index, "--max-edge")?,
+                        "--max-edge",
+                    )?)
+                }
+                other if other.starts_with("--format=") => {
+                    format = parse_export_format(&other["--format=".len()..])?
+                }
+                other if other.starts_with("--quality=") => {
+                    quality = parse_quality_value(&other["--quality=".len()..], "--quality")?
+                }
+                other if other.starts_with("--privacy=") => {
+                    privacy = parse_privacy_mode(&other["--privacy=".len()..])?
+                }
+                other if other.starts_with("--sidecar=") => {
+                    sidecar = parse_sidecar_mode(&other["--sidecar=".len()..])?
+                }
+                other if other.starts_with("--filename-template=") => {
+                    filename_template = other["--filename-template=".len()..].to_string()
+                }
+                other if other.starts_with("--max-edge=") => {
+                    max_edge = Some(parse_positive_u32(
+                        &other["--max-edge=".len()..],
+                        "--max-edge",
+                    )?)
+                }
+                other if other.starts_with("--") => {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{other}' for estimate-export"
+                    )))
+                }
+                other => ids.push(parse_id(other, "estimate-export")?),
+            }
+        }
+        if ids.len() > MAX_ITEMS_PER_CALL {
+            return Err(CliError::payload_too_large(format!(
+                "at most {MAX_ITEMS_PER_CALL} ids are accepted per call"
+            )));
+        }
+        index += 1;
+    }
+    if ids.is_empty() {
+        return Err(CliError::usage(
+            "usage: omera-cli estimate-export <ids...> [--format <fmt>] [--quality N] [--privacy <mode>] [--sidecar <mode>] [--max-edge N]",
+        ));
+    }
+    if filename_template.trim().is_empty() {
+        filename_template = DEFAULT_EXPORT_TEMPLATE.to_string();
+    }
+    Ok(EstimateExportArgs {
+        ids,
+        format,
+        quality,
+        privacy,
+        sidecar,
+        filename_template,
+        max_edge,
+    })
+}
+
+fn parse_export_manifest(args: &[String]) -> Result<ExportManifestArgs, CliError> {
+    let mut ids = Vec::new();
+    let mut out = None;
+    let mut format = None;
+    let mut overwrite = false;
+    let mut positional_only = false;
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if positional_only {
+            ids.push(parse_id(arg, "export-manifest")?);
+        } else {
+            match arg {
+                "--" => positional_only = true,
+                "--out" => out = Some(PathBuf::from(take_value(args, &mut index, "--out")?)),
+                "--format" => {
+                    let raw = take_value(args, &mut index, "--format")?.to_string();
+                    format = Some(parse_manifest_format(&raw)?);
+                }
+                "--overwrite" => overwrite = true,
+                other if other.starts_with("--out=") => {
+                    out = Some(PathBuf::from(&other["--out=".len()..]))
+                }
+                other if other.starts_with("--format=") => {
+                    format = Some(parse_manifest_format(&other["--format=".len()..])?)
+                }
+                other if other.starts_with("--") => {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{other}' for export-manifest"
+                    )))
+                }
+                other => ids.push(parse_id(other, "export-manifest")?),
+            }
+        }
+        if ids.len() > MAX_MANIFEST_IDS {
+            return Err(CliError::payload_too_large(format!(
+                "export-manifest accepts at most {MAX_MANIFEST_IDS} ids per call"
+            )));
+        }
+        index += 1;
+    }
+    let out = out.ok_or_else(|| CliError::usage("export-manifest requires --out <file>"))?;
+    if out.as_os_str().is_empty() {
+        return Err(CliError::usage("--out requires a non-empty path"));
+    }
+    if ids.is_empty() {
+        return Err(CliError::usage(
+            "usage: omera-cli export-manifest <ids...> --out <file> [--format json|csv] [--overwrite]",
+        ));
+    }
+    Ok(ExportManifestArgs {
+        ids,
+        out,
+        format,
+        overwrite,
+    })
+}
+
+pub(crate) fn parse_manifest_format(value: &str) -> Result<String, CliError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "json" => Ok("json".to_string()),
+        "csv" => Ok("csv".to_string()),
+        _ => Err(CliError::usage(format!(
+            "--format expects json or csv, got '{value}'"
+        ))),
+    }
+}
+
 fn parse_job_id(args: &[String], command: &str) -> Result<String, CliError> {
     match args {
         [id] if !id.starts_with("--") && !id.trim().is_empty() => Ok(id.clone()),
@@ -1622,6 +2268,17 @@ COMMANDS:
                             Send files to the OS trash (dry-run plan by default)
     cull --stack <id> --min-rating <1-10> [--dry-run | --plan <ID>]
                             Trash stack drafts below the rating threshold (never the hero)
+    transform <ID...> --format <fmt> --out <dir> [--max-edge N] [--overwrite]
+                [--dry-run | --plan <ID>]
+                            Stage transformed copies into an explicit output folder
+    export <ID...> --format <fmt> --out <dir> [--quality N] [--privacy <mode>]
+                [--sidecar <mode>] [--filename-template <t>] [--max-edge N]
+                [--overwrite] [--dry-run | --plan <ID>]
+                            Export copies using the app's filename/format rules
+    estimate-export <ID...> [--format <fmt>] [--quality N] [--privacy <mode>]
+                            Pre-flight size/format estimate without writing files
+    export-manifest <ID...> --out <file> [--format json|csv] [--overwrite]
+                            Write an asset identity manifest (max 100 ids per call)
     tags                    List tags with counts
     tags create <name> [--color <hex>]
                             Create a tag

@@ -1,4 +1,4 @@
-# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations and jobs)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
@@ -8,8 +8,8 @@ library pinning, read/search tools and preview image tools (bounded thumbnails
 and numbered contact sheets). M3 adds the metadata write commands and the
 `organize` MCP tools (tags, albums, ratings, favorites, NSFW flags). M4 adds
 folder registration/scan, managed import, move, trash, stack-draft cull,
-persisted background jobs and dry-run execution plans; transform/export and
-manifests follow in the remaining M4 issue. This
+persisted background jobs, dry-run execution plans, batch transform/export
+(resumable jobs), export size estimates and asset manifests. This
 implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
 ([#501](https://github.com/BerryUIKI/Omera/issues/501)). Inference and
 multi-library support follow in later milestones
@@ -42,10 +42,12 @@ creates a library database implicitly: a missing path returns `library_not_found
 Locks are bound to the canonicalized library database identity (never to the
 app-data directory), so the desktop app and CLI sharing one `omera.db` take the
 same OS advisory lock even with different `--data-dir` values. Reads and search
-are lock-free. File-mutating operations (scan, import, move, trash, cull,
-harvest, cleanup, transform, export) take the exclusive file-operation lock;
+are lock-free. File-mutating operations on library media (scan, import, move,
+trash, cull, harvest, cleanup) take the exclusive file-operation lock;
 migrations, restore and `recover` take the exclusive whole-library
-schema/recovery lock, which also excludes file operations. Locks are released
+schema/recovery lock, which also excludes file operations. Transform and export
+jobs only read source media and write to their explicit `--out` directory, so
+they do not take the library file-operation lock. Locks are released
 automatically if the owning process dies; owner metadata in the lock file is
 diagnostics only. A conflict returns exit code `4` (`operation_in_progress`);
 `--wait <seconds>` (0–300) waits up to that bound before reporting it. Desktop
@@ -172,6 +174,18 @@ omera-cli import <paths...> --folder <id> [--copy|--move] [--transform-spec <jso
 omera-cli move <ids...> --to <folder-id> [--dry-run | --plan <id>]
 omera-cli trash <ids...> [--dry-run | --plan <id>]
 omera-cli cull --stack <id> --min-rating <1..=10> [--dry-run | --plan <id>]
+omera-cli transform <ids...> --format <original|jpeg|webp|png> --out <dir>
+             [--quality N] [--max-edge N] [--scale-percent N] [--align-multiple N]
+             [--target-size-kb N] [--metadata-policy keep_supported|strip_ai|strip_all]
+             [--overwrite] [--dry-run] [--plan <id>] [--detach]
+omera-cli export <ids...> --format <original|jpeg|png|webp|avif> --out <dir>
+             [--quality N] [--privacy keep_all|strip_prompt_only|strip_all_ai_metadata|strip_all]
+             [--sidecar none|text_prompt|json_metadata]
+             [--filename-template TEMPLATE] [--max-edge N]
+             [--overwrite] [--dry-run] [--plan <id>] [--detach]
+omera-cli estimate-export <ids...> [--format <original|jpeg|png|webp|avif>] [--quality N]
+             [--max-edge N] [--privacy ...] [--sidecar ...] [--filename-template ...]
+omera-cli export-manifest <ids...> --out <file> [--format json|csv] [--overwrite]
 ```
 
 - `folders add` mirrors the desktop validation and takes the shared
@@ -218,6 +232,57 @@ omera-cli cull --stack <id> --min-rating <1..=10> [--dry-run | --plan <id>]
   `operation_in_progress` (exit 4), and pending recovery blocks mutation with
   `recovery_pending` (exit 5).
 
+## Batch transform, export and manifests (M4)
+
+```bash
+omera-cli transform 42 43 --format webp --out ./transformed --max-edge 2048 --dry-run
+omera-cli transform 42 43 --format webp --out ./transformed --max-edge 2048 --plan plan_xxx
+omera-cli export 42 43 --format jpeg --out ./export --quality 90 --filename-template "{name}"
+omera-cli export 42 --format png --out ./export --privacy keep-all --sidecar text-prompt
+omera-cli estimate-export 42 43 --format webp --quality 85
+omera-cli export-manifest 42 43 --out manifest.json
+omera-cli export-manifest 42 43 --out manifest.csv --format csv --overwrite
+```
+
+- `transform` re-encodes or converts to `jpeg`/`webp`/`png`/`original`
+  (AVIF is export-only: `avif_export_only`, exit 1) using the shared staged
+  transform pipeline (resize, scale, alignment, target-size budget, metadata
+  policy). `export` writes the chosen format (`jpeg`, `png`, `webp`, `avif`)
+  with privacy stripping, optional prompt/metadata sidecars and filename
+  templates (`{name}`, `{id}`, …). Both require an explicit `--out` directory
+  and 1–10,000 file ids; `--out` never defaults to the library. Source
+  originals are read-only: a destination (or sidecar) that resolves to a
+  source original is refused with `destination_overwrites_source` (exit 4),
+  even with `--overwrite`.
+- Existing destinations are never replaced silently. Without `--overwrite` a
+  conflict returns `destination_exists` (exit 4). With `--overwrite` and no
+  plan, the command returns a conflict plan (`dry_run: true`,
+  `plan_required: true`, `conflicts` listing every existing destination path)
+  without writing; executing that plan requires the same `--overwrite` and
+  `--plan <id>`. Dry runs (`--dry-run`) persist a plan bound to the library,
+  operation, output directory, parameters (including format and options),
+  required permission `export` and the source item states. Changed options
+  return `plan_mismatch`; changed/missing source state returns `plan_stale`;
+  expired or reused plans return `plan_expired` / `plan_used`.
+- Executions are persisted `transform`/`export` jobs (inline by default,
+  `--detach` for a worker). Each item reports its source and output path,
+  `status`, `error_code`/`error`, output size, SHA-256 and dimensions; the
+  summary adds `total`, `succeeded`, `failed`, `skipped` and `canceled`.
+  Cancellation is cooperative between items. Jobs checkpoint each verified
+  output (`output_path`, `sha256`, sidecars); `jobs resume` skips outputs that
+  still verify and regenerates owned outputs that are missing or no longer
+  match, so an interrupted batch can be resumed safely.
+- `estimate-export` is read-only and reports per-file `original_bytes`,
+  `estimated_bytes`, format and totals plus `savings_percent` without writing
+  media. `export-manifest` writes a versioned (`manifest_version: 1`) JSON or
+  CSV identity manifest with `file_id`, `asset_id`, `library_id`, `root_id`,
+  `relative_path`, `content_sha256`, `availability`, `storage_backend` and
+  `path`. It is read-only with respect to the library and caps each call at
+  100 ids (`payload_too_large`, exit 2). An existing manifest file requires
+  `--overwrite` (`destination_exists`, exit 4); JSON is the default format
+  unless `--format csv` or a `.csv` output path is used. `--read-only` refuses
+  transform/export/manifest writes but permits `estimate-export`.
+
 ## Background jobs and plans (M4)
 
 ```bash
@@ -255,7 +320,9 @@ omera-cli jobs resume <job-id> [--detach]
   mutating: bound-attribute differences return `plan_mismatch`, changed or
   missing targets return `plan_stale`, and expired/used plans return
   `plan_expired` / `plan_used` (all exit 4). Only the plan record is written
-  by a dry run.
+  by a dry run. A `queued` job has not been claimed by a worker yet, so its
+  owner process exiting between creation and worker startup does not mark it
+  interrupted; an orphaned `running` job is reported as `interrupted`.
 
 ## MCP server (M2)
 
@@ -383,6 +450,36 @@ same per-item outcome shape; annotations are `readOnlyHint: false`, with
 Over 10,000 ids returns the tool error `payload_too_large`; an invalid rating
 returns `invalid_rating`; an empty id array is a protocol invalid-params error.
 
+### M4 export tools (permission `export`)
+
+Listed and callable only with `--allow export` (and not `--read-only`). All
+three are annotated `readOnlyHint: false`, `destructiveHint: true` because
+they write files outside the library (never source originals without the
+source-overlap guard).
+
+- `transform_files` (`file_ids`, `format`, `out`, optional `max_edge`,
+  `quality`, `metadata_policy`, `overwrite`, `dry_run`, `plan_id`,
+  `wait_seconds`) runs the shared transform pipeline.
+- `export_files` (`file_ids`, `format`, `out`, optional `quality` default 85,
+  `privacy` default `strip_all_ai_metadata`, `sidecar` default `none`,
+  `filename_template` default `{name}`, `max_edge`, `overwrite`, `dry_run`,
+  `plan_id`, `wait_seconds`) runs the shared export pipeline.
+- `export_manifest` (`file_ids`, `out`, optional `format` `json|csv`,
+  `overwrite`) writes the identity manifest; 1–100 ids, over the cap returns
+  `payload_too_large`.
+
+`dry_run` defaults to `false` for transform/export (unlike the destructive
+library file tools) and `wait_seconds` (1–300) opts into an inline bounded
+wait; without it the tool returns a detached job handle. Conflicting
+destinations still require `--overwrite` semantics: a call with
+`overwrite: true` and no `plan_id` returns the conflict plan
+(`dry_run: true`, `plan_required: true`) and the caller executes it by passing
+the same arguments plus `plan_id`. `dry_run: true` with `plan_id` and
+`dry_run: false` without a plan for destructive tools are usage errors; for
+transform/export `dry_run: true` + `plan_id` is likewise a usage error. Over
+10,000 ids returns `payload_too_large`; an empty or non-integer id array is an
+invalid-params protocol error.
+
 ### M4 job tools
 
 - `list_jobs` (`limit` 1–200 default 50, optional `type` and `state`) and
@@ -483,9 +580,13 @@ library has several roots.
 
 ## Known limitations
 
-- M4 currently provides folders, scan, import, move, trash, cull, the persisted
-  job lifecycle and the plan foundation; transform/export/manifest commands and
-  their MCP tools land with the remaining M4 issue, and inference with M5.
+- M4 covers folders, scan, import, move, trash, cull, the persisted job
+  lifecycle, dry-run plans, transform/export (including resumable output jobs),
+  export estimates and asset manifests. MCP inference tools and model
+  downloads arrive with M5
+  ([#511](https://github.com/BerryUIKI/Omera/issues/511)); transform/export
+  jobs do not take the library file-operation lock because they only write to
+  their explicit `--out` directory.
 - M2's Preview release still requires field acceptance against the Huayuqi
   library in Berry Workspace (find programmer-style avatars, 25-image numbered
   contact sheet, first pixel-smile draft, version compare, duplicate

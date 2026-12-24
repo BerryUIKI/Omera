@@ -159,7 +159,7 @@ fn require_move_destination(db: &Database, folder_id: i64) -> Result<Folder, Cli
     Ok(folder)
 }
 
-fn observed_plan_item(file: &ImageFile) -> PlanItem {
+pub(crate) fn observed_plan_item(file: &ImageFile) -> PlanItem {
     let metadata = std::fs::metadata(&file.path)
         .ok()
         .filter(|meta| meta.is_file());
@@ -176,7 +176,7 @@ fn observed_plan_item(file: &ImageFile) -> PlanItem {
     }
 }
 
-fn load_files(db: &Database, ids: &[i64]) -> Result<Vec<ImageFile>, CliError> {
+pub(crate) fn load_files(db: &Database, ids: &[i64]) -> Result<Vec<ImageFile>, CliError> {
     let mut files = Vec::with_capacity(ids.len());
     for id in ids {
         let file = db.get_file_by_id(*id)?.ok_or_else(|| {

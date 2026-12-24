@@ -16,15 +16,18 @@ use omera_storage::{Database, DatabaseError};
 use serde_json::{json, Map, Value};
 
 use crate::args::{
-    AddFolderArgs, AlbumCreateArgs, AlbumDeleteArgs, AlbumFilesArgs, AlbumRenameArgs, Command,
-    CullArgs, FlagArgs, GlobalOptions, ImportArgs, JobsListArgs, JobsStatusArgs, McpArgs, MoveArgs,
-    RateArgs, ResolveArgs, SearchArgs, ShowArgs, StatsArgs, TagFilesArgs, TrashArgs, DEFAULT_LIMIT,
-    MAX_ITEMS_PER_CALL, MAX_LIMIT,
+    parse_export_format, parse_manifest_format, parse_metadata_policy, parse_privacy_mode,
+    parse_sidecar_mode, parse_transform_format, AddFolderArgs, AlbumCreateArgs, AlbumDeleteArgs,
+    AlbumFilesArgs, AlbumRenameArgs, Command, CullArgs, ExportArgs, ExportManifestArgs, FlagArgs,
+    GlobalOptions, ImportArgs, JobsListArgs, JobsStatusArgs, McpArgs, MoveArgs, RateArgs,
+    ResolveArgs, SearchArgs, ShowArgs, StatsArgs, TagFilesArgs, TransformArgs, TrashArgs,
+    DEFAULT_EXPORT_TEMPLATE, DEFAULT_LIMIT, MAX_ITEMS_PER_CALL, MAX_LIMIT, MAX_MANIFEST_IDS,
 };
 use crate::commands;
 use crate::error::CliError;
 use crate::jobs as cli_jobs;
 use crate::library::{library_id, resolve};
+use crate::output_ops::{self, RunMode};
 use crate::permissions::{missing_permissions_text, Permission, PermissionSet};
 use crate::preview::{
     self, PreviewFormat, DEFAULT_CONTACT_SHEET_COLUMNS, DEFAULT_CONTACT_SHEET_EDGE,
@@ -1293,6 +1296,162 @@ fn schema_cull_files() -> Value {
     object_schema(properties, &["stack_id", "min_rating"])
 }
 
+fn output_control_properties(properties: &mut Map<String, Value>) {
+    properties.insert(
+        "overwrite".into(),
+        boolean_property(
+            "Allow replacing existing destination files. Existing destinations require overwrite: true plus a conflict plan.",
+        ),
+    );
+    properties.insert(
+        "dry_run".into(),
+        boolean_property(
+            "Default false. When true, resolve destinations and return a persisted plan (including a conflict plan when overwrite is true) without writing outputs.",
+        ),
+    );
+    properties.insert(
+        "plan_id".into(),
+        string_property(
+            "Plan id from a previous dry run or conflict plan; executes after re-validating every bound attribute and destination state.",
+        ),
+    );
+    properties.insert(
+        "wait_seconds".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": cli_jobs::MAX_JOB_WAIT_SECONDS,
+            "description": "Optional bounded inline wait for the output job; omit to return a detached job handle immediately.",
+        }),
+    );
+}
+
+fn schema_transform_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("Managed-vault file ids to transform (1 to 10000 per call)."),
+    );
+    properties.insert(
+        "format".into(),
+        json!({
+            "type": "string",
+            "enum": ["original", "jpeg", "webp", "png"],
+            "description": "Target transform format (AVIF is export-only).",
+        }),
+    );
+    properties.insert(
+        "out".into(),
+        string_property("Explicit output directory (required; sources are never modified)."),
+    );
+    properties.insert(
+        "max_edge".into(),
+        integer_property("Optional maximum output edge in pixels."),
+    );
+    properties.insert(
+        "quality".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Optional lossy quality 1-100.",
+        }),
+    );
+    properties.insert(
+        "metadata_policy".into(),
+        json!({
+            "type": "string",
+            "enum": ["keep_supported", "strip_ai", "strip_all"],
+            "default": "keep_supported",
+        }),
+    );
+    output_control_properties(&mut properties);
+    object_schema(properties, &["file_ids", "format", "out"])
+}
+
+fn schema_export_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids to export (1 to 10000 per call)."),
+    );
+    properties.insert(
+        "format".into(),
+        json!({
+            "type": "string",
+            "enum": ["original", "jpeg", "webp", "png", "avif"],
+        }),
+    );
+    properties.insert(
+        "out".into(),
+        string_property("Explicit output directory (required)."),
+    );
+    properties.insert(
+        "quality".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 85,
+        }),
+    );
+    properties.insert(
+        "privacy".into(),
+        json!({
+            "type": "string",
+            "enum": ["keep_all", "strip_prompt_only", "strip_all_ai_metadata", "strip_all"],
+            "default": "strip_all_ai_metadata",
+        }),
+    );
+    properties.insert(
+        "sidecar".into(),
+        json!({
+            "type": "string",
+            "enum": ["none", "text_prompt", "json_metadata"],
+            "default": "none",
+        }),
+    );
+    properties.insert(
+        "filename_template".into(),
+        json!({
+            "type": "string",
+            "default": DEFAULT_EXPORT_TEMPLATE,
+            "description": "Filename template using {name}, {id}, {date}, {model}, {seed}, {rating} and {index}.",
+        }),
+    );
+    properties.insert(
+        "max_edge".into(),
+        integer_property("Optional maximum output edge in pixels."),
+    );
+    output_control_properties(&mut properties);
+    object_schema(properties, &["file_ids", "format", "out"])
+}
+
+fn schema_export_manifest() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids to include in the manifest (1 to 100 per call)."),
+    );
+    properties.insert(
+        "out".into(),
+        string_property("Explicit manifest output file path."),
+    );
+    properties.insert(
+        "format".into(),
+        json!({
+            "type": "string",
+            "enum": ["json", "csv"],
+            "description": "Manifest format; defaults to CSV when out ends with .csv, otherwise JSON.",
+        }),
+    );
+    properties.insert(
+        "overwrite".into(),
+        boolean_property("Allow replacing an existing manifest file."),
+    );
+    object_schema(properties, &["file_ids", "out"])
+}
+
 fn parse_mcp_plan_arguments(args: &ToolArgs) -> Result<(bool, Option<String>), ToolError> {
     let dry_run = args.optional_bool("dry_run")?;
     let plan_id = args.optional_string("plan_id")?;
@@ -1507,6 +1666,209 @@ fn tool_cull_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolEr
             dry_run,
             plan_id,
         }),
+    )
+    .map_err(Into::into)
+}
+
+fn parse_output_plan_flags(args: &ToolArgs) -> Result<(bool, Option<String>), ToolError> {
+    let dry_run = args.optional_bool("dry_run")?.unwrap_or(false);
+    let plan_id = args.optional_string("plan_id")?;
+    let plan_id = match plan_id {
+        Some(id) if id.trim().is_empty() => {
+            return Err(ToolError::Domain(CliError::usage(
+                "'plan_id' must not be empty",
+            )))
+        }
+        some => some,
+    };
+    if dry_run && plan_id.is_some() {
+        return Err(ToolError::Domain(CliError::usage(
+            "'plan_id' and 'dry_run: true' cannot be combined",
+        )));
+    }
+    Ok((dry_run, plan_id))
+}
+
+fn parse_output_wait_mode(args: &ToolArgs) -> Result<RunMode, ToolError> {
+    let wait_seconds = args
+        .optional_usize("wait_seconds")?
+        .map(|value| value as u64);
+    match wait_seconds {
+        None => Ok(RunMode::Detached),
+        Some(seconds) if seconds == 0 || seconds > cli_jobs::MAX_JOB_WAIT_SECONDS => {
+            Err(ToolError::Domain(CliError::usage(format!(
+                "'wait_seconds' must be between 1 and {}",
+                cli_jobs::MAX_JOB_WAIT_SECONDS
+            ))))
+        }
+        Some(seconds) => Ok(RunMode::Wait(seconds)),
+    }
+}
+
+fn optional_positive_u32(args: &ToolArgs, key: &str) -> Result<Option<u32>, ToolError> {
+    let Some(value) = args.optional_i64(key)? else {
+        return Ok(None);
+    };
+    if value <= 0 || value > u32::MAX as i64 {
+        return Err(ToolError::InvalidParams(format!(
+            "'{key}' must be a positive integer"
+        )));
+    }
+    Ok(Some(value as u32))
+}
+
+fn optional_quality(
+    args: &ToolArgs,
+    key: &str,
+    default: Option<u8>,
+) -> Result<Option<u8>, ToolError> {
+    let Some(value) = args.optional_i64(key)? else {
+        return Ok(default);
+    };
+    if !(1..=100).contains(&value) {
+        return Err(ToolError::InvalidParams(format!(
+            "'{key}' must be between 1 and 100"
+        )));
+    }
+    Ok(Some(value as u8))
+}
+
+fn parse_mcp_usage<T>(result: Result<T, CliError>) -> Result<T, ToolError> {
+    result.map_err(|error| ToolError::InvalidParams(error.message))
+}
+
+fn tool_transform_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[
+        "file_ids",
+        "format",
+        "out",
+        "max_edge",
+        "quality",
+        "metadata_policy",
+        "overwrite",
+        "dry_run",
+        "plan_id",
+        "wait_seconds",
+    ])?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let format = parse_mcp_usage(parse_transform_format(&args.required_string("format")?))?;
+    let out_text = args.required_string("out")?;
+    if out_text.trim().is_empty() {
+        return Err(ToolError::InvalidParams(
+            "'out' must not be empty".to_string(),
+        ));
+    }
+    let max_edge = optional_positive_u32(args, "max_edge")?;
+    let quality = optional_quality(args, "quality", None)?;
+    let metadata_policy = match args.optional_string("metadata_policy")? {
+        Some(value) => parse_mcp_usage(parse_metadata_policy(&value))?,
+        None => Default::default(),
+    };
+    let overwrite = args.optional_bool("overwrite")?.unwrap_or(false);
+    let (dry_run, plan_id) = parse_output_plan_flags(args)?;
+    let mode = parse_output_wait_mode(args)?;
+    let command_args = TransformArgs {
+        ids,
+        format,
+        out: PathBuf::from(out_text),
+        quality,
+        max_edge,
+        scale_percent: None,
+        align_multiple: None,
+        target_size_kb: None,
+        metadata_policy,
+        overwrite,
+        dry_run,
+        plan_id,
+        detach: false,
+    };
+    output_ops::run_transform(&state.global, &command_args, mode).map_err(Into::into)
+}
+
+fn tool_export_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[
+        "file_ids",
+        "format",
+        "out",
+        "quality",
+        "privacy",
+        "sidecar",
+        "filename_template",
+        "max_edge",
+        "overwrite",
+        "dry_run",
+        "plan_id",
+        "wait_seconds",
+    ])?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let format = parse_mcp_usage(parse_export_format(&args.required_string("format")?))?;
+    let out_text = args.required_string("out")?;
+    if out_text.trim().is_empty() {
+        return Err(ToolError::InvalidParams(
+            "'out' must not be empty".to_string(),
+        ));
+    }
+    let quality = optional_quality(args, "quality", Some(85))?.unwrap_or(85);
+    let privacy = match args.optional_string("privacy")? {
+        Some(value) => parse_mcp_usage(parse_privacy_mode(&value))?,
+        None => Default::default(),
+    };
+    let sidecar = match args.optional_string("sidecar")? {
+        Some(value) => parse_mcp_usage(parse_sidecar_mode(&value))?,
+        None => Default::default(),
+    };
+    let filename_template = args
+        .optional_string("filename_template")?
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_EXPORT_TEMPLATE.to_string());
+    let max_edge = optional_positive_u32(args, "max_edge")?;
+    let overwrite = args.optional_bool("overwrite")?.unwrap_or(false);
+    let (dry_run, plan_id) = parse_output_plan_flags(args)?;
+    let mode = parse_output_wait_mode(args)?;
+    let command_args = ExportArgs {
+        ids,
+        format,
+        out: PathBuf::from(out_text),
+        quality,
+        privacy,
+        sidecar,
+        filename_template,
+        max_edge,
+        overwrite,
+        dry_run,
+        plan_id,
+        detach: false,
+    };
+    output_ops::run_export(&state.global, &command_args, mode).map_err(Into::into)
+}
+
+fn tool_export_manifest(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_ids", "out", "format", "overwrite"])?;
+    let ids = args.required_id_array("file_ids", 1, MAX_ITEMS_PER_CALL)?;
+    if ids.len() > MAX_MANIFEST_IDS {
+        return Err(ToolError::Domain(CliError::payload_too_large(format!(
+            "'file_ids' accepts at most {MAX_MANIFEST_IDS} ids for a manifest"
+        ))));
+    }
+    let out_text = args.required_string("out")?;
+    if out_text.trim().is_empty() {
+        return Err(ToolError::InvalidParams(
+            "'out' must not be empty".to_string(),
+        ));
+    }
+    let format = match args.optional_string("format")? {
+        Some(value) => Some(parse_mcp_usage(parse_manifest_format(&value))?),
+        None => None,
+    };
+    let overwrite = args.optional_bool("overwrite")?.unwrap_or(false);
+    output_ops::run_export_manifest(
+        &state.global,
+        &ExportManifestArgs {
+            ids,
+            out: PathBuf::from(out_text),
+            format,
+            overwrite,
+        },
     )
     .map_err(Into::into)
 }
@@ -2685,6 +3047,36 @@ static TOOLS: &[ToolSpec] = &[
         destructive: true,
         input_schema: schema_cull_files,
         handler: ToolHandler::Json(tool_cull_files),
+    },
+    ToolSpec {
+        name: "transform_files",
+        description: "Transform up to 10000 managed-vault files into an explicit output directory using the app's transform rules; originals are never modified. Existing destinations need overwrite: true plus a conflict plan. Runs as a job (detached handle by default; wait_seconds waits inline).",
+        base_permissions: &[Permission::Export],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: true,
+        input_schema: schema_transform_files,
+        handler: ToolHandler::Json(tool_transform_files),
+    },
+    ToolSpec {
+        name: "export_files",
+        description: "Export up to 10000 files into an explicit output directory using the app's filename/format/privacy rules and report per-item output paths. Existing destinations need overwrite: true plus a conflict plan. Runs as a job (detached handle by default; wait_seconds waits inline).",
+        base_permissions: &[Permission::Export],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: true,
+        input_schema: schema_export_files,
+        handler: ToolHandler::Json(tool_export_files),
+    },
+    ToolSpec {
+        name: "export_manifest",
+        description: "Write a JSON or CSV manifest of asset identity fields (file_id, asset_id, library_id, root_id, relative_path, content_sha256, availability, storage_backend) for 1 to 100 files.",
+        base_permissions: &[Permission::Export],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: true,
+        input_schema: schema_export_manifest,
+        handler: ToolHandler::Json(tool_export_manifest),
     },
 ];
 

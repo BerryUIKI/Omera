@@ -91,6 +91,16 @@ pub fn run_job(global: &GlobalOptions, job_id: &str) -> Result<JobRecord, CliErr
 
     let outcome = match job.job_type.as_str() {
         "scan" => run_scan_job(&db, &resolved, &job),
+        "transform" | "export" => {
+            crate::output_ops::run_output_job(&db, &job).map(|outcome| match outcome {
+                crate::output_ops::OutputJobOutcome::Succeeded(value) => {
+                    JobOutcome::Succeeded(value)
+                }
+                crate::output_ops::OutputJobOutcome::Cancelled(value) => {
+                    JobOutcome::Cancelled(value)
+                }
+            })
+        }
         other => Err(format!("unsupported job type '{other}'")),
     };
 
