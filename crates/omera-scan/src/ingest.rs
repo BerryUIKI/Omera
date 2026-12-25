@@ -322,6 +322,9 @@ fn ingest_bytes_inner(
         ..
     } = *request;
 
+    if let Some(pointer) = omera_metadata::parse_lfs_pointer(item.bytes) {
+        return Err(lfs_pointer_message(&pointer));
+    }
     let container = omera_metadata::detect_container(item.bytes).ok_or_else(|| {
         "The content is not an image or video container Omera can index".to_string()
     })?;
@@ -427,10 +430,13 @@ fn ingest_path_inner(db: &Database, request: &IngestRequest<'_>, source: &Path) 
         return canceled_outcome();
     }
 
-    let head = match read_head(source, 16) {
+    let head = match read_head(source, omera_metadata::lfs::MAX_POINTER_BYTES + 1) {
         Ok(head) => head,
         Err(error) => return IngestOutcome::failed(name, error),
     };
+    if let Some(pointer) = omera_metadata::parse_lfs_pointer(&head) {
+        return IngestOutcome::failed(name, lfs_pointer_message(&pointer));
+    }
     let Some(container) = omera_metadata::detect_container(&head) else {
         return IngestOutcome::failed(
             name,
@@ -679,6 +685,14 @@ pub fn read_head(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
         .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
     buffer.truncate(read);
     Ok(buffer)
+}
+
+/// Human-readable refusal for an undownloaded Git LFS pointer during ingest.
+fn lfs_pointer_message(pointer: &omera_metadata::LfsPointer) -> String {
+    format!(
+        "Git LFS pointer for oid sha256:{} ({} bytes) has not been downloaded; fetch the asset before importing",
+        pointer.oid, pointer.size
+    )
 }
 
 /// Copy `source` into `staged` while hashing it, so a drop is hashed once.

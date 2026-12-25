@@ -49,6 +49,14 @@ pub enum Command {
     Models,
     Stats(StatsArgs),
     LibrariesList,
+    LibrariesAdd(LibraryAddArgs),
+    LibrariesRemove(LibrarySelectorArgs),
+    LibrariesSwitch(LibrarySelectorArgs),
+    LibrariesExportManifest(LibraryExportManifestArgs),
+    LibrariesImportManifest(LibraryImportManifestArgs),
+    AssetsAvailability(AssetsIdArgs),
+    AssetsFetch(AssetsIdArgs),
+    FoldersRemap(FoldersRemapArgs),
     Thumbnail(ThumbnailArgs),
     ContactSheet(ContactSheetArgs),
     Mcp(McpArgs),
@@ -289,8 +297,46 @@ pub struct ContactSheetArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryAddArgs {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibrarySelectorArgs {
+    pub selector: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryExportManifestArgs {
+    pub out: String,
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryImportManifestArgs {
+    pub path: String,
+    pub mappings: Vec<(String, String)>,
+    pub dry_run: bool,
+    pub adopt_library_id: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetsIdArgs {
+    pub ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoldersRemapArgs {
+    pub root_id: String,
+    pub new_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpArgs {
     pub requested_permissions: BTreeSet<Permission>,
+    /// Optional explicit allowed-library selectors for multi-library MCP.
+    pub allowed_libraries: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -484,13 +530,8 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
             Command::Models
         }
         "stats" => Command::Stats(parse_stats(command_args)?),
-        "libraries" => {
-            if command_args.is_empty() || command_args == ["list".to_string()] {
-                Command::LibrariesList
-            } else {
-                return Err(CliError::usage("usage: omera-cli libraries list"));
-            }
-        }
+        "libraries" => parse_libraries(command_args)?,
+        "assets" => parse_assets(command_args)?,
         "mcp" => Command::Mcp(parse_mcp(command_args)?),
         "thumbnail" => Command::Thumbnail(parse_thumbnail(command_args)?),
         "contact-sheet" => Command::ContactSheet(parse_contact_sheet(command_args)?),
@@ -875,8 +916,156 @@ fn parse_contact_sheet(args: &[String]) -> Result<ContactSheetArgs, CliError> {
     })
 }
 
+fn parse_libraries(args: &[String]) -> Result<Command, CliError> {
+    let Some((sub, rest)) = args.split_first() else {
+        return Ok(Command::LibrariesList);
+    };
+    match sub.as_str() {
+        "list" => {
+            expect_no_args("libraries list", rest)?;
+            Ok(Command::LibrariesList)
+        }
+        "add" => match rest {
+            [name, path] if !name.starts_with("--") && !path.starts_with("--") => {
+                Ok(Command::LibrariesAdd(LibraryAddArgs {
+                    name: name.clone(),
+                    path: path.clone(),
+                }))
+            }
+            _ => Err(CliError::usage(
+                "usage: omera-cli libraries add <NAME> <PATH>",
+            )),
+        },
+        "remove" => match rest {
+            [selector] if !selector.starts_with("--") => Ok(Command::LibrariesRemove(
+                LibrarySelectorArgs {
+                    selector: selector.clone(),
+                },
+            )),
+            _ => Err(CliError::usage(
+                "usage: omera-cli libraries remove <NAME|ID>",
+            )),
+        },
+        "switch" => match rest {
+            [selector] if !selector.starts_with("--") => Ok(Command::LibrariesSwitch(
+                LibrarySelectorArgs {
+                    selector: selector.clone(),
+                },
+            )),
+            _ => Err(CliError::usage(
+                "usage: omera-cli libraries switch <NAME|ID>",
+            )),
+        },
+        "export-manifest" => {
+            let mut out = None;
+            let mut overwrite = false;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                if arg == "--out" {
+                    out = Some(value_after(rest, &mut index, "--out")?);
+                } else if let Some(value) = arg.strip_prefix("--out=") {
+                    out = Some(value.to_string());
+                } else if arg == "--overwrite" {
+                    overwrite = true;
+                } else {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{arg}' for libraries export-manifest"
+                    )));
+                }
+                index += 1;
+            }
+            let out = out.ok_or_else(|| {
+                CliError::usage("usage: omera-cli libraries export-manifest --out <FILE> [--overwrite]")
+            })?;
+            Ok(Command::LibrariesExportManifest(
+                LibraryExportManifestArgs { out, overwrite },
+            ))
+        }
+        "import-manifest" => {
+            let mut path = None;
+            let mut mappings = Vec::new();
+            let mut dry_run = false;
+            let mut adopt_library_id = false;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                if arg == "--map" {
+                    let raw = value_after(rest, &mut index, "--map")?;
+                    mappings.push(parse_root_mapping(&raw)?);
+                } else if let Some(raw) = arg.strip_prefix("--map=") {
+                    mappings.push(parse_root_mapping(raw)?);
+                } else if arg == "--dry-run" {
+                    dry_run = true;
+                } else if arg == "--adopt-library-id" {
+                    adopt_library_id = true;
+                } else if arg.starts_with("--") {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{arg}' for libraries import-manifest"
+                    )));
+                } else if path.is_none() {
+                    path = Some(arg.to_string());
+                } else {
+                    return Err(CliError::usage(
+                        "usage: omera-cli libraries import-manifest <FILE> [--map <ROOT_ID>=<PATH>]... [--dry-run] [--adopt-library-id]",
+                    ));
+                }
+                index += 1;
+            }
+            let path = path.ok_or_else(|| {
+                CliError::usage(
+                    "usage: omera-cli libraries import-manifest <FILE> [--map <ROOT_ID>=<PATH>]... [--dry-run] [--adopt-library-id]",
+                )
+            })?;
+            Ok(Command::LibrariesImportManifest(
+                LibraryImportManifestArgs {
+                    path,
+                    mappings,
+                    dry_run,
+                    adopt_library_id,
+                },
+            ))
+        }
+        other => Err(CliError::usage(format!(
+            "unknown libraries subcommand '{other}'; usage: omera-cli libraries [list | add <NAME> <PATH> | remove <NAME|ID> | switch <NAME|ID> | export-manifest --out <FILE> [--overwrite] | import-manifest <FILE> [--map <ROOT_ID>=<PATH>]... [--dry-run] [--adopt-library-id]]"
+        ))),
+    }
+}
+
+fn parse_root_mapping(raw: &str) -> Result<(String, String), CliError> {
+    let (root_id, path) = raw
+        .split_once('=')
+        .ok_or_else(|| CliError::usage(format!("--map expects <ROOT_ID>=<PATH>, got '{raw}'")))?;
+    if root_id.trim().is_empty() || path.trim().is_empty() {
+        return Err(CliError::usage(format!(
+            "--map expects <ROOT_ID>=<PATH>, got '{raw}'"
+        )));
+    }
+    Ok((root_id.trim().to_string(), path.trim().to_string()))
+}
+
+fn parse_assets(args: &[String]) -> Result<Command, CliError> {
+    let Some((sub, rest)) = args.split_first() else {
+        return Err(CliError::usage(
+            "usage: omera-cli assets <availability|fetch> <ID...>",
+        ));
+    };
+    match sub.as_str() {
+        "availability" => Ok(Command::AssetsAvailability(AssetsIdArgs {
+            ids: parse_id_list(rest, "assets availability")?,
+        })),
+        "fetch" => Ok(Command::AssetsFetch(AssetsIdArgs {
+            ids: parse_id_list(rest, "assets fetch")?,
+        })),
+        other => Err(CliError::usage(format!(
+            "unknown assets subcommand '{other}'; usage: omera-cli assets <availability|fetch> <ID...>"
+        ))),
+    }
+}
+
 fn parse_mcp(args: &[String]) -> Result<McpArgs, CliError> {
     let mut allow_values = Vec::new();
+    let mut allowed_libraries = Vec::new();
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
@@ -884,9 +1073,14 @@ fn parse_mcp(args: &[String]) -> Result<McpArgs, CliError> {
             allow_values.push(value_after(args, &mut index, "--allow")?);
         } else if let Some(value) = arg.strip_prefix("--allow=") {
             allow_values.push(value.to_string());
+        } else if arg == "--allow-libraries" {
+            let value = value_after(args, &mut index, "--allow-libraries")?;
+            push_library_selectors(&value, &mut allowed_libraries)?;
+        } else if let Some(value) = arg.strip_prefix("--allow-libraries=") {
+            push_library_selectors(value, &mut allowed_libraries)?;
         } else {
             return Err(CliError::usage(format!(
-                "unknown argument '{arg}' for mcp; only --allow is supported"
+                "unknown argument '{arg}' for mcp; only --allow and --allow-libraries are supported"
             )));
         }
         index += 1;
@@ -894,7 +1088,23 @@ fn parse_mcp(args: &[String]) -> Result<McpArgs, CliError> {
     let requested_permissions = parse_allow_values(&allow_values)?;
     Ok(McpArgs {
         requested_permissions,
+        allowed_libraries,
     })
+}
+
+fn push_library_selectors(value: &str, target: &mut Vec<String>) -> Result<(), CliError> {
+    for part in value.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            return Err(CliError::usage(
+                "--allow-libraries expects comma-separated library names or ids",
+            ));
+        }
+        if !target.iter().any(|existing| existing == trimmed) {
+            target.push(trimmed.to_string());
+        }
+    }
+    Ok(())
 }
 
 fn parse_id_list(values: &[String], command: &str) -> Result<Vec<i64>, CliError> {
@@ -1115,9 +1325,24 @@ fn parse_folders(args: &[String]) -> Result<Command, CliError> {
     match args.first().map(String::as_str) {
         None => Ok(Command::Folders),
         Some("add") => Ok(Command::FoldersAdd(parse_folder_add(&args[1..])?)),
+        Some("remap") => Ok(Command::FoldersRemap(parse_folder_remap(&args[1..])?)),
         Some(other) => Err(CliError::usage(format!(
-            "unknown folders subcommand '{other}'; usage: omera-cli folders [add <path> [--mode link|managed|pipeline] [--source <path>] [--ingest-action copy|move] [--grace-hours N] [--auto-harvest on|off]]"
+            "unknown folders subcommand '{other}'; usage: omera-cli folders [add <path> ... | remap <ROOT_ID> <NEW_PATH>]"
         ))),
+    }
+}
+
+fn parse_folder_remap(args: &[String]) -> Result<FoldersRemapArgs, CliError> {
+    match args {
+        [root_id, new_path] if !root_id.starts_with("--") && !new_path.starts_with("--") => {
+            Ok(FoldersRemapArgs {
+                root_id: root_id.clone(),
+                new_path: new_path.clone(),
+            })
+        }
+        _ => Err(CliError::usage(
+            "usage: omera-cli folders remap <ROOT_ID> <NEW_PATH>",
+        )),
     }
 }
 
@@ -2302,12 +2527,29 @@ COMMANDS:
                             Re-queue an interrupted/failed/cancelled job and run it
     models                  List checkpoint models and installed inference models
     stats [--limit N]       Library counts and prompt insights
-    libraries list          List resolvable libraries
+    libraries list          List registered and active libraries
+    libraries add <NAME> <PATH>
+                            Register an existing library database (additive)
+    libraries remove <NAME|ID>
+                            Unregister a library (never deletes its data)
+    libraries switch <NAME|ID>
+                            Select the active library for future commands
+    libraries export-manifest --out <FILE> [--overwrite]
+                            Export a portable cross-device library manifest
+    libraries import-manifest <FILE> [--map <ROOT_ID>=<PATH>]... [--dry-run]
+                [--adopt-library-id]
+                            Resolve a manifest against local roots and asset ids
+    assets availability <ID...>
+                            Report live availability, backend and LFS pointer state
+    assets fetch <ID...>    Download Git LFS pointer assets into local files
+    folders remap <ROOT_ID> <NEW_PATH>
+                            Rebind a root to a new local directory (path remapping)
     thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]
                             Render a bounded thumbnail (default/max edge 512 px)
     contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]
                             Render a numbered contact sheet (default 4 columns, max 25 images)
-    mcp [--allow <LIST>]    Run a local stdio MCP server (read-only by default)
+    mcp [--allow <LIST>] [--allow-libraries <LIST>]
+                            Run a local stdio MCP server (read-only by default)
     recover [--dry-run]     Reconcile an interrupted operation journal
 
 SEARCH OPTIONS:
@@ -2319,6 +2561,9 @@ SEARCH OPTIONS:
 MCP OPTIONS:
     --allow <LIST>          Comma-separated opt-in permissions: preview, organize,
                             ingest, export, move, trash, models (read is always on)
+    --allow-libraries <LIST>
+                            Comma-separated registered library names/ids the
+                            server may serve in addition to the active library
 
 GLOBAL OPTIONS:
     --json                  Print the versioned JSON envelope
@@ -2326,7 +2571,7 @@ GLOBAL OPTIONS:
     --read-only             Refuse writes (all M1 commands are read-only)
     --db <PATH>             Use an explicit omera.db path
     --data-dir <DIR>        Override the app-data directory
-    --library <NAME>        Select a library (active/default, or matching id)
+    --library <NAME>        Select a library (active/default, registered name or id)
     --wait <SECONDS>        Wait up to this bound for a conflicting library lock
     -h, --help              Show this help
     -V, --version           Show version

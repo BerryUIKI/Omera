@@ -18,15 +18,16 @@ use serde_json::{json, Map, Value};
 use crate::args::{
     parse_export_format, parse_manifest_format, parse_metadata_policy, parse_privacy_mode,
     parse_sidecar_mode, parse_transform_format, AddFolderArgs, AlbumCreateArgs, AlbumDeleteArgs,
-    AlbumFilesArgs, AlbumRenameArgs, Command, CullArgs, ExportArgs, ExportManifestArgs, FlagArgs,
-    GlobalOptions, ImportArgs, JobsListArgs, JobsStatusArgs, McpArgs, MoveArgs, RateArgs,
-    ResolveArgs, SearchArgs, ShowArgs, StatsArgs, TagFilesArgs, TransformArgs, TrashArgs,
-    DEFAULT_EXPORT_TEMPLATE, DEFAULT_LIMIT, MAX_ITEMS_PER_CALL, MAX_LIMIT, MAX_MANIFEST_IDS,
+    AlbumFilesArgs, AlbumRenameArgs, AssetsIdArgs, Command, CullArgs, ExportArgs,
+    ExportManifestArgs, FlagArgs, GlobalOptions, ImportArgs, JobsListArgs, JobsStatusArgs, McpArgs,
+    MoveArgs, RateArgs, ResolveArgs, SearchArgs, ShowArgs, StatsArgs, TagFilesArgs, TransformArgs,
+    TrashArgs, DEFAULT_EXPORT_TEMPLATE, DEFAULT_LIMIT, MAX_ITEMS_PER_CALL, MAX_LIMIT,
+    MAX_MANIFEST_IDS,
 };
 use crate::commands;
 use crate::error::CliError;
 use crate::jobs as cli_jobs;
-use crate::library::{library_id, resolve};
+use crate::library::{is_active_selector, library_id, resolve, resolve_selector_path};
 use crate::output_ops::{self, RunMode};
 use crate::permissions::{missing_permissions_text, Permission, PermissionSet};
 use crate::preview::{
@@ -144,11 +145,22 @@ impl ToolSpec {
     }
 }
 
+#[derive(Debug, Clone)]
+struct LibraryHandle {
+    library_id: String,
+    database_path: PathBuf,
+    data_dir: PathBuf,
+    aliases: Vec<String>,
+    name: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 struct ServerState {
     global: GlobalOptions,
     library_id: String,
     data_dir: PathBuf,
     permissions: PermissionSet,
+    allowed_libraries: Vec<LibraryHandle>,
 }
 
 impl ServerState {
@@ -158,6 +170,95 @@ impl ServerState {
         let pinned_library_id = library_id(&db);
         let data_dir = resolved.data_dir.clone();
         drop(db);
+
+        let registry_entries = omera_storage::library_registry::list(&data_dir).unwrap_or_default();
+        let mut primary_aliases = vec![
+            "active".to_string(),
+            "default".to_string(),
+            pinned_library_id.clone(),
+        ];
+        for entry in &registry_entries {
+            if entry.library_id == pinned_library_id
+                && !primary_aliases
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(&entry.name))
+            {
+                primary_aliases.push(entry.name.clone());
+            }
+        }
+        let primary_handle = LibraryHandle {
+            library_id: pinned_library_id.clone(),
+            database_path: resolved.db_path.clone(),
+            data_dir: data_dir.clone(),
+            aliases: primary_aliases,
+            name: registry_entries
+                .iter()
+                .find(|entry| entry.library_id == pinned_library_id)
+                .map(|entry| entry.name.clone())
+                .or_else(|| Some("active".to_string())),
+        };
+        let mut allowed_libraries = vec![primary_handle];
+
+        for selector in &mcp_args.allowed_libraries {
+            if is_active_selector(selector) {
+                continue;
+            }
+            let path = resolve_selector_path(&data_dir, selector)?;
+            let db = Database::open_read_only(&path)?;
+            let id = library_id(&db);
+            drop(db);
+            let registry_name = registry_entries
+                .iter()
+                .find(|entry| {
+                    entry.name.eq_ignore_ascii_case(selector)
+                        || entry.library_id.eq_ignore_ascii_case(selector)
+                        || entry.library_id == id
+                })
+                .map(|entry| entry.name.clone());
+            if let Some(existing) = allowed_libraries.iter_mut().find(|handle| {
+                handle.library_id == id
+                    || handle
+                        .database_path
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case(&path.to_string_lossy())
+            }) {
+                if existing.library_id != id {
+                    return Err(CliError::refused(
+                        "library_not_allowed",
+                        format!(
+                            "library selector '{selector}' resolves to a different library id than the library at {}",
+                            existing.database_path.display()
+                        ),
+                    ));
+                }
+                for alias in [selector.as_str()]
+                    .into_iter()
+                    .chain(registry_name.as_deref())
+                {
+                    if !existing
+                        .aliases
+                        .iter()
+                        .any(|current| current.eq_ignore_ascii_case(alias))
+                    {
+                        existing.aliases.push(alias.to_string());
+                    }
+                }
+                continue;
+            }
+            let mut aliases = vec![selector.clone(), id.clone()];
+            if let Some(name) = &registry_name {
+                if !aliases.iter().any(|alias| alias.eq_ignore_ascii_case(name)) {
+                    aliases.push(name.clone());
+                }
+            }
+            allowed_libraries.push(LibraryHandle {
+                library_id: id,
+                database_path: path,
+                data_dir: data_dir.clone(),
+                aliases,
+                name: registry_name.or_else(|| Some(selector.clone())),
+            });
+        }
 
         let mut pinned_global = global.clone();
         pinned_global.library = Some(pinned_library_id.clone());
@@ -175,6 +276,70 @@ impl ServerState {
             library_id: pinned_library_id,
             data_dir,
             permissions,
+            allowed_libraries,
+        })
+    }
+
+    fn find_allowed_handle(&self, selector: Option<&str>) -> Result<&LibraryHandle, ToolError> {
+        let Some(selector) = selector else {
+            return self.allowed_libraries.first().ok_or_else(|| {
+                ToolError::Domain(CliError::refused(
+                    "library_not_allowed",
+                    "this MCP server has no allowed library",
+                ))
+            });
+        };
+        let selector = selector.trim();
+        if selector.is_empty() {
+            return Err(ToolError::Domain(CliError::refused(
+                "library_not_allowed",
+                "library selector must not be empty",
+            )));
+        }
+        if is_active_selector(selector) {
+            return self.allowed_libraries.first().ok_or_else(|| {
+                ToolError::Domain(CliError::refused(
+                    "library_not_allowed",
+                    "this MCP server has no allowed library",
+                ))
+            });
+        }
+        self.allowed_libraries
+            .iter()
+            .find(|handle| {
+                handle.library_id.eq_ignore_ascii_case(selector)
+                    || handle
+                        .aliases
+                        .iter()
+                        .any(|alias| alias.eq_ignore_ascii_case(selector))
+            })
+            .ok_or_else(|| {
+                ToolError::Domain(CliError::refused(
+                    "library_not_allowed",
+                    format!("library '{selector}' is not in this server's allowed library set"),
+                ))
+            })
+    }
+
+    fn scoped_for_args(&self, args: &ToolArgs) -> Result<ServerState, ToolError> {
+        let selector = args.optional_string("library")?;
+        let handle = self.find_allowed_handle(selector.as_deref())?;
+        let mut global = self.global.clone();
+        if !handle.database_path.as_os_str().is_empty() {
+            global.db = Some(handle.database_path.clone());
+        }
+        if !handle.data_dir.as_os_str().is_empty() {
+            global.data_dir = Some(handle.data_dir.clone());
+        }
+        global.library = Some(handle.library_id.clone());
+        global.json = false;
+        global.quiet = true;
+        Ok(ServerState {
+            global,
+            library_id: handle.library_id.clone(),
+            data_dir: handle.data_dir.clone(),
+            permissions: self.permissions.clone(),
+            allowed_libraries: self.allowed_libraries.clone(),
         })
     }
 
@@ -406,7 +571,8 @@ fn dispatch_tool_call(
     }
 
     let args = ToolArgs { raw: arguments };
-    validate_library_selector(state, &args)?;
+    let scoped = state.scoped_for_args(&args)?;
+    let state = &scoped;
 
     if let Some(conditional) = spec.conditional_permissions {
         let required = conditional(&args)?;
@@ -431,25 +597,6 @@ fn dispatch_tool_call(
         }
     };
     Ok(response)
-}
-
-fn validate_library_selector(state: &ServerState, args: &ToolArgs) -> Result<(), ToolError> {
-    let Some(selector) = args.optional_string("library")? else {
-        return Ok(());
-    };
-    if selector.eq_ignore_ascii_case("active")
-        || selector.eq_ignore_ascii_case("default")
-        || selector == state.library_id
-    {
-        return Ok(());
-    }
-    Err(ToolError::Domain(CliError::refused(
-        "library_not_allowed",
-        format!(
-            "tool arguments may not switch to library '{selector}'; this server is pinned to '{}'",
-            state.library_id
-        ),
-    )))
 }
 
 fn list_tools_result(registry: &[ToolSpec], permissions: &PermissionSet) -> Value {
@@ -757,7 +904,7 @@ fn object_schema(mut properties: Map<String, Value>, required: &[&str]) -> Value
         "library".to_string(),
         json!({
             "type": "string",
-            "description": "Optional library selector. Only the server's pinned library ('active', 'default' or its library id) is accepted in v1.",
+            "description": "Optional library selector. Accepted values are 'active', 'default', the pinned library's id/name, or any library in the server's --allow-libraries set.",
         }),
     );
     json!({
@@ -905,6 +1052,24 @@ fn schema_get_files() -> Value {
         boolean_property("Include raw generation parameters and workflow metadata."),
     );
     object_schema(properties, &["file_ids"])
+}
+
+fn schema_asset_ids(description: &str) -> Value {
+    let mut properties = Map::new();
+    properties.insert("file_ids".into(), id_array_property(description));
+    object_schema(properties, &["file_ids"])
+}
+
+fn schema_get_asset_availability() -> Value {
+    schema_asset_ids(
+        "File ids to inspect for live availability, storage backend and Git LFS pointer state.",
+    )
+}
+
+fn schema_fetch_assets() -> Value {
+    schema_asset_ids(
+        "Git LFS pointer asset file ids to fetch into local files (1 to 10000 per call).",
+    )
 }
 
 fn schema_resolve_path() -> Value {
@@ -2175,6 +2340,27 @@ fn tool_library_info(state: &ServerState, args: &ToolArgs) -> Result<Value, Tool
         );
         object.insert("allowed_tools".into(), json!(state.allowed_tools()));
         object.insert("library_pinned".into(), json!(true));
+        let allowed: Vec<Value> = state
+            .allowed_libraries
+            .iter()
+            .map(|handle| {
+                json!({
+                    "name": handle.name,
+                    "library_id": handle.library_id,
+                    "database_path": handle.database_path.to_string_lossy(),
+                    "aliases": handle.aliases,
+                })
+            })
+            .collect();
+        object.insert("allowed_libraries".into(), json!(allowed));
+        object.insert(
+            "library_scope".into(),
+            json!(if state.allowed_libraries.len() > 1 {
+                "allowed_set"
+            } else {
+                "pinned"
+            }),
+        );
     }
     Ok(data)
 }
@@ -2697,6 +2883,18 @@ fn tool_get_contact_sheet(
     })
 }
 
+fn tool_get_asset_availability(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_ids"])?;
+    let ids = args.required_id_array("file_ids", 1, MAX_ITEMS_PER_CALL)?;
+    crate::lfs::availability_for_ids(&state.global, &AssetsIdArgs { ids }).map_err(Into::into)
+}
+
+fn tool_fetch_assets(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_ids"])?;
+    let ids = args.required_id_array("file_ids", 1, MAX_ITEMS_PER_CALL)?;
+    crate::lfs::fetch_ids(&state.global, &AssetsIdArgs { ids }).map_err(Into::into)
+}
+
 static TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "library_info",
@@ -3078,6 +3276,26 @@ static TOOLS: &[ToolSpec] = &[
         input_schema: schema_export_manifest,
         handler: ToolHandler::Json(tool_export_manifest),
     },
+    ToolSpec {
+        name: "get_asset_availability",
+        description: "Report live availability (local, missing, remote_only), storage backend (local or git_lfs), content hash and Git LFS pointer state for up to 10000 file ids.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_get_asset_availability,
+        handler: ToolHandler::Json(tool_get_asset_availability),
+    },
+    ToolSpec {
+        name: "fetch_assets",
+        description: "Explicitly materialize Git LFS pointer assets into local files, verifying the pointer's SHA-256 object id and size, then refresh availability.",
+        base_permissions: &[Permission::Ingest],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_fetch_assets,
+        handler: ToolHandler::Json(tool_fetch_assets),
+    },
 ];
 
 #[cfg(test)]
@@ -3096,6 +3314,13 @@ mod tests {
             library_id: "library-test".into(),
             data_dir: PathBuf::new(),
             permissions,
+            allowed_libraries: vec![LibraryHandle {
+                library_id: "library-test".into(),
+                database_path: PathBuf::new(),
+                data_dir: PathBuf::new(),
+                aliases: vec!["active".into(), "default".into(), "library-test".into()],
+                name: Some("test".into()),
+            }],
         }
     }
 
@@ -3140,6 +3365,13 @@ mod tests {
             library_id: "library-test".into(),
             data_dir: PathBuf::new(),
             permissions: PermissionSet::with_permissions(permissions.iter().copied()),
+            allowed_libraries: vec![LibraryHandle {
+                library_id: "library-test".into(),
+                database_path: PathBuf::new(),
+                data_dir: PathBuf::new(),
+                aliases: vec!["active".into(), "default".into(), "library-test".into()],
+                name: Some("test".into()),
+            }],
         }
     }
 

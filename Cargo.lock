@@ -3638,6 +3638,7 @@ dependencies = [
  "dirs",
  "image",
  "omera-domain",
+ "omera-metadata",
  "omera-scan",
  "omera-storage",
  "serde",

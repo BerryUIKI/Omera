@@ -332,6 +332,7 @@ fn mcp_initializes_lists_only_read_tools_and_reports_granted_capabilities() {
             "get_job",
             "cancel_job",
             "resume_job",
+            "get_asset_availability",
         ]
     );
     for tool in tools {

@@ -134,7 +134,7 @@ pub fn declared_type_matches(
         omera_domain::Container::Avif => "image/avif",
         omera_domain::Container::Mp4 => "video/mp4",
         omera_domain::Container::Webm => "video/webm",
-        omera_domain::Container::Txt => return false,
+        omera_domain::Container::Txt | omera_domain::Container::GitLfs => return false,
     };
     // Browsers also send `image/jpg` and `image/x-png`; accept those aliases.
     match mime.as_str() {

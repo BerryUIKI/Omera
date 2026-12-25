@@ -506,6 +506,27 @@ pub const MIGRATIONS: &[&str] = &[
     ALTER TABLE jobs ADD COLUMN result_json TEXT;
     ALTER TABLE jobs ADD COLUMN library_id TEXT;
     "#,
+    // v26: M6 multi-device and Git LFS awareness. `files.storage_backend`
+    // distinguishes locally indexed media from undownloaded Git LFS pointer
+    // rows (whose `content_hash` is the pointer oid and whose
+    // `remote_size_bytes` is the expected object size). `root_mappings` binds
+    // a stable `root_id` to the local absolute directory on this device so the
+    // same asset can be located by `(root_id, relative_path)` across Windows,
+    // macOS and NAS mounts. Existing folders are backfilled in place.
+    r#"
+    ALTER TABLE files ADD COLUMN storage_backend TEXT NOT NULL DEFAULT 'local';
+    ALTER TABLE files ADD COLUMN remote_size_bytes INTEGER;
+
+    CREATE TABLE root_mappings (
+        root_id    TEXT PRIMARY KEY,
+        local_path TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+    ) STRICT;
+
+    INSERT OR IGNORE INTO root_mappings (root_id, local_path, updated_at)
+    SELECT root_id, path, CAST(strftime('%s', 'now') AS INTEGER)
+    FROM folders WHERE root_id IS NOT NULL;
+    "#,
 ];
 
 /// The schema version the current code migrates databases to.
