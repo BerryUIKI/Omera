@@ -1,4 +1,4 @@
-# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M5 local inference, M6 multi-library, Git LFS and cross-device manifests, M7 asset relations and compare)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M5 local inference, M6 multi-library, Git LFS and cross-device manifests, M7 asset relations, versions and compare)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
@@ -16,8 +16,9 @@ verification code is shared with the desktop app in `omera-clip` and
 `omera-tagger`. M6 adds the multi-library registry, Git LFS pointer awareness
 with explicit fetch, cross-device asset manifests and per-device root path
 remapping. M7 adds explicit asset relations (original, transparent, pixel, PSD,
-final, derived/edit/version), a merged `related` view and a shared `compare`
-command. This implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
+final, derived/edit/version), a merged `related` view, version history with
+final markers and a shared `compare` command. This implements the
+[CLI/MCP RFC](CLI_MCP_RFC.md)
 ([#501](https://github.com/BerryUIKI/Omera/issues/501)).
 
 ## Build and run
@@ -110,6 +111,11 @@ pending migrations under the exclusive schema/recovery lock.
 | `relations remove <RELATION-ID>` / `relations remove <FROM-ID> <TO-ID> --kind <kind>` | Remove an explicit relation (never deletes files). |
 | `relations list [--file <ID>]` | List all explicit relations or those touching one file's asset. |
 | `compare <ID...> [--include-raw]` | Metadata/parameter diff across 2–10 files (including related versions): `differences`, `equal_fields`, `all_equal`. |
+| `versions list <ID> [--include-nsfw]` | List an asset's version group history (`versions`, `group_id`, `final_asset_id`, labels, `is_final`, `is_current`). |
+| `versions add <ANCHOR-ID> <ID> [--label <text>]` | Add a file to the anchor's version group (or relabel an existing member). |
+| `versions final <ID>` / `versions unmark <ID>` | Mark an asset as its group's final version (clears the previous final), or clear the marker. |
+| `versions remove <ID>` | Remove an asset from its version group (never deletes files). |
+| `versions compare <ID> \| <ID...> [--include-raw]` | Compare a version with its group's final/other member, or compare explicit ids with shared comparison semantics. |
 | `thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]` | Render one bounded thumbnail (default/max edge 512 px) and write it to an explicit path. |
 | `contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]` | Render up to 25 numbered thumbnails into one bounded grid (default 4 columns, max edge 2048 px) and return the index → file mapping. |
 | `mcp [--allow <LIST>]` | Run the local stdio MCP server (read-only by default; see below). |
@@ -543,6 +549,46 @@ omera-cli compare 10 12 --include-raw
   (`relations_imported`, `relations_skipped`; duplicates are skipped
   idempotently). CSV export manifests keep their stable column layout.
 
+## Version management (M7+)
+
+```bash
+omera-cli versions add 10 11 --label "v2 sketch"
+omera-cli versions add 10 12 --label "v3 final"
+omera-cli versions final 12
+omera-cli versions list 10
+omera-cli versions compare 10
+omera-cli versions remove 11
+```
+
+- Version groups live in `asset_versions` (schema v28) keyed by stable
+  `asset_id`; the group id is the anchor asset id. Adding a file to a group
+  makes the anchor a member too. At most one member per group can be final
+  (partial unique index); marking another final clears the previous marker.
+- `versions add` rejects self-adds (`self_version`, exit 1), missing files
+  (`file_not_found`, exit 3) and members of another group (`version_exists`,
+  exit 4); a failed add leaves no stray anchor membership. Re-adding an
+  existing member updates its label.
+- `versions list <ID>` works from any group member and reports
+  `in_group`, `group_id`, `is_final`, `label`, `final_asset_id`, `versions`
+  (each with `asset_id`, `group_id`, `label`, `is_final`, `is_current`,
+  `file_id`, `path`, `is_nsfw`, `container`, `size_bytes`, `content_sha256`)
+  and `nsfw_excluded` (NSFW members are hidden unless `--include-nsfw`).
+- `versions final` on an asset outside any group creates a single-member
+  group; `versions unmark` clears only the marker; `versions remove` drops the
+  membership row (`files_deleted: 0`) and returns `version_not_found` (exit 3)
+  when the file is not in a group. Mutations are refused with `--read-only`.
+- `versions compare <ID>` compares the file with its group's final member (or
+  the first other member when none is final) using the same engine as
+  `compare`/`compare_files`; `versions compare <ID> <ID>` compares explicit
+  files. A lone asset returns `version_not_found`.
+- File DTOs (`search`, `show`, `resolve`, `get_file`) include an optional
+  `version` object (`group_id`, `label`, `is_final`) when the asset belongs to
+  a group. `export-manifest` JSON and results add `versions` (keyed by asset
+  id) and `final_asset_ids`; portable `libraries export-manifest` manifests
+  include a `versions` array and `libraries import-manifest` restores version
+  rows and final markers for assets that resolve locally
+  (`versions_imported`, `versions_skipped`).
+
 ## MCP server (M2)
 
 ```bash
@@ -581,9 +627,9 @@ no blanket write switch; capabilities are independent:
 
 | Permission | Capabilities in the RFC |
 | --- | --- |
-| `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files, `list_relations`, `get_asset_availability`. |
+| `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files, `list_relations`, `list_versions`, `compare_versions`, `get_asset_availability`. |
 | `preview` | Thumbnails and contact sheets (image content); image-returning compare (M2, #506). |
-| `organize` | Tags, albums, ratings, favorites, NSFW flags (M3), asset relations (`add_relation`, `remove_relation`; M7). |
+| `organize` | Tags, albums, ratings, favorites, NSFW flags (M3), asset relations (`add_relation`, `remove_relation`; M7), versions (`add_version`, `mark_final_version`, `unmark_final_version`, `remove_version`; M7+). |
 | `ingest` | Add folder, scan, copy import, `fetch_assets` (Git LFS fetch); move-import also needs `move` (M4/M6). |
 | `export` | Transform, export, export manifest; overwrite also needs explicit opt-in and a plan (M4). |
 | `move` | Move files; `import --move` also needs `ingest` (M4). |
@@ -806,6 +852,20 @@ their milestones with the same permission checks.
 - `compare_files` — permission `read`; works across related versions and
   returns `files`, `differences`, `equal_fields` and `all_equal`.
 
+### M7+ version tools
+
+- `list_versions` — permission `read`, read-only. Accepts `file_id` and
+  optional `include_nsfw`; returns the group history and final marker.
+- `compare_versions` — permission `read`, read-only. Accepts `file_id` (compare
+  with the group's final/other member) or explicit `file_ids` (2–10), plus
+  optional `include_raw`; shares `compare_files` semantics.
+- `add_version` — permission `organize`, non-destructive write. Accepts
+  `anchor_file_id`, `file_id`, optional `label`.
+- `mark_final_version`, `unmark_final_version` — permission `organize`,
+  non-destructive writes; accept `file_id`.
+- `remove_version` — permission `organize`, destructive write (membership
+  only; never deletes files). Accepts `file_id`.
+
 ## JSON output contract
 
 With `--json` every command returns one versioned envelope on stdout:
@@ -824,7 +884,7 @@ Exit codes: `0` success, `1` domain error (`preview_failed`,
 `invalid_rating`), `2` usage error / payload too large, `3` not found
 (`file_not_found`, `tag_not_found`, `album_not_found`, `source_missing`),
 `4` conflict (`already_exists`, `library_exists`, `manifest_library_mismatch`,
-`relation_exists`, `path_conflict`, `operation_in_progress`, plan conflicts
+`relation_exists`, `version_exists`, `path_conflict`, `operation_in_progress`, plan conflicts
 `plan_stale` / `plan_mismatch` / `plan_expired` / `plan_used`,
 `destination_exists`), `5` refused (`library_not_found`,
 `schema_upgrade_required`, `schema_too_new`, `nsfw_opt_in_required`,

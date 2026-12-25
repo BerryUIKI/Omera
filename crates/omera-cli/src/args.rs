@@ -62,6 +62,12 @@ pub enum Command {
     RelationsRemove(RelationRemoveArgs),
     RelationsList(RelationsListArgs),
     Compare(CompareArgs),
+    VersionsList(VersionsListArgs),
+    VersionsAdd(VersionAddArgs),
+    VersionsFinal(VersionTargetArgs),
+    VersionsUnmark(VersionTargetArgs),
+    VersionsRemove(VersionTargetArgs),
+    VersionsCompare(CompareArgs),
     Thumbnail(ThumbnailArgs),
     ContactSheet(ContactSheetArgs),
     Mcp(McpArgs),
@@ -413,6 +419,24 @@ pub struct CompareArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionsListArgs {
+    pub file_id: i64,
+    pub include_nsfw: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionAddArgs {
+    pub anchor_id: i64,
+    pub file_id: i64,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionTargetArgs {
+    pub file_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpArgs {
     pub requested_permissions: BTreeSet<Permission>,
     /// Optional explicit allowed-library selectors for multi-library MCP.
@@ -619,6 +643,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
         "related" => Command::Related(parse_related(command_args)?),
         "relations" => parse_relations(command_args)?,
         "compare" => Command::Compare(parse_compare(command_args)?),
+        "versions" => parse_versions(command_args)?,
         "mcp" => Command::Mcp(parse_mcp(command_args)?),
         "thumbnail" => Command::Thumbnail(parse_thumbnail(command_args)?),
         "contact-sheet" => Command::ContactSheet(parse_contact_sheet(command_args)?),
@@ -1616,6 +1641,128 @@ fn parse_compare(args: &[String]) -> Result<CompareArgs, CliError> {
         ));
     }
     Ok(CompareArgs { ids, include_raw })
+}
+
+fn parse_versions(args: &[String]) -> Result<Command, CliError> {
+    let Some((sub, rest)) = args.split_first() else {
+        return Err(CliError::usage(
+            "usage: omera-cli versions <list|add|final|unmark|remove> ...",
+        ));
+    };
+    match sub.as_str() {
+        "list" => {
+            let mut file_id = None;
+            let mut include_nsfw = false;
+            for arg in rest {
+                match arg.as_str() {
+                    "--include-nsfw" => include_nsfw = true,
+                    other if other.starts_with("--") => {
+                        return Err(CliError::usage(format!(
+                            "unknown option '{other}' for versions list"
+                        )))
+                    }
+                    other => {
+                        if file_id.is_some() {
+                            return Err(CliError::usage(
+                                "usage: omera-cli versions list <ID> [--include-nsfw]",
+                            ));
+                        }
+                        file_id = Some(parse_id(other, "versions list")?);
+                    }
+                }
+            }
+            let file_id = file_id.ok_or_else(|| {
+                CliError::usage("usage: omera-cli versions list <ID> [--include-nsfw]")
+            })?;
+            Ok(Command::VersionsList(VersionsListArgs {
+                file_id,
+                include_nsfw,
+            }))
+        }
+        "add" => {
+            let mut positionals = Vec::new();
+            let mut label = None;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                if arg == "--label" {
+                    label = Some(take_value(rest, &mut index, "--label")?.to_string());
+                } else if let Some(value) = arg.strip_prefix("--label=") {
+                    label = Some(value.to_string());
+                } else if arg.starts_with("--") {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{arg}' for versions add"
+                    )));
+                } else {
+                    positionals.push(parse_id(arg, "versions add")?);
+                }
+                index += 1;
+            }
+            let [anchor_id, file_id] = positionals.as_slice() else {
+                return Err(CliError::usage(
+                    "usage: omera-cli versions add <ANCHOR-ID> <ID> [--label <text>]",
+                ));
+            };
+            Ok(Command::VersionsAdd(VersionAddArgs {
+                anchor_id: *anchor_id,
+                file_id: *file_id,
+                label,
+            }))
+        }
+        "final" | "unmark" | "remove" => {
+            let [token] = rest else {
+                return Err(CliError::usage(format!(
+                    "usage: omera-cli versions {sub} <ID>"
+                )));
+            };
+            if token.starts_with("--") {
+                return Err(CliError::usage(format!(
+                    "unknown option '{token}' for versions {sub}"
+                )));
+            }
+            let file_id = parse_id(token, sub)?;
+            let target = VersionTargetArgs { file_id };
+            Ok(match sub.as_str() {
+                "final" => Command::VersionsFinal(target),
+                "unmark" => Command::VersionsUnmark(target),
+                _ => Command::VersionsRemove(target),
+            })
+        }
+        "compare" => {
+            if rest.is_empty() {
+                return Err(CliError::usage(
+                    "usage: omera-cli versions compare <ID> [--include-raw] | <ID...>",
+                ));
+            }
+            let ids: Vec<i64> = rest
+                .iter()
+                .filter(|arg| !arg.starts_with("--"))
+                .map(|arg| parse_id(arg, "versions compare"))
+                .collect::<Result<_, _>>()?;
+            let include_raw = rest.iter().any(|arg| arg == "--include-raw");
+            let unknown: Vec<&String> = rest
+                .iter()
+                .filter(|arg| arg.starts_with("--") && arg.as_str() != "--include-raw")
+                .collect();
+            if !unknown.is_empty() {
+                return Err(CliError::usage(format!(
+                    "unknown option '{}' for versions compare",
+                    unknown[0]
+                )));
+            }
+            if ids.is_empty() || ids.len() > 10 {
+                return Err(CliError::usage(
+                    "usage: omera-cli versions compare <ID> [--include-raw] | <ID...>",
+                ));
+            }
+            // One id compares with the group's final/other member; multiple
+            // ids compare explicitly. Both use the shared comparison engine.
+            Ok(Command::VersionsCompare(CompareArgs { ids, include_raw }))
+        }
+        other => Err(CliError::usage(format!(
+            "unknown versions subcommand '{other}'; usage: omera-cli versions <list|add|final|unmark|remove|compare> ..."
+        ))),
+    }
 }
 
 fn parse_mcp(args: &[String]) -> Result<McpArgs, CliError> {
@@ -3123,6 +3270,15 @@ COMMANDS:
                             List explicit asset relations
     compare <ID...> [--include-raw]
                             Compare metadata and parameters across 2-10 files
+    versions list <ID> [--include-nsfw]
+                            List historical versions of an asset (group members)
+    versions add <ANCHOR-ID> <ID> [--label <text>]
+                            Add a file as a version in the anchor's group
+    versions final <ID>     Mark an asset as its group's final version
+    versions unmark <ID>    Clear the final marker (stays a group member)
+    versions remove <ID>    Remove an asset from its version group
+    versions compare <ID> | <ID...> [--include-raw]
+                            Compare a version with its group's final or explicit files
     thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]
                             Render a bounded thumbnail (default/max edge 512 px)
     contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]

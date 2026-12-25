@@ -32,6 +32,16 @@ pub struct FileDto {
     pub availability: String,
     pub storage_backend: &'static str,
     pub remote_size_bytes: Option<i64>,
+    /// Version group membership and final marker, when the asset is in a group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<VersionDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VersionDto {
+    pub group_id: String,
+    pub label: Option<String>,
+    pub is_final: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -241,6 +251,12 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         | Command::RelationsRemove(_)
         | Command::RelationsList(_)
         | Command::Compare(_) => crate::relations::execute(global, command),
+        Command::VersionsList(_)
+        | Command::VersionsAdd(_)
+        | Command::VersionsFinal(_)
+        | Command::VersionsUnmark(_)
+        | Command::VersionsRemove(_)
+        | Command::VersionsCompare(_) => crate::versions::execute(global, command),
         Command::Thumbnail(args) => preview_thumbnail(global, args),
         Command::ContactSheet(args) => preview_contact_sheet(global, args),
         Command::Recover(args) => recover(global, args),
@@ -392,6 +408,11 @@ pub(crate) fn build_dtos(
     }
     let ids: Vec<i64> = files.iter().filter_map(|file| file.id).collect();
     let mut identities = db.file_asset_identities(&ids)?;
+    let asset_ids: Vec<String> = identities
+        .values()
+        .filter_map(|identity| identity.asset_id.clone())
+        .collect();
+    let versions = db.asset_versions_for(&asset_ids)?;
     let library_id = library_id(db);
     let mut dtos = Vec::with_capacity(files.len());
     for file in files {
@@ -419,6 +440,15 @@ pub(crate) fn build_dtos(
         } else {
             "local"
         };
+        let version = identity
+            .asset_id
+            .as_deref()
+            .and_then(|asset_id| versions.get(asset_id))
+            .map(|version| VersionDto {
+                group_id: version.group_id.clone(),
+                label: version.label.clone(),
+                is_final: version.is_final,
+            });
         dtos.push(FileDto {
             asset_id: identity.asset_id,
             library_id: library_id.clone(),
@@ -428,6 +458,7 @@ pub(crate) fn build_dtos(
             availability: availability.to_string(),
             storage_backend,
             remote_size_bytes: identity.remote_size_bytes,
+            version,
             file,
         });
     }

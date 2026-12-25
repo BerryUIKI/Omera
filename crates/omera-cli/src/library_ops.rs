@@ -78,6 +78,8 @@ struct PortableManifest {
     assets: Vec<ManifestAsset>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     relations: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    versions: Vec<Value>,
 }
 
 fn registry_error(error: RegistryError) -> CliError {
@@ -397,6 +399,23 @@ pub fn libraries_export_manifest(
         .filter_map(|asset| asset.asset_id.clone())
         .collect();
     let relations = crate::relations::manifest_relations(&db, &asset_ids)?;
+    let version_rows = db.asset_versions_for(&asset_ids)?;
+    let mut versions: Vec<Value> = version_rows
+        .into_values()
+        .map(|version| {
+            json!({
+                "asset_id": version.asset_id,
+                "group_id": version.group_id,
+                "label": version.label,
+                "is_final": version.is_final,
+            })
+        })
+        .collect();
+    versions.sort_by(|left, right| {
+        left.get("asset_id")
+            .and_then(Value::as_str)
+            .cmp(&right.get("asset_id").and_then(Value::as_str))
+    });
     let manifest = PortableManifest {
         manifest_version: MANIFEST_VERSION,
         kind: MANIFEST_KIND.to_string(),
@@ -404,6 +423,7 @@ pub fn libraries_export_manifest(
         roots,
         assets,
         relations,
+        versions,
     };
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| CliError::domain("serialization_error", error.to_string()))?;
@@ -416,6 +436,7 @@ pub fn libraries_export_manifest(
         "root_count": manifest.roots.len(),
         "asset_count": manifest.assets.len(),
         "relation_count": manifest.relations.len(),
+        "version_count": manifest.versions.len(),
         "overwritten": overwritten,
     }))
 }
@@ -1112,6 +1133,8 @@ pub fn libraries_import_manifest(
 
     let (relations_imported, relations_skipped) =
         crate::relations::import_manifest_relations(&db, &manifest.relations, args.dry_run)?;
+    let (versions_imported, versions_skipped) =
+        crate::versions::import_manifest_versions(&db, &manifest.versions, args.dry_run)?;
     let mut roots: Vec<Value> = root_outputs.into_values().collect();
     roots.sort_by(|left, right| {
         left.get("root_id")
@@ -1137,6 +1160,8 @@ pub fn libraries_import_manifest(
         "would_index": would_index,
         "relations_imported": relations_imported,
         "relations_skipped": relations_skipped,
+        "versions_imported": versions_imported,
+        "versions_skipped": versions_skipped,
         "assets": asset_outputs,
     }))
 }
