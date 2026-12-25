@@ -1,4 +1,4 @@
-# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M6 multi-library, Git LFS and cross-device manifests)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M5 local inference, M6 multi-library, Git LFS and cross-device manifests)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
@@ -9,12 +9,14 @@ and numbered contact sheets). M3 adds the metadata write commands and the
 `organize` MCP tools (tags, albums, ratings, favorites, NSFW flags). M4 adds
 folder registration/scan, managed import, move, trash, stack-draft cull,
 persisted background jobs, dry-run execution plans, batch transform/export
-(resumable jobs), export size estimates and asset manifests. M6 adds the
-multi-library registry, Git LFS pointer awareness with explicit fetch,
-cross-device asset manifests and per-device root path remapping. This
-implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
-([#501](https://github.com/BerryUIKI/Omera/issues/501)). Inference follows in
-M5 ([#511](https://github.com/BerryUIKI/Omera/issues/511)).
+(resumable jobs), export size estimates and asset manifests. M5 adds local
+semantic search, visual similarity, resumable embedding indexing, WD14
+auto-tagging and explicit model listing/download; the model download and
+verification code is shared with the desktop app in `omera-clip` and
+`omera-tagger`. M6 adds the multi-library registry, Git LFS pointer awareness
+with explicit fetch, cross-device asset manifests and per-device root path
+remapping. This implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
+([#501](https://github.com/BerryUIKI/Omera/issues/501)).
 
 ## Build and run
 
@@ -90,7 +92,7 @@ pending migrations under the exclusive schema/recovery lock.
 | `rate <ID...> <1-10\|0>` | Set a ten-point rating; `0` clears it to null. |
 | `favorite <ID...> on\|off` | Set or clear the favorite flag. |
 | `nsfw <ID...> on\|off` | Set or clear the NSFW flag. |
-| `models` | Checkpoint model statistics and installed inference-model directories. |
+| `models [list\|download]` | Checkpoint model statistics, installed embedding/WD14 models, downloadable manifests, or an explicit model download. |
 | `stats [--limit N]` | Library counts, missing-media count and prompt insights. |
 | `libraries list` | Active library plus every registered library (`name`, `library_id`, `database_path`, `active`, `exists`, `registered`). |
 | `libraries add <NAME> <PATH>` | Additively register an existing `omera.db` (file or containing directory); refuses duplicates and reserved names. |
@@ -335,6 +337,80 @@ omera-cli jobs resume <job-id> [--detach]
   owner process exiting between creation and worker startup does not mark it
   interrupted; an orphaned `running` job is reported as `interrupted`.
 
+
+## Semantic search, embeddings and auto-tagging (M5)
+
+```bash
+omera-cli search --semantic "red fox in snow" [--model <id>] [--limit N] [--offset N]
+             [--folder <id>] [--album <id>] [--tag <id|name>] [--favorite]
+             [--stack <id>] [--nsfw|--sfw] [--include-nsfw]
+omera-cli similar <file-id> [--model <id>] [--limit N] [--threshold -1..1] [--include-nsfw]
+omera-cli embeddings status [--model <id>]
+omera-cli embeddings index [--folder <id>] [--model <id>] [--detach]
+omera-cli autotag <ids...> [--model <path-or-id>] [--threshold 0..1]
+             [--character-threshold 0..1] [--write] [--detach]
+omera-cli models list
+omera-cli models download <id> [--mirror auto|modelscope|hf-mirror|huggingface]
+```
+
+- Models live in the same app-data directories the desktop app uses:
+  `<data-dir>/models/clip/<model-id>` and `<data-dir>/models/wd14/<model-id>`
+  (with loose WD14 files directly under `models/wd14` reported as the
+  `default` model). `models list` (or bare `models`) reports checkpoint models
+  plus `default_clip_model`, `default_tagger_model`, installed `clip_models`
+  and `tagger_models` (with paths/dimensions), and the downloadable manifests
+  with `installed` flags.
+- Model selection follows the app's fallback order: an explicit `--model` id
+  (or directory for clip / directory, `model.onnx` or id for WD14), else the
+  manifest default embedding model (SigLIP 2 Base int8) when installed, else
+  the first installed compatible model. A missing model returns
+  `model_not_installed` (exit 5) with the expected directory and a hint to run
+  `omera-cli models download <id>` or use the desktop app, before creating a
+  job or writing embeddings/tags. WD14 `--model` also accepts a local model
+  path.
+- `search --semantic` encodes the text with the resolved CLIP/SigLIP model and
+  ranks stored embeddings with the app's cosine ordering, scoped by the same
+  folder/album/tag/favorite/stack filters as structured search. It supports
+  offset paging up to the 2000-result semantic cap and follows the CLI NSFW
+  default (`nsfw_excluded`; `--include-nsfw` to opt in; explicit `--nsfw` needs
+  the opt-in). `--cursor`, `--sort`, `--direction` and positional query terms
+  cannot be combined with `--semantic`.
+- `similar` ranks other files by cosine similarity to the source file's stored
+  embedding for the resolved model (excluding the source), applies
+  `--threshold` and excludes NSFW items unless `--include-nsfw`; results
+  include `score`, `total`, `nsfw_excluded` and `has_more`. A file without an
+  embedding for the model returns `embedding_not_found` (exit 3) with the
+  `embeddings index` hint.
+- `embeddings status` is read-only and reports the configured/installed model,
+  expected directory/hint when missing, and indexed/unindexed/failed counts for
+  the configured model plus every model id with stored embeddings (`models`).
+- `embeddings index` is a persisted `embeddings_index` job (required permission
+  `models`; inline by default, `--detach` for a worker; `--read-only` refuses
+  with `read_only`). It validates the model and optional folder before creating
+  the job, processes unindexed embeddable files in bounded batches
+  (20 per transaction via `upsert_file_embeddings_batch`), checkpoints progress
+  after each batch, retries prior failures on resume, records per-file failures
+  without aborting the batch and stops cooperatively on cancel.
+- `autotag` runs WD14 predictions as a persisted `autotag` job (inline by
+  default, `--detach` for a worker), checkpointed per file so resume skips
+  completed items. `--threshold` is the general threshold (default 0.35);
+  `--character-threshold` defaults to 0.85. Without `--write` it only reports
+  predictions per item; with `--write` it creates/attaches tags using the
+  desktop auto-tag mapping rules (`get_or_create_tag` + `tag_file`, rating tags
+  skipped), requires the `organize` permission in MCP and is refused with
+  `--read-only`. Read-only inline predictions (no `--write`, no `--detach`)
+  are allowed and open the database read-only; `--detach` and `--write` are
+  refused with `read_only`.
+- `models download <id>` is explicit only: clip ids from the vetted manifest
+  (`siglip2-base-patch16-224-int8`) or valid `wd-*` tagger ids
+  (`wd-v1-4-convnext-tagger-v2` by default) are fetched into the shared model
+  directories by the same core functions the desktop app calls. Clip downloads
+  verify size/checksums and publish atomically; WD14 downloads use the ordered
+  mirror fallback (`auto` → ModelScope → hf-mirror → Hugging Face), stage
+  files, verify non-empty output and publish atomically. `--read-only` refuses
+  downloads (`read_only`, exit 5); unknown ids return `model_not_found` (exit
+  3). Downloads never start implicitly.
+
 ## Multi-library, Git LFS and cross-device manifests (M6)
 
 ### Library registry
@@ -419,6 +495,7 @@ omera-cli libraries import-manifest library-manifest.json \
   absent at the new path become `missing`; present files stay `local`). Media
   is not moved; the operation only repairs local path mapping. A conflicting
   destination path returns `path_conflict` (exit 4).
+
 
 ## MCP server (M2)
 
@@ -622,6 +699,35 @@ invalid-params protocol error.
   returns `invalid_rating`; over 10,000 ids/paths returns `payload_too_large`;
   an empty array is an invalid-params protocol error.
 
+### M5 inference tools
+
+- `semantic_search` (permission `read`) — `query` plus the same
+  `folder_id`, `album_id`, `tag`, `favorite`, `nsfw`, `include_nsfw`,
+  `stack_id`, `model`, `limit` and `offset` arguments as `search --semantic`.
+- `similar_files` (permission `read`) — `file_id`, optional `model`, `limit`,
+  `threshold` (-1..1), `include_nsfw`.
+- `embeddings_status` (permission `read`) — optional `model`; returns the same
+  status document as `embeddings status`.
+- `index_embeddings` (permission `models`) — optional `folder_id`, `model`,
+  `wait_seconds`; starts an `embeddings_index` job and returns a detached job
+  handle by default or waits inline up to 300 seconds.
+- `autotag_files` (permission `models`; `write: true` additionally requires
+  `organize`) — `file_ids` (1–10,000), optional `model`, `threshold`,
+  `character_threshold`, `write`, `wait_seconds`. Empty ids are an
+  invalid-params protocol error; over 10,000 ids returns `payload_too_large`.
+- `download_model` (permission `models`, refused in read-only sessions) —
+  `model_id` and optional `mirror` (`auto`, `modelscope`, `hf-mirror`,
+  `huggingface`). Errors map to `model_not_found` / `model_not_installed` /
+  `download_failed`.
+- `list_models` (existing read tool) now also reports `clip_models`,
+  `tagger_models`, `downloadable_clip_models`, `downloadable_tagger_models`,
+  `default_clip_model` and `default_tagger_model` alongside the legacy
+  `checkpoint_models` and `inference_models` fields.
+- `index_embeddings`, `autotag_files` and `download_model` are annotated
+  `readOnlyHint: false`, `destructiveHint: false`; the read inference tools keep
+  `readOnlyHint: true`. Model management errors never leak model file contents
+  or stack traces.
+
 Malformed argument types/unknown arguments return JSON-RPC invalid-params
 (`-32602`) without terminating the server. Preview caps (more than 25 contact
 sheet ids, an edge above the cap, or encoded output above its byte cap) return
@@ -710,13 +816,16 @@ asset identity with stable `asset_id` and per-device `root_id` mappings;
 
 ## Known limitations
 
-- M4 covers folders, scan, import, move, trash, cull, the persisted job
-  lifecycle, dry-run plans, transform/export (including resumable output jobs),
-  export estimates and asset manifests. MCP inference tools and model
-  downloads arrive with M5
-  ([#511](https://github.com/BerryUIKI/Omera/issues/511)); transform/export
-  jobs do not take the library file-operation lock because they only write to
-  their explicit `--out` directory.
+- M5 covers semantic search, visual similarity, embedding status/indexing,
+  WD14 auto-tagging and explicit model downloads. Inference models are not
+  bundled; installation is explicit via `models download <id>` or the desktop
+  app. Indexing/auto-tag jobs process images sequentially per model with
+  bounded storage batches (no background-thread model pool yet). WD14 mirror
+  artifacts have no pinned checksums upstream, so verification checks non-empty
+  staged files and publishes atomically; clip manifest entries verify pinned
+  SHA-256 checksums when present. Transform/export jobs do not take the
+  library file-operation lock because they only write to their explicit
+  `--out` directory.
 - M2's Preview release still requires field acceptance against the Huayuqi
   library in Berry Workspace (find programmer-style avatars, 25-image numbered
   contact sheet, first pixel-smile draft, version compare, duplicate

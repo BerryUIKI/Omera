@@ -35,7 +35,7 @@ pub struct GlobalOptions {
     pub wait_seconds: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Help,
     Version,
@@ -89,6 +89,48 @@ pub enum Command {
     Export(ExportArgs),
     EstimateExport(EstimateExportArgs),
     ExportManifest(ExportManifestArgs),
+    Similar(SimilarArgs),
+    EmbeddingsIndex(EmbeddingsIndexArgs),
+    EmbeddingsStatus(EmbeddingsStatusArgs),
+    Autotag(AutotagArgs),
+    ModelsDownload(ModelsDownloadArgs),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimilarArgs {
+    pub file_id: i64,
+    pub model: Option<String>,
+    pub limit: usize,
+    pub threshold: Option<f32>,
+    pub include_nsfw: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddingsIndexArgs {
+    pub folder_id: Option<i64>,
+    pub model: Option<String>,
+    pub detach: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddingsStatusArgs {
+    pub model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutotagArgs {
+    pub ids: Vec<i64>,
+    pub model: Option<String>,
+    pub threshold: Option<f32>,
+    pub character_threshold: Option<f32>,
+    pub write: bool,
+    pub detach: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelsDownloadArgs {
+    pub id: String,
+    pub mirror: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -359,6 +401,10 @@ pub struct SearchArgs {
     pub cursor: Option<PageCursor>,
     pub sort: Option<FileSortField>,
     pub direction: Option<SortDirection>,
+    /// Semantic text query (`--semantic`); empty for structured search.
+    pub semantic: Option<String>,
+    /// Optional embedding model id/path used with `--semantic`.
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,7 +423,7 @@ pub struct StatsArgs {
     pub limit: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Parsed {
     pub global: GlobalOptions,
     pub command: Command,
@@ -471,6 +517,9 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
         "export" => Command::Export(parse_export(command_args)?),
         "estimate-export" => Command::EstimateExport(parse_estimate_export(command_args)?),
         "export-manifest" => Command::ExportManifest(parse_export_manifest(command_args)?),
+        "similar" => Command::Similar(parse_similar(command_args)?),
+        "embeddings" => parse_embeddings(command_args)?,
+        "autotag" => Command::Autotag(parse_autotag(command_args)?),
         "tags" => {
             if command_args.is_empty() {
                 Command::Tags
@@ -525,10 +574,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
             [id] if !id.starts_with("--") => Command::JobWorker(JobWorkerArgs { id: id.clone() }),
             _ => return Err(CliError::usage("__job-worker requires exactly one job id")),
         },
-        "models" => {
-            expect_no_args("models", command_args)?;
-            Command::Models
-        }
+        "models" => parse_models(command_args)?,
         "stats" => Command::Stats(parse_stats(command_args)?),
         "libraries" => parse_libraries(command_args)?,
         "assets" => parse_assets(command_args)?,
@@ -612,11 +658,15 @@ fn parse_search(args: &[String]) -> Result<SearchArgs, CliError> {
     let mut cursor = None;
     let mut sort = None;
     let mut direction = None;
+    let mut semantic = None;
+    let mut model = None;
 
     let mut index = 0;
     while index < args.len() {
         let arg = args[index].as_str();
         match arg {
+            "--semantic" => semantic = Some(value_after(args, &mut index, arg)?),
+            "--model" => model = Some(value_after(args, &mut index, arg)?),
             "--folder" => folder_id = Some(parse_id(&value_after(args, &mut index, arg)?, arg)?),
             "--album" => album_id = Some(parse_id(&value_after(args, &mut index, arg)?, arg)?),
             "--tag" => tag = Some(value_after(args, &mut index, arg)?),
@@ -682,6 +732,30 @@ fn parse_search(args: &[String]) -> Result<SearchArgs, CliError> {
     if cursor.is_some() && offset.is_some() {
         return Err(CliError::usage("--cursor and --offset cannot be combined"));
     }
+    if semantic.is_some() {
+        if !query_terms.is_empty() {
+            return Err(CliError::usage(
+                "--semantic cannot be combined with positional query terms; use filters to narrow the scope",
+            ));
+        }
+        if cursor.is_some() {
+            return Err(CliError::usage("--cursor is not supported with --semantic"));
+        }
+        if sort.is_some() || direction.is_some() {
+            return Err(CliError::usage(
+                "--sort and --direction are not supported with --semantic",
+            ));
+        }
+        if semantic
+            .as_deref()
+            .map(|text| text.trim().is_empty())
+            .unwrap_or(true)
+        {
+            return Err(CliError::usage("--semantic requires non-empty text"));
+        }
+    } else if model.is_some() {
+        return Err(CliError::usage("--model is only supported with --semantic"));
+    }
 
     Ok(SearchArgs {
         query: query_terms.join(" "),
@@ -697,7 +771,267 @@ fn parse_search(args: &[String]) -> Result<SearchArgs, CliError> {
         cursor,
         sort,
         direction,
+        semantic,
+        model,
     })
+}
+
+fn parse_threshold_value(value: &str, flag: &str) -> Result<f32, CliError> {
+    let parsed = value.parse::<f32>().map_err(|_| {
+        CliError::usage(format!(
+            "{flag} expects a number between 0 and 1, got '{value}'"
+        ))
+    })?;
+    if !parsed.is_finite() || !(0.0..=1.0).contains(&parsed) {
+        return Err(CliError::usage(format!(
+            "{flag} must be between 0 and 1, got '{value}'"
+        )));
+    }
+    Ok(parsed)
+}
+
+fn parse_similarity_floor(value: &str) -> Result<f32, CliError> {
+    let parsed = value.parse::<f32>().map_err(|_| {
+        CliError::usage(format!(
+            "--threshold expects a similarity between -1 and 1, got '{value}'"
+        ))
+    })?;
+    if !parsed.is_finite() || !(-1.0..=1.0).contains(&parsed) {
+        return Err(CliError::usage(format!(
+            "--threshold must be between -1 and 1, got '{value}'"
+        )));
+    }
+    Ok(parsed)
+}
+
+fn parse_similar(args: &[String]) -> Result<SimilarArgs, CliError> {
+    let mut file_id = None;
+    let mut model = None;
+    let mut limit = DEFAULT_LIMIT;
+    let mut threshold = None;
+    let mut include_nsfw = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "--model" => model = Some(value_after(args, &mut index, arg)?),
+            "--limit" => {
+                let raw = value_after(args, &mut index, arg)?;
+                let parsed = raw.parse::<usize>().map_err(|_| {
+                    CliError::usage(format!("--limit expects a positive integer, got '{raw}'"))
+                })?;
+                if parsed == 0 || parsed > MAX_LIMIT {
+                    return Err(CliError::payload_too_large(format!(
+                        "--limit must be between 1 and {MAX_LIMIT}"
+                    )));
+                }
+                limit = parsed;
+            }
+            "--threshold" => {
+                threshold = Some(parse_similarity_floor(&value_after(
+                    args, &mut index, arg,
+                )?)?)
+            }
+            "--include-nsfw" => include_nsfw = true,
+            other if other.starts_with("--") => {
+                return Err(CliError::usage(format!(
+                    "unknown option '{other}' for similar"
+                )));
+            }
+            other => {
+                if file_id.is_some() {
+                    return Err(CliError::usage(
+                        "usage: omera-cli similar <file-id> [--model <id>] [--limit N] [--threshold N] [--include-nsfw]",
+                    ));
+                }
+                file_id = Some(parse_id(other, "similar")?);
+            }
+        }
+        index += 1;
+    }
+    let Some(file_id) = file_id else {
+        return Err(CliError::usage(
+            "usage: omera-cli similar <file-id> [--model <id>] [--limit N] [--threshold N] [--include-nsfw]",
+        ));
+    };
+    Ok(SimilarArgs {
+        file_id,
+        model,
+        limit,
+        threshold,
+        include_nsfw,
+    })
+}
+
+fn parse_embeddings(args: &[String]) -> Result<Command, CliError> {
+    let Some((subcommand, rest)) = args.split_first() else {
+        return Err(CliError::usage(
+            "usage: omera-cli embeddings <index [--folder <id>] [--model <id>] [--detach] | status [--model <id>]>",
+        ));
+    };
+    match subcommand.as_str() {
+        "index" => {
+            let mut folder_id = None;
+            let mut model = None;
+            let mut detach = false;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                match arg {
+                    "--folder" => {
+                        folder_id = Some(parse_id(&value_after(rest, &mut index, arg)?, arg)?)
+                    }
+                    "--model" => model = Some(value_after(rest, &mut index, arg)?),
+                    "--detach" => detach = true,
+                    other => {
+                        return Err(CliError::usage(format!(
+                            "unknown option '{other}' for embeddings index"
+                        )))
+                    }
+                }
+                index += 1;
+            }
+            Ok(Command::EmbeddingsIndex(EmbeddingsIndexArgs {
+                folder_id,
+                model,
+                detach,
+            }))
+        }
+        "status" => {
+            let mut model = None;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                match arg {
+                    "--model" => model = Some(value_after(rest, &mut index, arg)?),
+                    other => {
+                        return Err(CliError::usage(format!(
+                            "unknown option '{other}' for embeddings status"
+                        )))
+                    }
+                }
+                index += 1;
+            }
+            Ok(Command::EmbeddingsStatus(EmbeddingsStatusArgs { model }))
+        }
+        other => Err(CliError::usage(format!(
+            "unknown embeddings subcommand '{other}'; usage: omera-cli embeddings <index|status>"
+        ))),
+    }
+}
+
+fn parse_autotag(args: &[String]) -> Result<AutotagArgs, CliError> {
+    let mut ids = Vec::new();
+    let mut model = None;
+    let mut threshold = None;
+    let mut character_threshold = None;
+    let mut write = false;
+    let mut detach = false;
+    let mut positional_only = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if positional_only {
+            ids.push(parse_id(arg, "autotag")?);
+        } else {
+            match arg {
+                "--" => positional_only = true,
+                "--model" => model = Some(value_after(args, &mut index, arg)?),
+                "--threshold" => {
+                    threshold = Some(parse_threshold_value(
+                        &value_after(args, &mut index, arg)?,
+                        "--threshold",
+                    )?)
+                }
+                "--character-threshold" => {
+                    character_threshold = Some(parse_threshold_value(
+                        &value_after(args, &mut index, arg)?,
+                        "--character-threshold",
+                    )?)
+                }
+                "--write" => write = true,
+                "--detach" => detach = true,
+                other if other.starts_with("--") => {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{other}' for autotag"
+                    )))
+                }
+                other => ids.push(parse_id(other, "autotag")?),
+            }
+        }
+        if ids.len() > MAX_ITEMS_PER_CALL {
+            return Err(CliError::payload_too_large(format!(
+                "at most {MAX_ITEMS_PER_CALL} ids are accepted per call"
+            )));
+        }
+        index += 1;
+    }
+    if ids.is_empty() {
+        return Err(CliError::usage(
+            "usage: omera-cli autotag <ids...> [--model <path-or-id>] [--threshold 0-1] [--write] [--detach]",
+        ));
+    }
+    Ok(AutotagArgs {
+        ids,
+        model,
+        threshold,
+        character_threshold,
+        write,
+        detach,
+    })
+}
+
+fn parse_models(args: &[String]) -> Result<Command, CliError> {
+    let Some((first, rest)) = args.split_first() else {
+        return Ok(Command::Models);
+    };
+    match first.as_str() {
+        "list" => {
+            expect_no_args("models list", rest)?;
+            Ok(Command::Models)
+        }
+        "download" => {
+            let mut id = None;
+            let mut mirror = "auto".to_string();
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                match arg {
+                    "--mirror" | "--source" => {
+                        mirror = value_after(rest, &mut index, arg)?;
+                    }
+                    other if other.starts_with("--") => {
+                        return Err(CliError::usage(format!(
+                            "unknown option '{other}' for models download"
+                        )))
+                    }
+                    other => {
+                        if id.is_some() {
+                            return Err(CliError::usage(
+                                "usage: omera-cli models download <id> [--mirror auto|modelscope|hf-mirror|huggingface]",
+                            ));
+                        }
+                        id = Some(other.to_string());
+                    }
+                }
+                index += 1;
+            }
+            let Some(id) = id else {
+                return Err(CliError::usage(
+                    "usage: omera-cli models download <id> [--mirror auto|modelscope|hf-mirror|huggingface]",
+                ));
+            };
+            if !crate::inference::TAGGER_MIRRORS.contains(&mirror.as_str()) {
+                return Err(CliError::usage(format!(
+                    "--mirror expects auto, modelscope, hf-mirror or huggingface, got '{mirror}'"
+                )));
+            }
+            Ok(Command::ModelsDownload(ModelsDownloadArgs { id, mirror }))
+        }
+        other => Err(CliError::usage(format!(
+            "unknown models subcommand '{other}'; usage: omera-cli models [list | download <id> [--mirror <source>]]"
+        ))),
+    }
 }
 
 fn parse_sort(value: &str) -> Result<FileSortField, CliError> {
@@ -2504,6 +2838,19 @@ COMMANDS:
                             Pre-flight size/format estimate without writing files
     export-manifest <ID...> --out <file> [--format json|csv] [--overwrite]
                             Write an asset identity manifest (max 100 ids per call)
+    search --semantic <text> [--model <id>] [filters] [--limit N] [--offset N]
+                            Text-to-image semantic search over stored embeddings
+    similar <file-id> [--model <id>] [--limit N] [--threshold N] [--include-nsfw]
+                            Visual similarity to an indexed file
+    embeddings index [--folder <id>] [--model <id>] [--detach]
+                            Index image embeddings as a resumable job
+    embeddings status [--model <id>]
+                            Configured model and indexed/unindexed counts
+    autotag <ids...> [--model <path-or-id>] [--threshold 0-1] [--write] [--detach]
+                            WD14 auto-tag predictions; --write adds tags
+    models list             List checkpoint models, installed inference models and downloads
+    models download <id> [--mirror auto|modelscope|hf-mirror|huggingface]
+                            Explicitly download an embedding or WD14 tagger model
     tags                    List tags with counts
     tags create <name> [--color <hex>]
                             Create a tag
@@ -2557,6 +2904,7 @@ SEARCH OPTIONS:
     --nsfw  --sfw  --include-nsfw  --stack <ID>
     --limit <N> (default 50, max 200)  --offset <N>
     --cursor <JSON>  --sort <FIELD>  --direction <asc|desc>
+    --semantic <text>  --model <id> (semantic search only)
 
 MCP OPTIONS:
     --allow <LIST>          Comma-separated opt-in permissions: preview, organize,

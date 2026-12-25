@@ -333,10 +333,16 @@ fn mcp_initializes_lists_only_read_tools_and_reports_granted_capabilities() {
             "cancel_job",
             "resume_job",
             "get_asset_availability",
+            "semantic_search",
+            "similar_files",
+            "embeddings_status",
         ]
     );
     for tool in tools {
-        let read_only = tool["name"] != "cancel_job" && tool["name"] != "resume_job";
+        let read_only = !matches!(
+            tool["name"].as_str().unwrap(),
+            "cancel_job" | "resume_job" | "index_embeddings" | "autotag_files" | "download_model"
+        );
         assert_eq!(tool["annotations"]["readOnlyHint"], read_only, "{tool}");
         assert_eq!(tool["annotations"]["destructiveHint"], false, "{tool}");
         assert_eq!(tool["inputSchema"]["type"], "object");

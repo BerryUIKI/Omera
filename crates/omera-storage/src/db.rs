@@ -4260,6 +4260,22 @@ impl Database {
         if model_id.trim().is_empty() {
             return Err(DatabaseError::BlankModelId);
         }
+        let (dim_i64, blob) = Self::encode_embedding(file_id, embedding)?;
+
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT INTO file_embeddings (file_id, model_id, dimensions, embedding, updated_at)
+             VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+             ON CONFLICT(file_id, model_id) DO UPDATE SET
+                 dimensions = excluded.dimensions,
+                 embedding  = excluded.embedding,
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        )?;
+        stmt.execute(params![file_id, model_id, dim_i64, blob])?;
+        Ok(())
+    }
+
+    /// Validate and serialize one embedding vector (little-endian f32 bytes).
+    fn encode_embedding(file_id: i64, embedding: &[f32]) -> Result<(i64, Vec<u8>), DatabaseError> {
         if embedding.is_empty() {
             return Err(DatabaseError::EmptyVector);
         }
@@ -4295,16 +4311,41 @@ impl Database {
         for &val in embedding {
             blob.extend_from_slice(&val.to_le_bytes());
         }
+        Ok((dim_i64, blob))
+    }
 
-        let mut stmt = self.conn.prepare_cached(
-            "INSERT INTO file_embeddings (file_id, model_id, dimensions, embedding, updated_at)
-             VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-             ON CONFLICT(file_id, model_id) DO UPDATE SET
-                 dimensions = excluded.dimensions,
-                 embedding  = excluded.embedding,
-                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-        )?;
-        stmt.execute(params![file_id, model_id, dim_i64, blob])?;
+    /// Insert or update several embeddings for one model in a single short
+    /// transaction. All vectors are validated before anything is written.
+    pub fn upsert_file_embeddings_batch(
+        &self,
+        model_id: &str,
+        embeddings: &[(i64, Vec<f32>)],
+    ) -> Result<(), DatabaseError> {
+        if model_id.trim().is_empty() {
+            return Err(DatabaseError::BlankModelId);
+        }
+        if embeddings.is_empty() {
+            return Ok(());
+        }
+        let mut encoded = Vec::with_capacity(embeddings.len());
+        for (file_id, embedding) in embeddings {
+            encoded.push((*file_id, Self::encode_embedding(*file_id, embedding)?));
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO file_embeddings (file_id, model_id, dimensions, embedding, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                 ON CONFLICT(file_id, model_id) DO UPDATE SET
+                     dimensions = excluded.dimensions,
+                     embedding  = excluded.embedding,
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+            )?;
+            for (file_id, (dim_i64, blob)) in encoded {
+                stmt.execute(params![file_id, model_id, dim_i64, blob])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -4732,6 +4773,16 @@ impl Database {
         model_id: &str,
         limit: usize,
     ) -> Result<Vec<ImageFile>, DatabaseError> {
+        self.get_unindexed_files_scoped(model_id, None, limit)
+    }
+
+    /// Like [`Self::get_unindexed_files`], optionally restricted to one folder.
+    pub fn get_unindexed_files_scoped(
+        &self,
+        model_id: &str,
+        folder_id: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<ImageFile>, DatabaseError> {
         if model_id.trim().is_empty() {
             return Err(DatabaseError::BlankModelId);
         }
@@ -4743,15 +4794,28 @@ impl Database {
             "SELECT id, folder_id, path, container, size_bytes, modified_at, metadata, rating, aesthetic_score, motion_score, is_favorite, is_nsfw, stack_id, stack_order, notes, source_url, content_hash, source_title, captured_at, capture_channel, missing_at
              FROM files
              WHERE missing_at IS NULL AND {EMBEDDABLE_CONTAINERS_SQL}
+             AND (?2 IS NULL OR folder_id = ?2)
              AND id NOT IN (SELECT file_id FROM file_embeddings WHERE model_id = ?1)
              AND NOT EXISTS (SELECT 1 FROM embedding_failures e WHERE e.file_id = files.id AND e.model_id = ?1 AND e.modified_at = files.modified_at)
              ORDER BY id ASC
-             LIMIT ?2"
+             LIMIT ?3"
         ))?;
 
-        let rows = stmt.query_and_then(rusqlite::params![model_id, limit as i64], Self::map_row)?;
+        let rows = stmt.query_and_then(
+            rusqlite::params![model_id, folder_id, limit as i64],
+            Self::map_row,
+        )?;
 
         rows.collect()
+    }
+
+    /// Distinct model ids that currently have stored embeddings.
+    pub fn get_embedding_model_ids(&self) -> Result<Vec<String>, DatabaseError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT model_id FROM file_embeddings ORDER BY model_id ASC",
+        )?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     // --- Image Stacking ---
@@ -8029,6 +8093,53 @@ mod tests {
         let matches = db.search_similar_files("test-model", &vec, 10).unwrap();
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].file_id, file_id);
+        assert!((matches[0].score - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn batch_embeddings_and_scoped_unindexed_queries() {
+        let db = Database::connect_in_memory().unwrap();
+        let first = db.add_folder("/batch/first").unwrap();
+        let second = db.add_folder("/batch/second").unwrap();
+        let first_id = db
+            .upsert_file(&image(first.id, "/batch/first/a.png"))
+            .unwrap();
+        let second_id = db
+            .upsert_file(&image(second.id, "/batch/second/b.png"))
+            .unwrap();
+
+        let all = db.get_unindexed_files("m1", 10).unwrap();
+        assert_eq!(all.len(), 2);
+        let scoped = db
+            .get_unindexed_files_scoped("m1", Some(first.id), 10)
+            .unwrap();
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].id, Some(first_id));
+        assert!(db
+            .get_unindexed_files_scoped("m1", Some(second.id), 10)
+            .unwrap()
+            .iter()
+            .all(|file| file.id == Some(second_id)));
+
+        // Any invalid vector rejects the whole batch before writing.
+        let invalid = db.upsert_file_embeddings_batch(
+            "m1",
+            &[(first_id, vec![1.0, 0.0]), (second_id, vec![0.0, 0.0])],
+        );
+        assert!(invalid.is_err());
+        assert_eq!(db.get_embedding_index_stats("m1").unwrap(), (0, 2));
+
+        db.upsert_file_embeddings_batch(
+            "m1",
+            &[(first_id, vec![1.0, 0.0]), (second_id, vec![0.0, 1.0])],
+        )
+        .unwrap();
+        assert_eq!(db.get_embedding_index_stats("m1").unwrap(), (2, 2));
+        assert!(db.get_unindexed_files("m1", 10).unwrap().is_empty());
+        assert_eq!(db.get_embedding_model_ids().unwrap(), vec!["m1"]);
+        let matches = db.search_similar_files("m1", &[1.0, 0.0], 10).unwrap();
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0].file_id, first_id);
         assert!((matches[0].score - 1.0).abs() < 1e-5);
     }
 

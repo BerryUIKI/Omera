@@ -18,14 +18,16 @@ use serde_json::{json, Map, Value};
 use crate::args::{
     parse_export_format, parse_manifest_format, parse_metadata_policy, parse_privacy_mode,
     parse_sidecar_mode, parse_transform_format, AddFolderArgs, AlbumCreateArgs, AlbumDeleteArgs,
-    AlbumFilesArgs, AlbumRenameArgs, AssetsIdArgs, Command, CullArgs, ExportArgs,
-    ExportManifestArgs, FlagArgs, GlobalOptions, ImportArgs, JobsListArgs, JobsStatusArgs, McpArgs,
-    MoveArgs, RateArgs, ResolveArgs, SearchArgs, ShowArgs, StatsArgs, TagFilesArgs, TransformArgs,
-    TrashArgs, DEFAULT_EXPORT_TEMPLATE, DEFAULT_LIMIT, MAX_ITEMS_PER_CALL, MAX_LIMIT,
-    MAX_MANIFEST_IDS,
+    AlbumFilesArgs, AlbumRenameArgs, AssetsIdArgs, AutotagArgs, Command, CullArgs,
+    EmbeddingsIndexArgs, EmbeddingsStatusArgs, ExportArgs, ExportManifestArgs, FlagArgs,
+    GlobalOptions, ImportArgs, JobsListArgs, JobsStatusArgs, McpArgs, ModelsDownloadArgs, MoveArgs,
+    RateArgs, ResolveArgs, SearchArgs, ShowArgs, SimilarArgs, StatsArgs, TagFilesArgs,
+    TransformArgs, TrashArgs, DEFAULT_EXPORT_TEMPLATE, DEFAULT_LIMIT, MAX_ITEMS_PER_CALL,
+    MAX_LIMIT, MAX_MANIFEST_IDS,
 };
 use crate::commands;
 use crate::error::CliError;
+use crate::inference;
 use crate::jobs as cli_jobs;
 use crate::library::{is_active_selector, library_id, resolve, resolve_selector_path};
 use crate::output_ops::{self, RunMode};
@@ -2448,6 +2450,8 @@ fn tool_search_files(state: &ServerState, args: &ToolArgs) -> Result<Value, Tool
             cursor,
             sort,
             direction,
+            semantic: None,
+            model: None,
         }),
     )
     .map_err(Into::into)
@@ -2895,6 +2899,393 @@ fn tool_fetch_assets(state: &ServerState, args: &ToolArgs) -> Result<Value, Tool
     crate::lfs::fetch_ids(&state.global, &AssetsIdArgs { ids }).map_err(Into::into)
 }
 
+fn optional_f64_arg(args: &ToolArgs, key: &str) -> Result<Option<f64>, ToolError> {
+    match args.raw.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_f64()
+            .map(Some)
+            .ok_or_else(|| ToolError::InvalidParams(format!("'{key}' must be a number"))),
+    }
+}
+
+fn parse_threshold_arg(args: &ToolArgs, key: &str) -> Result<Option<f32>, ToolError> {
+    let Some(value) = optional_f64_arg(args, key)? else {
+        return Ok(None);
+    };
+    if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+        return Err(ToolError::InvalidParams(format!(
+            "'{key}' must be between 0 and 1"
+        )));
+    }
+    Ok(Some(value as f32))
+}
+
+fn conditional_autotag_permissions(args: &ToolArgs) -> Result<Vec<Permission>, ToolError> {
+    let write = args.optional_bool("write")?.unwrap_or(false);
+    if write {
+        Ok(vec![Permission::Models, Permission::Organize])
+    } else {
+        Ok(vec![Permission::Models])
+    }
+}
+
+fn tool_semantic_search(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[
+        "query",
+        "folder_id",
+        "album_id",
+        "tag",
+        "favorite",
+        "nsfw",
+        "include_nsfw",
+        "stack_id",
+        "model",
+        "limit",
+        "offset",
+    ])?;
+    let query = args.required_string("query")?;
+    if query.trim().is_empty() {
+        return Err(ToolError::InvalidParams(
+            "'query' must not be empty".to_string(),
+        ));
+    }
+    let folder_id = args.optional_i64("folder_id")?;
+    let album_id = args.optional_i64("album_id")?;
+    let tag = args.optional_string("tag")?;
+    let favorite = args.optional_bool("favorite")?.unwrap_or(false);
+    let nsfw = args.optional_bool("nsfw")?;
+    let include_nsfw = args.optional_bool("include_nsfw")?.unwrap_or(false);
+    let stack_id = args.optional_string("stack_id")?;
+    let model = args.optional_string("model")?;
+    let limit = parse_limit(args, "limit", DEFAULT_LIMIT, MAX_LIMIT)?;
+    let offset = args.optional_usize("offset")?;
+    commands::execute(
+        &state.global,
+        &Command::Search(SearchArgs {
+            query: String::new(),
+            folder_id,
+            album_id,
+            tag,
+            favorite,
+            nsfw,
+            include_nsfw,
+            stack_id,
+            limit,
+            offset,
+            cursor: None,
+            sort: None,
+            direction: None,
+            semantic: Some(query),
+            model,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_similar_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_id", "model", "limit", "threshold", "include_nsfw"])?;
+    let file_id = args.required_i64("file_id")?;
+    let model = args.optional_string("model")?;
+    let limit = parse_limit(args, "limit", DEFAULT_LIMIT, MAX_LIMIT)?;
+    let threshold = match optional_f64_arg(args, "threshold")? {
+        Some(value) if !value.is_finite() || !(-1.0..=1.0).contains(&value) => {
+            return Err(ToolError::InvalidParams(
+                "'threshold' must be between -1 and 1".to_string(),
+            ))
+        }
+        Some(value) => Some(value as f32),
+        None => None,
+    };
+    let include_nsfw = args.optional_bool("include_nsfw")?.unwrap_or(false);
+    commands::execute(
+        &state.global,
+        &Command::Similar(SimilarArgs {
+            file_id,
+            model,
+            limit,
+            threshold,
+            include_nsfw,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_embeddings_status(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["model"])?;
+    let model = args.optional_string("model")?;
+    commands::execute(
+        &state.global,
+        &Command::EmbeddingsStatus(EmbeddingsStatusArgs { model }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_index_embeddings(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["folder_id", "model", "wait_seconds"])?;
+    let folder_id = args.optional_i64("folder_id")?;
+    let model = args.optional_string("model")?;
+    let mode = parse_output_wait_mode(args)?;
+    inference::run_embeddings_index(
+        &state.global,
+        &EmbeddingsIndexArgs {
+            folder_id,
+            model,
+            detach: false,
+        },
+        mode,
+    )
+    .map_err(Into::into)
+}
+
+fn tool_autotag_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[
+        "file_ids",
+        "model",
+        "threshold",
+        "character_threshold",
+        "write",
+        "wait_seconds",
+    ])?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let model = args.optional_string("model")?;
+    let threshold = parse_threshold_arg(args, "threshold")?;
+    let character_threshold = parse_threshold_arg(args, "character_threshold")?;
+    let write = args.optional_bool("write")?.unwrap_or(false);
+    let mode = parse_output_wait_mode(args)?;
+    inference::run_autotag(
+        &state.global,
+        &AutotagArgs {
+            ids,
+            model,
+            threshold,
+            character_threshold,
+            write,
+            detach: false,
+        },
+        mode,
+    )
+    .map_err(Into::into)
+}
+
+fn tool_download_model(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["model_id", "mirror"])?;
+    if state.global.read_only {
+        return Err(ToolError::Domain(CliError::refused(
+            "read_only",
+            "download_model is refused with --read-only",
+        )));
+    }
+    let model_id = args.required_string("model_id")?;
+    if model_id.trim().is_empty() {
+        return Err(ToolError::InvalidParams(
+            "'model_id' must not be empty".to_string(),
+        ));
+    }
+    let mirror = args
+        .optional_string("mirror")?
+        .unwrap_or_else(|| "auto".to_string());
+    if !inference::TAGGER_MIRRORS.contains(&mirror.as_str()) {
+        return Err(ToolError::InvalidParams(format!(
+            "'mirror' expects auto, modelscope, hf-mirror or huggingface; got '{mirror}'"
+        )));
+    }
+    commands::execute(
+        &state.global,
+        &Command::ModelsDownload(ModelsDownloadArgs {
+            id: model_id,
+            mirror,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn schema_semantic_search() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "query".into(),
+        string_property("Natural-language semantic query encoded by the embedding model."),
+    );
+    properties.insert(
+        "folder_id".into(),
+        integer_property("Restrict to a folder id."),
+    );
+    properties.insert(
+        "album_id".into(),
+        integer_property("Restrict to an album id."),
+    );
+    properties.insert(
+        "tag".into(),
+        string_property("Restrict to a tag id or exact tag name."),
+    );
+    properties.insert(
+        "favorite".into(),
+        boolean_property("Restrict to favorites."),
+    );
+    properties.insert(
+        "nsfw".into(),
+        boolean_property("Explicit NSFW filter; nsfw=true requires include_nsfw=true."),
+    );
+    properties.insert(
+        "include_nsfw".into(),
+        boolean_property("Include NSFW items instead of excluding them by default."),
+    );
+    properties.insert(
+        "stack_id".into(),
+        string_property("Restrict to members of a stack id."),
+    );
+    properties.insert(
+        "model".into(),
+        string_property("Optional embedding model id or model directory."),
+    );
+    properties.insert(
+        "limit".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": MAX_LIMIT,
+            "default": DEFAULT_LIMIT,
+        }),
+    );
+    properties.insert(
+        "offset".into(),
+        json!({
+            "type": "integer",
+            "minimum": 0,
+            "description": "Offset into the ranked semantic results (max 2000).",
+        }),
+    );
+    object_schema(properties, &["query"])
+}
+
+fn schema_similar_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_id".into(),
+        integer_property("Source file id with a stored embedding."),
+    );
+    properties.insert(
+        "model".into(),
+        string_property("Optional embedding model id or model directory."),
+    );
+    properties.insert(
+        "limit".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": MAX_LIMIT,
+            "default": DEFAULT_LIMIT,
+        }),
+    );
+    properties.insert(
+        "threshold".into(),
+        json!({
+            "type": "number",
+            "minimum": -1.0,
+            "maximum": 1.0,
+            "description": "Optional minimum cosine similarity.",
+        }),
+    );
+    properties.insert(
+        "include_nsfw".into(),
+        boolean_property("Include NSFW items instead of excluding them by default."),
+    );
+    object_schema(properties, &["file_id"])
+}
+
+fn schema_embeddings_status() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "model".into(),
+        string_property("Optional embedding model id to report on."),
+    );
+    object_schema(properties, &[])
+}
+
+fn schema_index_embeddings() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "folder_id".into(),
+        integer_property("Restrict indexing to one folder id."),
+    );
+    properties.insert(
+        "model".into(),
+        string_property("Optional embedding model id or model directory."),
+    );
+    properties.insert(
+        "wait_seconds".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": cli_jobs::MAX_JOB_WAIT_SECONDS,
+            "description": "Wait inline for up to this many seconds; otherwise return a detached job handle.",
+        }),
+    );
+    object_schema(properties, &[])
+}
+
+fn schema_autotag_files() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids to tag (1 to 10000 per call)."),
+    );
+    properties.insert(
+        "model".into(),
+        string_property("Optional WD14 model directory, model.onnx path, or installed model id."),
+    );
+    properties.insert(
+        "threshold".into(),
+        json!({
+            "type": "number",
+            "minimum": 0.0,
+            "maximum": 1.0,
+            "description": "General tag confidence threshold (default 0.35).",
+        }),
+    );
+    properties.insert(
+        "character_threshold".into(),
+        json!({
+            "type": "number",
+            "minimum": 0.0,
+            "maximum": 1.0,
+            "description": "Character tag confidence threshold (default 0.85).",
+        }),
+    );
+    properties.insert(
+        "write".into(),
+        boolean_property("Attach predicted tags to files using the app's mapping rules (also requires the organize permission)."),
+    );
+    properties.insert(
+        "wait_seconds".into(),
+        json!({
+            "type": "integer",
+            "minimum": 1,
+            "maximum": cli_jobs::MAX_JOB_WAIT_SECONDS,
+            "description": "Wait inline for up to this many seconds; otherwise return a detached job handle.",
+        }),
+    );
+    object_schema(properties, &["file_ids"])
+}
+
+fn schema_download_model() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "model_id".into(),
+        string_property("Embedding model id from the manifest or a WD14 tagger model id (for example wd-v1-4-convnext-tagger-v2)."),
+    );
+    properties.insert(
+        "mirror".into(),
+        json!({
+            "type": "string",
+            "enum": ["auto", "modelscope", "hf-mirror", "huggingface"],
+            "default": "auto",
+            "description": "Download mirror preference for WD14 tagger models.",
+        }),
+    );
+    object_schema(properties, &["model_id"])
+}
+
 static TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "library_info",
@@ -3295,6 +3686,67 @@ static TOOLS: &[ToolSpec] = &[
         destructive: false,
         input_schema: schema_fetch_assets,
         handler: ToolHandler::Json(tool_fetch_assets),
+    },
+    ToolSpec {
+        name: "semantic_search",
+        description: "Text-to-image semantic search over stored embeddings using the configured/installed embedding model. Supports the same folder/album/tag/favorite/NSFW filters as search_files; NSFW items are excluded unless include_nsfw=true.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_semantic_search,
+        handler: ToolHandler::Json(tool_semantic_search),
+    },
+    ToolSpec {
+        name: "similar_files",
+        description: "Find visually similar files for a file with a stored embedding, ordered by cosine similarity, with optional threshold and NSFW filtering.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_similar_files,
+        handler: ToolHandler::Json(tool_similar_files),
+    },
+    ToolSpec {
+        name: "embeddings_status",
+        description: "Report the configured/installed embedding model, expected directory, and indexed/unindexed counts per stored model.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_embeddings_status,
+        handler: ToolHandler::Json(tool_embeddings_status),
+    },
+    ToolSpec {
+        name: "index_embeddings",
+        description: "Index image embeddings for a library or one folder as a resumable job with batched commits. Returns a detached job handle by default; wait_seconds waits inline.",
+        base_permissions: &[Permission::Models],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_index_embeddings,
+        handler: ToolHandler::Json(tool_index_embeddings),
+    },
+    ToolSpec {
+        name: "autotag_files",
+        description: "Run local WD14 auto-tagging on up to 10000 files. Without write it only reports predictions; with write it applies predicted tags and additionally requires the organize permission. Runs as a job (detached handle by default; wait_seconds waits inline).",
+        base_permissions: &[Permission::Models],
+        conditional_permissions: Some(conditional_autotag_permissions),
+        read_only: false,
+        destructive: false,
+        input_schema: schema_autotag_files,
+        handler: ToolHandler::Json(tool_autotag_files),
+    },
+    ToolSpec {
+        name: "download_model",
+        description: "Explicitly download a vetted embedding model or a WD14 tagger model into the shared app-data model directories with size/checksum verification. Never starts implicitly; blocked in read-only sessions.",
+        base_permissions: &[Permission::Models],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_download_model,
+        handler: ToolHandler::Json(tool_download_model),
+
     },
 ];
 

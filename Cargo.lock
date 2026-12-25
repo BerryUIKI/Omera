@@ -3637,10 +3637,12 @@ dependencies = [
  "base64 0.22.1",
  "dirs",
  "image",
+ "omera-clip",
  "omera-domain",
  "omera-metadata",
  "omera-scan",
  "omera-storage",
+ "omera-tagger",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3652,14 +3654,17 @@ dependencies = [
 name = "omera-clip"
 version = "1.0.0"
 dependencies = [
+ "hex",
  "image",
  "omera-domain",
  "ort",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.20",
  "tokenizers",
+ "ureq 2.12.1",
 ]
 
 [[package]]
@@ -3754,13 +3759,16 @@ name = "omera-tagger"
 version = "1.0.0"
 dependencies = [
  "csv",
+ "hex",
  "image",
  "omera-domain",
  "ort",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.20",
+ "ureq 2.12.1",
 ]
 
 [[package]]

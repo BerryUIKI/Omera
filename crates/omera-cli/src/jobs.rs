@@ -67,6 +67,13 @@ enum JobOutcome {
     Cancelled(Value),
 }
 
+fn map_output_outcome(outcome: crate::output_ops::OutputJobOutcome) -> JobOutcome {
+    match outcome {
+        crate::output_ops::OutputJobOutcome::Succeeded(value) => JobOutcome::Succeeded(value),
+        crate::output_ops::OutputJobOutcome::Cancelled(value) => JobOutcome::Cancelled(value),
+    }
+}
+
 fn job_not_found(id: &str) -> CliError {
     CliError::not_found("job_not_found", format!("no job with id '{id}'"))
 }
@@ -92,15 +99,11 @@ pub fn run_job(global: &GlobalOptions, job_id: &str) -> Result<JobRecord, CliErr
     let outcome = match job.job_type.as_str() {
         "scan" => run_scan_job(&db, &resolved, &job),
         "transform" | "export" => {
-            crate::output_ops::run_output_job(&db, &job).map(|outcome| match outcome {
-                crate::output_ops::OutputJobOutcome::Succeeded(value) => {
-                    JobOutcome::Succeeded(value)
-                }
-                crate::output_ops::OutputJobOutcome::Cancelled(value) => {
-                    JobOutcome::Cancelled(value)
-                }
-            })
+            crate::output_ops::run_output_job(&db, &job).map(map_output_outcome)
         }
+        "embeddings_index" => crate::inference::run_embeddings_job(&db, &resolved.data_dir, &job)
+            .map(map_output_outcome),
+        "autotag" => crate::inference::run_autotag_job(&db, &job).map(map_output_outcome),
         other => Err(format!("unsupported job type '{other}'")),
     };
 
