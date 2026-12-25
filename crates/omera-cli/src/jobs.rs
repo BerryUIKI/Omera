@@ -36,6 +36,7 @@ pub fn required_permissions(job_type: &str, params: &Value) -> Vec<String> {
             list
         }
         "transform" | "export" => vec!["export".into()],
+        "hash" => vec!["ingest".into()],
         "embeddings_index" => vec!["models".into()],
         "autotag" => {
             let mut list = vec!["models".to_string()];
@@ -58,7 +59,7 @@ pub fn required_permissions(job_type: &str, params: &Value) -> Vec<String> {
 pub fn is_resumable(job_type: &str) -> bool {
     matches!(
         job_type,
-        "scan" | "import" | "transform" | "export" | "embeddings_index" | "autotag"
+        "scan" | "import" | "transform" | "export" | "embeddings_index" | "autotag" | "hash"
     )
 }
 
@@ -104,6 +105,7 @@ pub fn run_job(global: &GlobalOptions, job_id: &str) -> Result<JobRecord, CliErr
         "embeddings_index" => crate::inference::run_embeddings_job(&db, &resolved.data_dir, &job)
             .map(map_output_outcome),
         "autotag" => crate::inference::run_autotag_job(&db, &job).map(map_output_outcome),
+        "hash" => run_hash_job(&db, &job),
         other => Err(format!("unsupported job type '{other}'")),
     };
 
@@ -436,6 +438,177 @@ fn jobs_resume(global: &GlobalOptions, args: &JobsResumeArgs) -> Result<Value, C
     drop(db);
     let job = run_job(global, &args.id)?;
     Ok(json!({ "job": job, "detached": false }))
+}
+
+/// Hash a bounded set of unhashed assets, or explicit file ids, into
+/// `content_sha256` so duplicate detection can group them. Checkpointed per
+/// item; resumable after cancel/interrupt.
+fn run_hash_job(db: &Database, job: &JobRecord) -> Result<JobOutcome, String> {
+    let params = job.params.clone().unwrap_or_else(|| json!({}));
+    let explicit_ids: Vec<i64> = params
+        .get("file_ids")
+        .and_then(Value::as_array)
+        .map(|values| values.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map(|value| value as usize)
+        .unwrap_or(200)
+        .max(1);
+    let mut hashed = job
+        .checkpoint
+        .as_ref()
+        .and_then(|value| value.get("hashed"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let mut unchanged = job
+        .checkpoint
+        .as_ref()
+        .and_then(|value| value.get("unchanged"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let mut failed = job
+        .checkpoint
+        .as_ref()
+        .and_then(|value| value.get("failed"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let mut processed_ids: Vec<i64> = job
+        .checkpoint
+        .as_ref()
+        .and_then(|value| value.get("processed_ids"))
+        .and_then(Value::as_array)
+        .map(|values| values.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    let mut cursor = job
+        .checkpoint
+        .as_ref()
+        .and_then(|value| value.get("cursor"))
+        .and_then(Value::as_i64);
+
+    let checkpoint =
+        |hashed: u64, unchanged: u64, failed: u64, processed: &[i64], cursor: Option<i64>| {
+            json!({
+                "hashed": hashed,
+                "unchanged": unchanged,
+                "failed": failed,
+                "processed_ids": processed,
+                "cursor": cursor,
+            })
+        };
+
+    let mut remaining_budget = limit;
+    if !explicit_ids.is_empty() {
+        for id in &explicit_ids {
+            if processed_ids.contains(id) {
+                continue;
+            }
+            if remaining_budget == 0 {
+                break;
+            }
+            if jobs::is_cancel_requested(db, &job.id).map_err(|error| error.to_string())? {
+                let partial = json!({
+                    "cancelled": true,
+                    "hashed": hashed,
+                    "unchanged": unchanged,
+                    "failed": failed,
+                    "processed_ids": processed_ids,
+                    "cursor": cursor,
+                });
+                return Ok(JobOutcome::Cancelled(partial));
+            }
+            remaining_budget -= 1;
+            match db.get_file_by_id(*id).map_err(|error| error.to_string())? {
+                None => {
+                    failed += 1;
+                }
+                Some(file) => match omera_scan::ingest::hash_file(std::path::Path::new(&file.path))
+                {
+                    Ok(hash) => {
+                        if file.content_hash.as_deref() == Some(hash.as_str()) {
+                            unchanged += 1;
+                        } else {
+                            db.set_file_content_hash(*id, Some(&hash))
+                                .map_err(|error| error.to_string())?;
+                            hashed += 1;
+                        }
+                    }
+                    Err(_) => {
+                        failed += 1;
+                    }
+                },
+            }
+            processed_ids.push(*id);
+            let cp = checkpoint(hashed, unchanged, failed, &processed_ids, cursor);
+            jobs::update_job_progress(
+                db,
+                &job.id,
+                &json!({ "stage": "hashing", "processed": processed_ids.len() }),
+                Some(&cp),
+            )
+            .map_err(|error| error.to_string())?;
+        }
+    } else {
+        let page = 200usize.min(remaining_budget.max(1));
+        while remaining_budget > 0 {
+            if jobs::is_cancel_requested(db, &job.id).map_err(|error| error.to_string())? {
+                let partial = json!({
+                    "cancelled": true,
+                    "hashed": hashed,
+                    "unchanged": unchanged,
+                    "failed": failed,
+                    "processed_ids": processed_ids,
+                    "cursor": cursor,
+                });
+                return Ok(JobOutcome::Cancelled(partial));
+            }
+            let rows = db
+                .list_files_without_content_hash(cursor, page)
+                .map_err(|error| error.to_string())?;
+            if rows.is_empty() {
+                break;
+            }
+            let batch_len = rows.len();
+            for (file_id, path) in &rows {
+                if remaining_budget == 0 {
+                    break;
+                }
+                remaining_budget -= 1;
+                match omera_scan::ingest::hash_file(std::path::Path::new(path)) {
+                    Ok(hash) => {
+                        db.set_file_content_hash(*file_id, Some(&hash))
+                            .map_err(|error| error.to_string())?;
+                        hashed += 1;
+                    }
+                    Err(_) => {
+                        failed += 1;
+                    }
+                }
+                cursor = Some(*file_id);
+                let cp = checkpoint(hashed, unchanged, failed, &processed_ids, cursor);
+                jobs::update_job_progress(
+                    db,
+                    &job.id,
+                    &json!({ "stage": "hashing", "hashed": hashed, "failed": failed }),
+                    Some(&cp),
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            if batch_len < page {
+                break;
+            }
+        }
+    }
+
+    Ok(JobOutcome::Succeeded(json!({
+        "hashed": hashed,
+        "unchanged": unchanged,
+        "failed": failed,
+        "processed": if explicit_ids.is_empty() { hashed + failed } else { processed_ids.len() as u64 },
+        "processed_ids": processed_ids,
+        "cursor": cursor,
+    })))
 }
 
 /// Resolve `--folder` for scan submission: the named folder, or every folder.

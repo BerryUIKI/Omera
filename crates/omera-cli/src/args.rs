@@ -56,6 +56,8 @@ pub enum Command {
     LibrariesImportManifest(LibraryImportManifestArgs),
     AssetsAvailability(AssetsIdArgs),
     AssetsFetch(AssetsIdArgs),
+    AssetsHash(AssetsHashArgs),
+    FindDuplicates(FindDuplicatesArgs),
     FoldersRemap(FoldersRemapArgs),
     Related(RelatedArgs),
     RelationsAdd(RelationAddArgs),
@@ -387,6 +389,19 @@ pub struct AssetsIdArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetsHashArgs {
+    pub ids: Vec<i64>,
+    pub limit: Option<usize>,
+    pub detach: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindDuplicatesArgs {
+    pub include_nsfw: bool,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoldersRemapArgs {
     pub root_id: String,
     pub new_path: String,
@@ -688,6 +703,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
         "related" => Command::Related(parse_related(command_args)?),
         "relations" => parse_relations(command_args)?,
         "compare" => Command::Compare(parse_compare(command_args)?),
+        "find-duplicates" => Command::FindDuplicates(parse_find_duplicates(command_args)?),
         "versions" => parse_versions(command_args)?,
         "metadata" => parse_metadata(command_args)?,
         "projects" => parse_projects(command_args)?,
@@ -1505,10 +1521,109 @@ fn parse_assets(args: &[String]) -> Result<Command, CliError> {
         "fetch" => Ok(Command::AssetsFetch(AssetsIdArgs {
             ids: parse_id_list(rest, "assets fetch")?,
         })),
+        "hash" => parse_assets_hash(rest),
         other => Err(CliError::usage(format!(
-            "unknown assets subcommand '{other}'; usage: omera-cli assets <availability|fetch> <ID...>"
+            "unknown assets subcommand '{other}'; usage: omera-cli assets <availability|fetch|hash> <ID...>"
         ))),
     }
+}
+
+fn parse_assets_hash(args: &[String]) -> Result<Command, CliError> {
+    let mut ids = Vec::new();
+    let mut limit = None;
+    let mut detach = false;
+    let mut positional_only = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if positional_only {
+            ids.push(parse_id(arg, "assets hash")?);
+        } else {
+            match arg {
+                "--" => positional_only = true,
+                "--detach" => detach = true,
+                "--limit" => {
+                    let raw = take_value(args, &mut index, "--limit")?;
+                    let parsed = raw.parse::<usize>().map_err(|_| {
+                        CliError::usage(format!("--limit expects a positive integer, got '{raw}'"))
+                    })?;
+                    if parsed == 0 {
+                        return Err(CliError::usage("--limit must be at least 1"));
+                    }
+                    limit = Some(parsed);
+                }
+                other if other.starts_with("--limit=") => {
+                    let raw = &other["--limit=".len()..];
+                    let parsed = raw.parse::<usize>().map_err(|_| {
+                        CliError::usage(format!("--limit expects a positive integer, got '{raw}'"))
+                    })?;
+                    if parsed == 0 {
+                        return Err(CliError::usage("--limit must be at least 1"));
+                    }
+                    limit = Some(parsed);
+                }
+                other if other.starts_with("--") => {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{other}' for assets hash"
+                    )))
+                }
+                other => ids.push(parse_id(other, "assets hash")?),
+            }
+        }
+        if ids.len() > MAX_ITEMS_PER_CALL {
+            return Err(CliError::payload_too_large(format!(
+                "at most {MAX_ITEMS_PER_CALL} items are accepted per call"
+            )));
+        }
+        index += 1;
+    }
+    Ok(Command::AssetsHash(AssetsHashArgs { ids, limit, detach }))
+}
+
+fn parse_find_duplicates(args: &[String]) -> Result<FindDuplicatesArgs, CliError> {
+    let mut include_nsfw = false;
+    let mut limit = DEFAULT_LIMIT;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "--include-nsfw" => include_nsfw = true,
+            "--limit" => {
+                let raw = take_value(args, &mut index, "--limit")?;
+                let parsed = raw.parse::<usize>().map_err(|_| {
+                    CliError::usage(format!("--limit expects a positive integer, got '{raw}'"))
+                })?;
+                if parsed == 0 || parsed > MAX_LIMIT {
+                    return Err(CliError::payload_too_large(format!(
+                        "--limit must be between 1 and {MAX_LIMIT}"
+                    )));
+                }
+                limit = parsed;
+            }
+            other if other.starts_with("--limit=") => {
+                let raw = &other["--limit=".len()..];
+                let parsed = raw.parse::<usize>().map_err(|_| {
+                    CliError::usage(format!("--limit expects a positive integer, got '{raw}'"))
+                })?;
+                if parsed == 0 || parsed > MAX_LIMIT {
+                    return Err(CliError::payload_too_large(format!(
+                        "--limit must be between 1 and {MAX_LIMIT}"
+                    )));
+                }
+                limit = parsed;
+            }
+            other => {
+                return Err(CliError::usage(format!(
+                    "unknown argument '{other}' for find-duplicates"
+                )))
+            }
+        }
+        index += 1;
+    }
+    Ok(FindDuplicatesArgs {
+        include_nsfw,
+        limit,
+    })
 }
 
 fn parse_related(args: &[String]) -> Result<RelatedArgs, CliError> {
@@ -3527,6 +3642,10 @@ COMMANDS:
     assets availability <ID...>
                             Report live availability, backend and LFS pointer state
     assets fetch <ID...>    Download Git LFS pointer assets into local files
+    assets hash <ID...> [--limit N] [--detach]
+                            Hash unhashed assets (content_sha256) for duplicate checks
+    find-duplicates [--include-nsfw] [--limit N]
+                            Exact duplicate groups by content_sha256
     folders remap <ROOT_ID> <NEW_PATH>
                             Rebind a root to a new local directory (path remapping)
     related <ID> [--include-nsfw]

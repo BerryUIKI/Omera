@@ -748,19 +748,29 @@ fn walk_media_files(root: &Path) -> impl Iterator<Item = MediaFile> + '_ {
         })
 }
 
-/// Whether the walker should descend into `entry` (hidden directories are
-/// pruned, e.g. `.git`).
+/// Whether the walker should prune `entry`.
+///
+/// Hidden directories (`.git`, `.omera_inbox`, `.hidden`) are pruned, and
+/// dot-prefixed files (macOS `._*` AppleDouble resource forks, `.DS_Store`)
+/// are never treated as media. Hidden files can carry a `.png`/`.jpg`
+/// extension while holding binary metadata rather than an image.
 fn is_hidden(entry: &walkdir::DirEntry) -> bool {
-    entry.file_type().is_dir()
-        && entry
-            .file_name()
-            .to_str()
-            .map(|name| name.starts_with('.'))
-            .unwrap_or(false)
+    entry
+        .file_name()
+        .to_str()
+        .map(|name| name.starts_with('.'))
+        .unwrap_or(false)
 }
 
-/// Whether `path` has a supported media extension.
+/// Whether `path` has a supported media extension and is not a dot-prefixed
+/// sidecar/AppleDouble file.
 pub(crate) fn is_media(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if name.starts_with('.') {
+        return false;
+    }
     path.extension()
         .and_then(|e| e.to_str())
         .map(|ext| MEDIA_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
@@ -1169,6 +1179,31 @@ mod tests {
         assert!(!cadence.should_emit(65, started, false));
         assert!(cadence.should_emit(65, started + PROGRESS_TIME_INTERVAL, false));
         assert!(cadence.should_emit(66, started + PROGRESS_TIME_INTERVAL, true));
+    }
+
+    #[test]
+    fn scan_skips_apple_double_and_dot_files() {
+        let env = setup("apple-double");
+        write(&env.images.join("photo.png"), &png(b"data"));
+        write(
+            &env.images.join("._photo.png"),
+            b"\x00\x05\x16\x07apple double",
+        );
+        write(&env.images.join(".hidden.png"), &png(b"hidden"));
+        write(
+            &env.images.join(".hidden-dir").join("inside.png"),
+            &png(b"inside"),
+        );
+
+        let db = Database::connect(&env.db).unwrap();
+        let folder = db.add_folder(env.images.to_str().unwrap()).unwrap();
+        let stats = Scanner::with_extractor(env.db.clone(), |_, _| None)
+            .scan_folder(folder.id, &env.images, |_| {})
+            .unwrap();
+        assert_eq!(stats.found, 1);
+        let files = db.list_files(folder.id).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].path.ends_with("photo.png"));
     }
 
     #[test]

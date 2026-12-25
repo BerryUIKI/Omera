@@ -46,7 +46,10 @@ metadata unless explicitly requested. M8+ adds multi-file project assets
 (`project_assets` / `project_members`, schema v29): scan recognizes Live2D
 and generic project manifests, indexes each project as one asset with member
 files/roles, links media members to file rows, and exposes `projects`
-CLI/MCP commands plus manifest project export. IP character management adds
+CLI/MCP commands plus manifest project export. Duplicate inspection is backed
+by a persisted `hash` job (`assets hash`) that fills `content_sha256` for
+unhashed rows, shared by CLI `find-duplicates` and MCP `find_duplicates`; scan
+skips dot-prefixed files (including macOS `._*` AppleDouble files). IP character management adds
 structured taxonomy attributes (`file_taxonomy` / `character_taxonomy`, schema
 v30) with `taxonomy` CLI commands, MCP tools, `character:`/`costume:`/
 `expression:`/`action:`/`style:` search tokens mirrored in the frontend parser
