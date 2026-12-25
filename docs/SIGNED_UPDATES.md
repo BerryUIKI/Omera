@@ -123,6 +123,32 @@ Acceptance for this tag restarts the per-release ledger: 0.7.1 → 0.8.0 has no
 record on any platform yet, and it is recorded in
 [VALIDATION_STATUS.md](VALIDATION_STATUS.md) when the owner reports it.
 
+## v1.1.0 published release receipt — recorded 2026-12-25
+
+[v1.1.0](https://github.com/BerryUIKI/Omera/releases/tag/v1.1.0) was published
+on 2026-12-25 at 07:52:21 UTC. Its annotated tag points at
+`e298a384d4954293660094ac218b1f9f2cfafdb6`, the `main` merge of the release PR
+#544. [Release run 51748574353](https://github.com/BerryUIKI/Omera/actions/runs/51748574353)
+passed all five jobs: `Validate release version and destination`, `Build macOS
+(aarch64)`, `Build Linux (x64)`, `Build Windows (x64)` and `Publish release`.
+Normal CI passed on the release branch and on the merged `main` commit.
+
+The public release is stable, not a draft or prerelease, and is what
+`releases/latest` resolves to. It carries 18 assets: seven signed installer
+packages, each with an adjacent `.minisig` — Windows NSIS `x64-setup.exe` and
+`x64_en-US.msi`, macOS aarch64 `Omera_1.1.0_aarch64.dmg` and the renamed
+`Omera_macOS_aarch64.dmg`, and Linux x64 AppImage, DEB and RPM — plus
+`Omera_aarch64.app.tar.gz`, and the capture extension assets
+`omera-capture.zip`, `omera-capture-0.9.0.zip` and `omera-capture.zip.sha256`.
+Publication ran the same streaming verifier as the application over every
+supported installer before promotion, and the seven-language release notes from
+`src/i18n/locales/release-notes.json` are the published release body.
+
+This receipt confirms public asset inventory and a green signed publication run.
+It is not a new downloaded-byte verification. Installed-update acceptance for
+1.0.0 → 1.1.0 is still unrecorded on every platform and is recorded in
+[VALIDATION_STATUS.md](VALIDATION_STATUS.md) when the owner reports it.
+
 ## v1.1.0 release preparation — 2026-12-25
 
 The CLI and MCP release. The [CLI/MCP RFC](CLI_MCP_RFC.md) (v6, accepted and
