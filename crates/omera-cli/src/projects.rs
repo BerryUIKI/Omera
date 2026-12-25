@@ -65,6 +65,14 @@ fn project_json(db: &Database, project: &ProjectAsset) -> Result<Value, CliError
     }))
 }
 
+fn normalize_path_for_match(path: &str) -> String {
+    let stripped = path.strip_prefix(r"\\?\").unwrap_or(path);
+    stripped
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
 fn resolve_project(db: &Database, selector: &str) -> Result<ProjectAsset, CliError> {
     if let Some(project) = db.get_project(selector)? {
         return Ok(project);
@@ -74,6 +82,28 @@ fn resolve_project(db: &Database, selector: &str) -> Result<ProjectAsset, CliErr
     }
     if let Some(project) = db.find_project_by_manifest_path(selector)? {
         return Ok(project);
+    }
+    // Windows short names (RUNNER~1) vs long names (runneradmin) and differing
+    // separators/case can make the same manifest path compare unequal. Fall
+    // back to a canonicalized, case-insensitive path comparison.
+    let selector_normalized = normalize_path_for_match(selector);
+    let selector_canonical = std::fs::canonicalize(selector)
+        .ok()
+        .map(|path| normalize_path_for_match(&path.to_string_lossy()));
+    for project in db.list_projects()? {
+        if normalize_path_for_match(&project.manifest_path) == selector_normalized {
+            return Ok(project);
+        }
+        if let Some(canonical) = &selector_canonical {
+            if std::fs::canonicalize(&project.manifest_path)
+                .ok()
+                .map(|path| normalize_path_for_match(&path.to_string_lossy()))
+                .as_deref()
+                == Some(canonical.as_str())
+            {
+                return Ok(project);
+            }
+        }
     }
     Err(CliError::not_found(
         "project_not_found",
