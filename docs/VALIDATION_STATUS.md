@@ -53,6 +53,9 @@ relations, version groups, project assets, character taxonomy). M2 field
 acceptance against the real Huayuqi asset set is recorded in
 [M2_FIELD_ACCEPTANCE.md](M2_FIELD_ACCEPTANCE.md).
 
+Published on 2026-12-25 (release run 51748574353, all five jobs green; receipt
+in [SIGNED_UPDATES.md](SIGNED_UPDATES.md)).
+
 Open for this release:
 
 - **Installed update 1.0.0 → 1.1.0** — no platform recorded.
