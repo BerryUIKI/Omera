@@ -236,6 +236,11 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         Command::AssetsAvailability(args) => crate::library_ops::assets_availability(global, args),
         Command::AssetsFetch(args) => crate::library_ops::assets_fetch(global, args),
         Command::FoldersRemap(args) => crate::library_ops::folders_remap(global, args),
+        Command::Related(_)
+        | Command::RelationsAdd(_)
+        | Command::RelationsRemove(_)
+        | Command::RelationsList(_)
+        | Command::Compare(_) => crate::relations::execute(global, command),
         Command::Thumbnail(args) => preview_thumbnail(global, args),
         Command::ContactSheet(args) => preview_contact_sheet(global, args),
         Command::Recover(args) => recover(global, args),
