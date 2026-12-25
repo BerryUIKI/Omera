@@ -564,6 +564,42 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE UNIQUE INDEX idx_asset_versions_final
         ON asset_versions(group_id) WHERE is_final = 1;
     "#,
+    // v29: M8+ multi-file project assets. A project (for example a Live2D
+    // model directory with `.model3.json`/`.moc3`, textures, motions and
+    // physics) is indexed as one asset with a stable `project_id` and
+    // `asset_id`; `project_members` records each member file (relative path,
+    // role, size and linked media file id when the member is an indexed image
+    // or video). Member rows linked by `file_id` survive moves and rescans.
+    r#"
+    CREATE TABLE project_assets (
+        id              INTEGER PRIMARY KEY,
+        project_id      TEXT NOT NULL UNIQUE,
+        asset_id        TEXT NOT NULL UNIQUE,
+        root_id         TEXT,
+        relative_dir    TEXT NOT NULL,
+        manifest_path   TEXT NOT NULL,
+        kind            TEXT NOT NULL,
+        name            TEXT NOT NULL,
+        created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        updated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    ) STRICT;
+
+    CREATE UNIQUE INDEX idx_project_assets_location
+        ON project_assets(root_id, relative_dir) WHERE root_id IS NOT NULL;
+
+    CREATE TABLE project_members (
+        project_id    TEXT NOT NULL REFERENCES project_assets(project_id) ON DELETE CASCADE,
+        relative_path TEXT NOT NULL,
+        path          TEXT NOT NULL,
+        role          TEXT NOT NULL DEFAULT 'other',
+        size_bytes    INTEGER NOT NULL DEFAULT 0,
+        file_id       INTEGER,
+        PRIMARY KEY (project_id, relative_path)
+    ) STRICT;
+
+    CREATE INDEX idx_project_members_file ON project_members(file_id)
+        WHERE file_id IS NOT NULL;
+    "#,
 ];
 
 /// The schema version the current code migrates databases to.
