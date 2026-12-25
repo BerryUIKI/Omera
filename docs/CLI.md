@@ -1100,6 +1100,11 @@ asset identity with stable `asset_id` and per-device `root_id` mappings;
   SHA-256 checksums when present. Transform/export jobs do not take the
   library file-operation lock because they only write to their explicit
   `--out` directory.
+- M6 adds the multi-library registry, `--allow-libraries` MCP scopes, Git LFS
+  pointer awareness with explicit verified fetch, portable cross-device
+  manifests and `folders remap`; M7 adds asset relations, version management,
+  compare and external metadata import; M8+ adds multi-file project assets and
+  the IP character taxonomy.
 - M2's Preview release still requires field acceptance against the Huayuqi
   library in Berry Workspace (find programmer-style avatars, 25-image numbered
   contact sheet, first pixel-smile draft, version compare, duplicate
@@ -1122,4 +1127,7 @@ asset identity with stable `asset_id` and per-device `root_id` mappings;
   `jobs resume`.
 - The `app_running_hint` is a best-effort process-name check and may be `null`
   when the lookup tool is unavailable.
-- No installer/PATH integration yet; invoke the built binary by path.
+- Packaging: no installer/PATH integration yet; build the binary with
+  `cargo build -p omera-cli --release` and invoke it by path, or reference its
+  absolute path in MCP client configurations (`"command": "/path/to/omera-cli",
+  "args": ["mcp"]`). The desktop installer does not bundle `omera-cli`.
