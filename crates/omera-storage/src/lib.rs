@@ -26,6 +26,7 @@ pub mod operation_journal;
 pub mod plans;
 pub mod recovery;
 pub mod relations;
+pub mod versions;
 
 pub use db::{
     Database, DatabaseError, FileAssetIdentity, FileHashState, RootRemapOutcome,

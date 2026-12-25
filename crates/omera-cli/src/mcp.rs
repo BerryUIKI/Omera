@@ -22,8 +22,9 @@ use crate::args::{
     EmbeddingsIndexArgs, EmbeddingsStatusArgs, ExportArgs, ExportManifestArgs, FlagArgs,
     GlobalOptions, ImportArgs, JobsListArgs, JobsStatusArgs, McpArgs, ModelsDownloadArgs, MoveArgs,
     RateArgs, RelatedArgs, RelationAddArgs, RelationRemoveArgs, ResolveArgs, SearchArgs, ShowArgs,
-    SimilarArgs, StatsArgs, TagFilesArgs, TransformArgs, TrashArgs, DEFAULT_EXPORT_TEMPLATE,
-    DEFAULT_LIMIT, MAX_ITEMS_PER_CALL, MAX_LIMIT, MAX_MANIFEST_IDS,
+    SimilarArgs, StatsArgs, TagFilesArgs, TransformArgs, TrashArgs, VersionAddArgs,
+    VersionTargetArgs, VersionsListArgs, DEFAULT_EXPORT_TEMPLATE, DEFAULT_LIMIT,
+    MAX_ITEMS_PER_CALL, MAX_LIMIT, MAX_MANIFEST_IDS,
 };
 use crate::commands;
 use crate::error::CliError;
@@ -1139,6 +1140,56 @@ fn schema_list_relations() -> Value {
     properties.insert(
         "file_id".into(),
         integer_property("Optional file id to list relations touching its asset."),
+    );
+    object_schema(properties, &[])
+}
+
+fn schema_list_versions() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_id".into(),
+        integer_property("File id to inspect its version group."),
+    );
+    properties.insert(
+        "include_nsfw".into(),
+        boolean_property("Include NSFW version members instead of excluding them by default."),
+    );
+    object_schema(properties, &["file_id"])
+}
+
+fn schema_add_version() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "anchor_file_id".into(),
+        integer_property("Anchor file id whose version group receives the file."),
+    );
+    properties.insert(
+        "file_id".into(),
+        integer_property("File id to add as a version."),
+    );
+    properties.insert("label".into(), string_property("Optional version label."));
+    object_schema(properties, &["anchor_file_id", "file_id"])
+}
+
+fn schema_version_target() -> Value {
+    let mut properties = Map::new();
+    properties.insert("file_id".into(), integer_property("File id."));
+    object_schema(properties, &["file_id"])
+}
+
+fn schema_compare_versions() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_id".into(),
+        integer_property("File id to compare with its group's final/other member."),
+    );
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("Optional explicit 2-10 file ids to compare instead."),
+    );
+    properties.insert(
+        "include_raw".into(),
+        boolean_property("Include raw workflow metadata in output and comparison."),
     );
     object_schema(properties, &[])
 }
@@ -2698,6 +2749,87 @@ fn tool_list_relations(state: &ServerState, args: &ToolArgs) -> Result<Value, To
     .map_err(Into::into)
 }
 
+fn tool_list_versions(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_id", "include_nsfw"])?;
+    let file_id = args.required_i64("file_id")?;
+    let include_nsfw = args.optional_bool("include_nsfw")?.unwrap_or(false);
+    commands::execute(
+        &state.global,
+        &Command::VersionsList(VersionsListArgs {
+            file_id,
+            include_nsfw,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_add_version(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["anchor_file_id", "file_id", "label"])?;
+    let anchor_id = args.required_i64("anchor_file_id")?;
+    let file_id = args.required_i64("file_id")?;
+    let label = args.optional_string("label")?;
+    commands::execute(
+        &state.global,
+        &Command::VersionsAdd(VersionAddArgs {
+            anchor_id,
+            file_id,
+            label,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_mark_final_version(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_id"])?;
+    let file_id = args.required_i64("file_id")?;
+    commands::execute(
+        &state.global,
+        &Command::VersionsFinal(VersionTargetArgs { file_id }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_unmark_final_version(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_id"])?;
+    let file_id = args.required_i64("file_id")?;
+    commands::execute(
+        &state.global,
+        &Command::VersionsUnmark(VersionTargetArgs { file_id }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_remove_version(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_id"])?;
+    let file_id = args.required_i64("file_id")?;
+    commands::execute(
+        &state.global,
+        &Command::VersionsRemove(VersionTargetArgs { file_id }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_compare_versions(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_id", "file_ids", "include_raw"])?;
+    let include_raw = args.optional_bool("include_raw")?.unwrap_or(false);
+    let file_id = args.optional_i64("file_id")?;
+    let ids = match args.raw.get("file_ids") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(_) => args.required_id_array("file_ids", 2, MAX_COMPARE_FILES)?,
+    };
+    if ids.is_empty() && file_id.is_none() {
+        return Err(ToolError::InvalidParams(
+            "provide 'file_id' or 'file_ids'".into(),
+        ));
+    }
+    if !ids.is_empty() && file_id.is_some() {
+        return Err(ToolError::InvalidParams(
+            "'file_id' and 'file_ids' cannot be combined".into(),
+        ));
+    }
+    crate::versions::compare_versions(&state.global, file_id, &ids, include_raw).map_err(Into::into)
+}
+
 fn preview_edge_arg(
     args: &ToolArgs,
     key: &str,
@@ -3449,6 +3581,66 @@ static TOOLS: &[ToolSpec] = &[
         destructive: false,
         input_schema: schema_list_relations,
         handler: ToolHandler::Json(tool_list_relations),
+    },
+    ToolSpec {
+        name: "list_versions",
+        description: "List an asset's version group history with labels and the final marker. NSFW members are excluded unless include_nsfw=true.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_list_versions,
+        handler: ToolHandler::Json(tool_list_versions),
+    },
+    ToolSpec {
+        name: "compare_versions",
+        description: "Compare a file with its group's final (or other) version, or compare explicit file_ids using the shared comparison semantics.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_compare_versions,
+        handler: ToolHandler::Json(tool_compare_versions),
+    },
+    ToolSpec {
+        name: "add_version",
+        description: "Add a file as a version in the anchor file's version group.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_add_version,
+        handler: ToolHandler::Json(tool_add_version),
+    },
+    ToolSpec {
+        name: "mark_final_version",
+        description: "Mark an asset as its version group's final version (clears the previous final marker).",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_version_target,
+        handler: ToolHandler::Json(tool_mark_final_version),
+    },
+    ToolSpec {
+        name: "unmark_final_version",
+        description: "Clear an asset's final marker while keeping it in its version group.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_version_target,
+        handler: ToolHandler::Json(tool_unmark_final_version),
+    },
+    ToolSpec {
+        name: "remove_version",
+        description: "Remove an asset from its version group (never deletes files).",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: true,
+        input_schema: schema_version_target,
+        handler: ToolHandler::Json(tool_remove_version),
     },
     ToolSpec {
         name: "get_thumbnail",

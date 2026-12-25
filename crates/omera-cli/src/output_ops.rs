@@ -731,6 +731,8 @@ struct ManifestAsset {
     availability: String,
     storage_backend: &'static str,
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<commands::VersionDto>,
 }
 
 fn csv_escape(value: &str) -> String {
@@ -1533,6 +1535,7 @@ pub fn run_export_manifest(
             availability: dto.availability,
             storage_backend: dto.storage_backend,
             path: dto.file.path,
+            version: dto.version,
         })
         .collect();
     let lib_id = library_identifier(&db);
@@ -1541,6 +1544,12 @@ pub fn run_export_manifest(
         .filter_map(|asset| asset.asset_id.clone())
         .collect();
     let relations = crate::relations::manifest_relations(&db, &asset_ids)?;
+    let versions = crate::versions::manifest_versions(&db, &asset_ids)?;
+    let final_asset_ids: Vec<&String> = versions
+        .iter()
+        .filter(|(_, version)| version["is_final"] == true)
+        .map(|(asset_id, _)| asset_id)
+        .collect();
     let bytes = if format == "csv" {
         manifest_csv(&assets).into_bytes()
     } else {
@@ -1550,6 +1559,8 @@ pub fn run_export_manifest(
             "count": assets.len(),
             "assets": assets,
             "relations": relations,
+            "versions": versions,
+            "final_asset_ids": final_asset_ids,
         });
         serde_json::to_vec_pretty(&document)
             .map_err(|error| CliError::domain("serialization_error", error.to_string()))?
@@ -1566,5 +1577,7 @@ pub fn run_export_manifest(
         "library_id": lib_id,
         "assets": assets,
         "relations": relations,
+        "versions": versions,
+        "final_asset_ids": final_asset_ids,
     }))
 }

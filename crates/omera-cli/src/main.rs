@@ -373,7 +373,42 @@ fn emit_human(command: &Command, data: &Value) {
                 }
             }
         }
-        Command::Compare(_) => {
+        Command::VersionsList(_) => {
+            if let Some(versions) = data.get("versions").and_then(Value::as_array) {
+                for version in versions {
+                    println!(
+                        "{}\t{}\t{}\t{}",
+                        version.get("file_id").and_then(Value::as_i64).unwrap_or(0),
+                        if version
+                            .get("is_final")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                        {
+                            "final"
+                        } else {
+                            ""
+                        },
+                        if version
+                            .get("is_current")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                        {
+                            "current"
+                        } else {
+                            ""
+                        },
+                        version.get("label").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+            }
+        }
+        Command::VersionsAdd(_)
+        | Command::VersionsFinal(_)
+        | Command::VersionsUnmark(_)
+        | Command::VersionsRemove(_) => {
+            println!("{}", serde_json::to_string_pretty(data).unwrap_or_default());
+        }
+        Command::Compare(_) | Command::VersionsCompare(_) => {
             println!(
                 "all_equal: {}  differences: {}",
                 data.get("all_equal")
