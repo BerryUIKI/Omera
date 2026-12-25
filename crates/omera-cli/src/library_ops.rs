@@ -82,6 +82,8 @@ struct PortableManifest {
     versions: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     projects: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    taxonomy: Vec<Value>,
 }
 
 fn registry_error(error: RegistryError) -> CliError {
@@ -447,6 +449,20 @@ pub fn libraries_export_manifest(
             "members": member_rows,
         }));
     }
+    let taxonomy_rows = db.taxonomies_for_manifest(&asset_ids)?;
+    let taxonomy: Vec<Value> = taxonomy_rows
+        .iter()
+        .map(|row| {
+            json!({
+                "asset_id": row.asset_id,
+                "character": row.character,
+                "costume": row.costume,
+                "expression": row.expression,
+                "action": row.action,
+                "style": row.style,
+            })
+        })
+        .collect();
     let manifest = PortableManifest {
         manifest_version: MANIFEST_VERSION,
         kind: MANIFEST_KIND.to_string(),
@@ -456,6 +472,7 @@ pub fn libraries_export_manifest(
         relations,
         versions,
         projects,
+        taxonomy,
     };
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| CliError::domain("serialization_error", error.to_string()))?;
@@ -470,6 +487,7 @@ pub fn libraries_export_manifest(
         "relation_count": manifest.relations.len(),
         "version_count": manifest.versions.len(),
         "project_count": manifest.projects.len(),
+        "taxonomy_count": manifest.taxonomy.len(),
         "overwritten": overwritten,
     }))
 }
@@ -1168,6 +1186,13 @@ pub fn libraries_import_manifest(
         crate::relations::import_manifest_relations(&db, &manifest.relations, args.dry_run)?;
     let (versions_imported, versions_skipped) =
         crate::versions::import_manifest_versions(&db, &manifest.versions, args.dry_run)?;
+    let taxonomy_rows: Vec<omera_domain::AssetTaxonomy> = manifest
+        .taxonomy
+        .iter()
+        .filter_map(|row| serde_json::from_value(row.clone()).ok())
+        .collect();
+    let (taxonomy_imported, taxonomy_skipped) =
+        db.import_taxonomies(&taxonomy_rows, args.dry_run)?;
     let mut roots: Vec<Value> = root_outputs.into_values().collect();
     roots.sort_by(|left, right| {
         left.get("root_id")
@@ -1195,6 +1220,8 @@ pub fn libraries_import_manifest(
         "relations_skipped": relations_skipped,
         "versions_imported": versions_imported,
         "versions_skipped": versions_skipped,
+        "taxonomy_imported": taxonomy_imported,
+        "taxonomy_skipped": taxonomy_skipped,
         "assets": asset_outputs,
     }))
 }

@@ -329,6 +329,8 @@ fn mcp_initializes_lists_only_read_tools_and_reports_granted_capabilities() {
             "compare_files",
             "get_related_files",
             "list_relations",
+            "get_taxonomy",
+            "list_taxonomy_values",
             "list_projects",
             "get_project",
             "list_versions",

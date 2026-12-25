@@ -1,4 +1,4 @@
-# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M5 local inference, M6 multi-library, Git LFS and cross-device manifests, M7 asset relations, versions, compare and external metadata import, M8+ project assets)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M5 local inference, M6 multi-library, Git LFS and cross-device manifests, M7 asset relations, versions, compare and external metadata import, M8+ project assets and IP character taxonomy)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
@@ -19,7 +19,9 @@ remapping. M7 adds explicit asset relations (original, transparent, pixel, PSD,
 final, derived/edit/version), a merged `related` view, version history with
 final markers, a shared `compare` command and external generation record
 import from JSON. M8+ adds multi-file project assets (Live2D and generic
-project directories). This implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
+project directories) and the structured IP character taxonomy (character,
+costume, expression, action, art style). This implements the
+[CLI/MCP RFC](CLI_MCP_RFC.md)
 ([#501](https://github.com/BerryUIKI/Omera/issues/501)).
 
 ## Build and run
@@ -86,7 +88,7 @@ pending migrations under the exclusive schema/recovery lock.
 | Command | Description |
 | --- | --- |
 | `info` | Library id, database path, schema version, versions, counts, model directories and a best-effort desktop-app-running hint. |
-| `search [QUERY...]` | Search with the app's structured query grammar plus `--folder`, `--album`, `--tag`, `--favorite`, `--nsfw`, `--sfw`, `--include-nsfw`, `--stack`, `--limit` (default 50, max 200), `--offset`, `--cursor <JSON>`, `--sort`, `--direction`. |
+| `search [QUERY...]` | Search with the app's structured query grammar (including `character:`, `costume:`, `expression:`, `action:`, `style:` taxonomy tokens) plus `--folder`, `--album`, `--tag`, `--favorite`, `--nsfw`, `--sfw`, `--include-nsfw`, `--stack`, `--limit` (default 50, max 200), `--offset`, `--cursor <JSON>`, `--sort`, `--direction`. |
 | `show <ID...> [--raw]` | Full metadata for one or more files. Raw `parameters`/`raw` metadata are omitted unless `--raw`. |
 | `resolve <ID\|PATH>` | Resolve a file id, exact path, or path/name text to file records. |
 | `folders` | Registered folders with `root_id` and file counts. |
@@ -120,6 +122,10 @@ pending migrations under the exclusive schema/recovery lock.
 | `metadata import <FILE\|-> [--overwrite] [--dry-run]` | Import external generation records from JSON, matched by `file_id`, `asset_id` or `content_sha256`; skips existing embedded metadata unless `--overwrite`. |
 | `projects [list]` | List multi-file project assets (Live2D `.model3.json`/`.model.json`, generic `.omera-project.json`) with member and linked-media counts. |
 | `projects show <PROJECT-ID\|ASSET-ID\|MANIFEST-PATH>` | Show one project asset with its member files, roles, linked media rows and on-disk state. |
+| `taxonomy list <ID>` | Show an asset's character/costume/expression/action/style attributes. |
+| `taxonomy values [--dimension <dim>]` | List distinct taxonomy values with file counts. |
+| `taxonomy set <ID...> [--character <v>] [--costume <v>] [--expression <v>] [--action <v>] [--style <v>]` | Set structured taxonomy attributes (blank clears a dimension); per-item outcomes. |
+| `taxonomy clear <ID...> [--dimension <dim>]` | Clear all taxonomy attributes or one dimension. |
 | `thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]` | Render one bounded thumbnail (default/max edge 512 px) and write it to an explicit path. |
 | `contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]` | Render up to 25 numbered thumbnails into one bounded grid (default 4 columns, max edge 2048 px) and return the index → file mapping. |
 | `mcp [--allow <LIST>]` | Run the local stdio MCP server (read-only by default; see below). |
@@ -665,6 +671,47 @@ omera-cli projects show <project-id|asset-id|manifest-path>
   include `projects` (with member `asset_id` links where available) and
   `project_count`.
 
+## IP character taxonomy (M8+)
+
+```bash
+omera-cli taxonomy set 10 11 --character Miku --costume "school uniform" --style anime
+omera-cli taxonomy set 10 --expression smile --action running
+omera-cli taxonomy list 10
+omera-cli taxonomy values --dimension character
+omera-cli search "character:miku style:anime"
+omera-cli taxonomy clear 10 --dimension action
+omera-cli taxonomy clear 10
+```
+
+- Structured attributes live in `file_taxonomy` (schema v30) keyed by stable
+  `asset_id`, so they survive rescans, moves and cross-device manifest import.
+  Dimensions: `character`, `costume`, `expression`, `action`, `style`
+  (`art_style` is an accepted alias). Existing tags and smart albums remain
+  unchanged and compatible.
+- `taxonomy set` updates only the dimensions passed; a blank value clears that
+  dimension. Values are trimmed and stored as entered; empty attributes remove
+  the row. The result reports `matched`, `succeeded`, `failed`, `changed` and
+  per-item `items` with the resulting `taxonomy`; unknown file ids fail per
+  item (`file_not_found`). `taxonomy clear` clears one `--dimension` or all
+  dimensions (`dimension: null` in the result). Both refuse `--read-only`.
+- `taxonomy list <ID>` returns the file's attributes (null when unset), plus
+  `file_id`, `asset_id` and `path`. File DTOs (`search`, `show`, `resolve`,
+  `get_file`) include a `taxonomy` object when any dimension is set.
+- `taxonomy values [--dimension <dim>]` returns distinct values with file
+  counts (case-insensitive merge, stored spelling reported) from
+  `character_taxonomy` and any values present only on files.
+- Search tokens `character:`, `costume:`, `expression:`, `action:` and
+  `style:` (alias `art_style:`) match the corresponding dimension
+  case-insensitively and combine with every other query token/filter. The
+  frontend parser (`src/utils/search.ts`) mirrors these tokens; the shared
+  `SearchCriteria` carries them as optional fields.
+- Manifests: `export-manifest` JSON and results include `taxonomy` rows for the
+  selected assets; portable `libraries export-manifest` manifests include a
+  top-level `taxonomy` array (`asset_id`, dimensions) and `libraries
+  import-manifest` restores attributes for assets that resolve locally
+  (`taxonomy_imported`, `taxonomy_skipped`), preserving existing local values
+  for dimensions absent from the manifest.
+
 ## MCP server (M2)
 
 ```bash
@@ -703,9 +750,9 @@ no blanket write switch; capabilities are independent:
 
 | Permission | Capabilities in the RFC |
 | --- | --- |
-| `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files, `list_relations`, `list_versions`, `compare_versions`, `list_projects`, `get_project`, `get_asset_availability`. |
+| `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files, `list_relations`, `list_versions`, `compare_versions`, `get_taxonomy`, `list_taxonomy_values`, `list_projects`, `get_project`, `get_asset_availability`. |
 | `preview` | Thumbnails and contact sheets (image content); image-returning compare (M2, #506). |
-| `organize` | Tags, albums, ratings, favorites, NSFW flags (M3), asset relations (`add_relation`, `remove_relation`; M7), versions (`add_version`, `mark_final_version`, `unmark_final_version`, `remove_version`; M7+), external metadata (`import_metadata`; M7). |
+| `organize` | Tags, albums, ratings, favorites, NSFW flags (M3), asset relations (`add_relation`, `remove_relation`; M7), versions (`add_version`, `mark_final_version`, `unmark_final_version`, `remove_version`; M7+), external metadata (`import_metadata`; M7), taxonomy (`set_taxonomy`, `clear_taxonomy`; M8+). |
 | `ingest` | Add folder, scan, copy import, `fetch_assets` (Git LFS fetch); move-import also needs `move` (M4/M6). |
 | `export` | Transform, export, export manifest; overwrite also needs explicit opt-in and a plan (M4). |
 | `move` | Move files; `import --move` also needs `ingest` (M4). |
@@ -956,6 +1003,19 @@ their milestones with the same permission checks.
   member and linked-media counts.
 - `get_project` — permission `read`, read-only. Accepts `project_id` (project
   id, project asset id or manifest path) and returns the project with members.
+
+### M8+ taxonomy tools
+
+- `get_taxonomy` — permission `read`, read-only. Accepts `file_id`; returns the
+  asset's taxonomy attributes.
+- `list_taxonomy_values` — permission `read`, read-only. Optional `dimension`
+  (`character`, `costume`, `expression`, `action`, `style`); invalid
+  dimensions are protocol errors.
+- `set_taxonomy` — permission `organize`, non-destructive write. Accepts
+  `file_ids` (1–10,000) and any of `character`, `costume`, `expression`,
+  `action`, `style` (empty string clears); requires at least one dimension.
+- `clear_taxonomy` — permission `organize`, non-destructive write. Accepts
+  `file_ids` and optional `dimension` (omit to clear all).
 
 ## JSON output contract
 
