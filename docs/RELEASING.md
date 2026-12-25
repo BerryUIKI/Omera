@@ -6,7 +6,7 @@ The target product is Omera, identifier `com.berryuiki.omera`, canonical reposit
 
 Before publishing, follow [OMERA_MIGRATION.md](OMERA_MIGRATION.md). Verify migration to `omera.db`, `omera_*` settings and the Omera credential service; platform installer replacement; signed OS/architecture-specific updates; and the subsequent Omera update. Test upgrades that skip intermediate releases. Keep legacy data until validated migration and explicit cleanup confirmation. Never reset application/schema versions or publish an unverified rename build.
 
-The repository is trunk-based: branches start from and target `main`, and a release is a tag on `main`. Signing key provisioning and actual installer upgrade tests are release gates. [v0.7.1](https://github.com/BerryUIKI/Omera/releases/tag/v0.7.1) is the latest published release (2026-12-12) with signed Windows, macOS and Linux assets, following v0.7.0, v0.6.0 and v0.5.2; v0.8.0 is the prepared tag on the 1.0 train and its receipt is recorded in [SIGNED_UPDATES.md](SIGNED_UPDATES.md) once the workflow has published it. The installed-update matrix up to v0.7.1 closed under [#256](https://github.com/BerryUIKI/Omera/issues/256) on 2026-12-13 on the owner's report of installed updates on all three platforms; 0.7.1 → 0.8.0 restarts that ledger, and the per-release rule below applies to every tag on the train. See [SIGNED_UPDATES.md](SIGNED_UPDATES.md). Record candidate package/signing results separately and retain the required approving review on `main`. A changed macOS Bundle ID requires checking provisioning and App Store distribution as a new identity.
+The repository is trunk-based: branches start from and target `main`, and a release is a tag on `main`. Signing key provisioning and actual installer upgrade tests are release gates. [v1.0.0](https://github.com/BerryUIKI/Omera/releases/tag/v1.0.0) is the latest published release (2026-12-13) with signed Windows, macOS and Linux assets, following v0.8.0, v0.7.1, v0.7.0, v0.6.0 and v0.5.2; v1.1.0 is the prepared tag and its receipt is recorded in [SIGNED_UPDATES.md](SIGNED_UPDATES.md) once the workflow has published it. The installed-update matrix up to v0.7.1 closed under [#256](https://github.com/BerryUIKI/Omera/issues/256) on 2026-12-13 on the owner's report of installed updates on all three platforms; 0.7.1 → 0.8.0 restarted that ledger, and the per-release rule below applies to every tag on the train. See [SIGNED_UPDATES.md](SIGNED_UPDATES.md). Record candidate package/signing results separately and retain the required approving review on `main`. A changed macOS Bundle ID requires checking provisioning and App Store distribution as a new identity.
 
 ### The 1.0 train (0.8.0 → 0.9.0 → 1.0.0)
 
@@ -104,10 +104,10 @@ git checkout main
 git pull origin main
 
 # 2. Tag the release commit
-git tag v0.8.0
+git tag v1.1.0
 
 # 3. Push the tag to GitHub
-git push origin v0.8.0
+git push origin v1.1.0
 ```
 
 The workflow checks synchronized versions and requires the tag to be integrated

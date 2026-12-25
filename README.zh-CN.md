@@ -46,16 +46,16 @@ Omera 为自己硬盘上的十万张以上生成图像建立索引，读出每�
 
 ---
 
-## 1.0.0 意味着什么
+## 1.1.0 意味着什么
 
-Omera 1.0 是界面改由 1.0 视觉规范构建的版本；导入、采集与组织能力已在紧接其前的 0.8.0 发布。
+Omera 1.1 是 CLI 与 MCP 版本：完整的 CLI/MCP RFC 以独立的 `omera-cli` 二进制和 stdio MCP 服务器发布，直接打开与桌面应用相同的图库，同时带来桌面端一致性、操作恢复、丢失媒体相册与 SigLIP 2 语义搜索。
 
-- **唯一的 token 层。** 颜色、字体、间距、圆角与动效都写在 `src/design-tokens/tokens.css`，它是唯一允许出现颜色字面量的文件。官网与本 README 都从同一个文件取色。
-- **唯一一套手绘图标。** 24 个 1.75 px 描边图标，继承 `currentColor`。2×2 网格属于标志本身，因此网格视图使用瀑布流图标而不是网格图标。
-- **青色代表动作，琥珀色代表留存。** 青色是唯一的操作色，琥珀色只标记你保留的内容。主题为 midnight、graphite 与 light —— 旧的 violet 设置会以 midnight 打开。
-- **签名安装包。** Windows x64、macOS Apple Silicon 与 Linux x64，每个安装包旁都有对应的 `.minisig` 签名。
+- **面向代理的 CLI 与 MCP。** `omera-cli` 直接打开 `omera.db` 供脚本使用（`--json`、稳定退出码），`omera-cli mcp` 通过 Model Context Protocol 以最小权限提供图库访问。详见 [docs/CLI.md](docs/CLI.md)。
+- **桌面端一致性与恢复。** 应用无需重启即可感知 CLI/MCP 的外部写入；文件操作记录日志，被中断的移动、复制或回收可以恢复。
+- **丢失媒体相册。** 磁盘上消失的文件会保留评分、标签、相册与备注，进入保留相册，文件返回后自动恢复。
+- **SigLIP 2 语义搜索。** 在应用内下载并校验 SigLIP 2；语义结果跟随当前文件夹、相册、标签或收件箱，并以真实总数分页。
 
-1.0 系列从 0.8.0 直接到 1.0.0。留给 0.9.0 的唯一一项 *reference to generation* 并未实现，已顺延到 1.0 之后的路线图，而不是暗示已经发布。[完整更新日志 →](CHANGELOG.md)
+1.0 视觉规范——唯一的 token 层、唯一一套手绘图标、青色代表动作与琥珀色代表留存、Windows x64 / macOS Apple Silicon / Linux x64 签名安装包——保持不变。数据库会在首次启动时从 v21 自动升级到 v30。[完整更新日志 →](CHANGELOG.md)
 
 ---
 
@@ -232,7 +232,7 @@ node scripts/generate-og-card.mjs         # site/assets/og/omera-link-card.png
 <a href="docs/screenshots/roadmap_status_dark.svg#gh-dark-mode-only"><img alt="1.0.0 时的 Omera 路线图：十八个里程碑已完成，两个进行中。里程碑 23 交付了 1.0 视觉规范；reference to generation 顺延到 1.0 之后。" src="docs/screenshots/roadmap_status_dark.svg" width="100%"></a>
 <a href="docs/screenshots/roadmap_status_light.svg#gh-light-mode-only"><img alt="1.0.0 时的 Omera 路线图：十八个里程碑已完成，两个进行中。里程碑 23 交付了 1.0 视觉规范；reference to generation 顺延到 1.0 之后。" src="docs/screenshots/roadmap_status_light.svg" width="100%"></a>
 
-**已发布。** 1.0.0，2026-12-13。十八个里程碑已完成。
+**已发布。** 1.1.0，2026-12-25（CLI 与 MCP 访问，里程碑 24）。1.0.0 发布于 2026-12-13；十八个里程碑已完成，里程碑 24 增加 CLI/MCP 能力。
 
 **仍在进行。** 里程碑 15（视频）代码已完成，等待真实素材验证；里程碑 17（ComfyUI 工作室）还有管线深度待补。
 

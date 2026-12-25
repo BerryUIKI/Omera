@@ -46,16 +46,16 @@ If Omera finds a legacy Berry library it shows a preview and waits for your revi
 
 ---
 
-## What 1.0.0 is
+## What 1.1.0 is
 
-Omera 1.0 is the release where the interface is built on the 1.0 identity rather than the pre-1.0 skin. Import, capture and organizing landed in 0.8.0 immediately before it.
+Omera 1.1 is the CLI and MCP release: the full CLI/MCP RFC ships as a separate `omera-cli` binary and stdio MCP server that open the same library as the desktop app, alongside desktop coherence and recovery, the missing-media album and the SigLIP 2 semantic search path.
 
-- **One token layer.** Colour, type, space, radius and motion live in `src/design-tokens/tokens.css`, the only file allowed to hold a literal colour. The site and this README are drawn from the same file.
-- **One drawn icon set.** A 24-glyph set at a 1.75 px stroke, inheriting `currentColor`. The 2×2 grid motif belongs to the mark, so the grid view uses a masonry glyph instead.
-- **Cyan acts, amber keeps.** Cyan is the only action colour; amber marks what you kept. Themes are midnight, graphite and light — a stored violet setting opens as midnight.
-- **Signed installers.** Windows x64, macOS Apple Silicon and Linux x64, each with a `.minisig` signature beside it.
+- **CLI and MCP for agents.** `omera-cli` opens `omera.db` directly for scripts (`--json`, stable exit codes) and `omera-cli mcp` serves the library over the Model Context Protocol with least-privilege permissions. See [docs/CLI.md](docs/CLI.md).
+- **Desktop coherence and recovery.** The app sees external CLI/MCP writes without a restart, and file operations are journaled so an interrupted move, copy or trash can be recovered.
+- **Missing-media album.** A file that disappears from disk keeps its ratings, tags, albums and notes in a reserved album and restores when it returns.
+- **SigLIP 2 semantic search.** Download and verify SigLIP 2 in the app; semantic results follow the active folder, album, tag or Inbox and page with real totals.
 
-The 1.0 train shipped 0.8.0 → 1.0.0. The single item reserved for 0.9.0, *reference to generation*, was not built; it is deferred to the post-1.0 roadmap rather than implied as shipped. [Full changelog →](CHANGELOG.md)
+The 1.0 identity — one token layer, one drawn icon set, cyan acts and amber keeps, signed installers for Windows x64, macOS Apple Silicon and Linux x64 — is unchanged. The database upgrades from v21 to v30 automatically on first launch. [Full changelog →](CHANGELOG.md)
 
 ---
 
@@ -232,7 +232,7 @@ The site under `site/` is plain HTML and CSS on the same token layer as the appl
 <a href="docs/screenshots/roadmap_status_dark.svg#gh-dark-mode-only"><img alt="Omera roadmap at 1.0.0: eighteen milestones complete, two in progress. Milestone 23 shipped the 1.0 identity; reference to generation was deferred past 1.0.0." src="docs/screenshots/roadmap_status_dark.svg" width="100%"></a>
 <a href="docs/screenshots/roadmap_status_light.svg#gh-light-mode-only"><img alt="Omera roadmap at 1.0.0: eighteen milestones complete, two in progress. Milestone 23 shipped the 1.0 identity; reference to generation was deferred past 1.0.0." src="docs/screenshots/roadmap_status_light.svg" width="100%"></a>
 
-**Shipped.** 1.0.0 on 2026-12-13. Eighteen milestones are complete.
+**Shipped.** 1.1.0 on 2026-12-25 (CLI and MCP access, Milestone 24). 1.0.0 shipped on 2026-12-13; eighteen milestones are complete and Milestone 24 adds the CLI/MCP surface.
 
 **Open.** Milestone 15 (video) is code complete and waits on real-media validation. Milestone 17 (ComfyUI studio) has pipeline depth left.
 
