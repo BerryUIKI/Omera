@@ -545,6 +545,25 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE INDEX idx_file_relations_from ON file_relations(from_asset_id);
     CREATE INDEX idx_file_relations_to ON file_relations(to_asset_id);
     "#,
+    // v28: M7+ version management. Version groups collect historical
+    // iterations of one asset, keyed by stable `asset_id` (the group id is the
+    // anchor asset id). A partial unique index allows at most one final
+    // version per group. Labels and the final marker survive rescans, moves
+    // and manifest import.
+    r#"
+    CREATE TABLE asset_versions (
+        asset_id    TEXT PRIMARY KEY,
+        group_id    TEXT NOT NULL,
+        label       TEXT,
+        is_final    INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    ) STRICT;
+
+    CREATE INDEX idx_asset_versions_group ON asset_versions(group_id);
+    CREATE UNIQUE INDEX idx_asset_versions_final
+        ON asset_versions(group_id) WHERE is_final = 1;
+    "#,
 ];
 
 /// The schema version the current code migrates databases to.
