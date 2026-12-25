@@ -371,6 +371,7 @@ fn reconcile_journal(
                                     failed: 0,
                                     duration_ms: 0,
                                     walk_errors: 0,
+                                    projects: 0,
                                 },
                             },
                         );

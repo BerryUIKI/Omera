@@ -57,6 +57,7 @@ pub fn index_completed_images(
                     failed: 0,
                     duration_ms: 0,
                     walk_errors: 0,
+                    projects: 0,
                 }));
             }
             if folder.folder_type != "link" {

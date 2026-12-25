@@ -115,6 +115,7 @@ fn empty_stats(folder_id: i64) -> ScanStats {
         failed: 0,
         duration_ms: 0,
         walk_errors: 0,
+        projects: 0,
     }
 }
 
