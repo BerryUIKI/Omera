@@ -121,10 +121,24 @@ fn run_error(data_dir: &Path, extra: &[&str], args: &[&str]) -> (i32, String) {
 
 /// Canonicalized path comparison that also tolerates Windows 8.3 short names
 /// (RUNNER~1) versus long names (runneradmin) returned by different APIs.
+fn canonical_for_compare(path: &Path) -> PathBuf {
+    if let Ok(canonical) = fs::canonicalize(path) {
+        return canonical;
+    }
+    // A missing file (e.g. a path marked missing after remap) cannot be
+    // canonicalized directly; canonicalize its parent so symlinked temp roots
+    // (macOS /var -> /private/var) still compare equal.
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(canonical_parent) = fs::canonicalize(parent) {
+            return canonical_parent.join(name);
+        }
+    }
+    path.to_path_buf()
+}
+
 fn same_canonical(left: &Path, right: &Path) -> bool {
     let canon = |path: &Path| {
-        fs::canonicalize(path)
-            .unwrap_or_else(|_| path.to_path_buf())
+        canonical_for_compare(path)
             .to_string_lossy()
             .replace('\\', "/")
             .to_ascii_lowercase()
