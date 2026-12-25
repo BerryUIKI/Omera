@@ -1790,6 +1790,34 @@ impl Database {
         }
     }
 
+    /// Replace a file's stored metadata JSON (external generation record import).
+    ///
+    /// `metadata` is serialized as-is; `is_nsfw` optionally updates the NSFW
+    /// flag derived from the merged metadata. All other curation is untouched.
+    pub fn set_file_metadata(
+        &self,
+        file_id: i64,
+        metadata: Option<&ExtractedMetadata>,
+        is_nsfw: Option<bool>,
+    ) -> Result<(), DatabaseError> {
+        let metadata_json = metadata.map(serde_json::to_string).transpose()?;
+        let affected = if let Some(is_nsfw) = is_nsfw {
+            self.conn.execute(
+                "UPDATE files SET metadata = ?1, is_nsfw = ?2 WHERE id = ?3",
+                params![metadata_json, is_nsfw as i64, file_id],
+            )?
+        } else {
+            self.conn.execute(
+                "UPDATE files SET metadata = ?1 WHERE id = ?2",
+                params![metadata_json, file_id],
+            )?
+        };
+        if affected == 0 {
+            return Err(DatabaseError::FileNotFound(file_id));
+        }
+        Ok(())
+    }
+
     /// Update or append prompt metadata for an image file.
     /// If `allow_override` is false and an existing prompt is already non-empty,
     /// returns `Ok(false)` without modifying the prompt.

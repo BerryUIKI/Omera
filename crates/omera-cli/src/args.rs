@@ -68,6 +68,7 @@ pub enum Command {
     VersionsUnmark(VersionTargetArgs),
     VersionsRemove(VersionTargetArgs),
     VersionsCompare(CompareArgs),
+    MetadataImport(MetadataImportArgs),
     Thumbnail(ThumbnailArgs),
     ContactSheet(ContactSheetArgs),
     Mcp(McpArgs),
@@ -419,6 +420,13 @@ pub struct CompareArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetadataImportArgs {
+    pub path: String,
+    pub overwrite: bool,
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionsListArgs {
     pub file_id: i64,
     pub include_nsfw: bool,
@@ -644,6 +652,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
         "relations" => parse_relations(command_args)?,
         "compare" => Command::Compare(parse_compare(command_args)?),
         "versions" => parse_versions(command_args)?,
+        "metadata" => parse_metadata(command_args)?,
         "mcp" => Command::Mcp(parse_mcp(command_args)?),
         "thumbnail" => Command::Thumbnail(parse_thumbnail(command_args)?),
         "contact-sheet" => Command::ContactSheet(parse_contact_sheet(command_args)?),
@@ -1641,6 +1650,49 @@ fn parse_compare(args: &[String]) -> Result<CompareArgs, CliError> {
         ));
     }
     Ok(CompareArgs { ids, include_raw })
+}
+
+fn parse_metadata(args: &[String]) -> Result<Command, CliError> {
+    let Some((sub, rest)) = args.split_first() else {
+        return Err(CliError::usage(
+            "usage: omera-cli metadata import <FILE|-> [--overwrite] [--dry-run]",
+        ));
+    };
+    if sub != "import" {
+        return Err(CliError::usage(format!(
+            "unknown metadata subcommand '{sub}'; usage: omera-cli metadata import <FILE|-> [--overwrite] [--dry-run]"
+        )));
+    }
+    let mut path = None;
+    let mut overwrite = false;
+    let mut dry_run = false;
+    for arg in rest {
+        match arg.as_str() {
+            "--overwrite" => overwrite = true,
+            "--dry-run" => dry_run = true,
+            other if other.starts_with("--") => {
+                return Err(CliError::usage(format!(
+                    "unknown option '{other}' for metadata import"
+                )))
+            }
+            other => {
+                if path.is_some() {
+                    return Err(CliError::usage(
+                        "usage: omera-cli metadata import <FILE|-> [--overwrite] [--dry-run]",
+                    ));
+                }
+                path = Some(other.to_string());
+            }
+        }
+    }
+    let path = path.ok_or_else(|| {
+        CliError::usage("usage: omera-cli metadata import <FILE|-> [--overwrite] [--dry-run]")
+    })?;
+    Ok(Command::MetadataImport(MetadataImportArgs {
+        path,
+        overwrite,
+        dry_run,
+    }))
 }
 
 fn parse_versions(args: &[String]) -> Result<Command, CliError> {
@@ -3279,6 +3331,8 @@ COMMANDS:
     versions remove <ID>    Remove an asset from its version group
     versions compare <ID> | <ID...> [--include-raw]
                             Compare a version with its group's final or explicit files
+    metadata import <FILE|-> [--overwrite] [--dry-run]
+                            Import external generation records from JSON records
     thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]
                             Render a bounded thumbnail (default/max edge 512 px)
     contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]

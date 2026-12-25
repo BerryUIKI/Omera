@@ -408,6 +408,19 @@ fn emit_human(command: &Command, data: &Value) {
         | Command::VersionsRemove(_) => {
             println!("{}", serde_json::to_string_pretty(data).unwrap_or_default());
         }
+        Command::MetadataImport(_) => {
+            println!(
+                "records: {}  matched: {}  imported: {}  skipped: {}  unmatched: {}  ambiguous: {}",
+                data.get("records").and_then(Value::as_u64).unwrap_or(0),
+                data.get("matched").and_then(Value::as_u64).unwrap_or(0),
+                data.get("imported").and_then(Value::as_u64).unwrap_or(0),
+                data.get("skipped_existing")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                data.get("unmatched").and_then(Value::as_u64).unwrap_or(0),
+                data.get("ambiguous").and_then(Value::as_u64).unwrap_or(0)
+            );
+        }
         Command::Compare(_) | Command::VersionsCompare(_) => {
             println!(
                 "all_equal: {}  differences: {}",

@@ -39,7 +39,10 @@ v27) with `relations`/`related`/`compare` CLI commands, MCP relation tools,
 manifest relation export/import and a shared comparison implementation. M7+
 adds version groups and final markers (`asset_versions`, schema v28) with
 `versions` CLI commands, MCP version tools, manifest version export/import and
-version markers on file DTOs and manifests.
+version markers on file DTOs and manifests. M7 also adds external generation
+record import (`metadata import` / MCP `import_metadata`) matching records by
+`file_id`, `asset_id` or `content_sha256` without overwriting embedded
+metadata unless explicitly requested.
 
 ---
 

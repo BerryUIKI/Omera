@@ -1,4 +1,4 @@
-# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M5 local inference, M6 multi-library, Git LFS and cross-device manifests, M7 asset relations, versions and compare)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M5 local inference, M6 multi-library, Git LFS and cross-device manifests, M7 asset relations, versions, compare and external metadata import)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
@@ -17,8 +17,8 @@ verification code is shared with the desktop app in `omera-clip` and
 with explicit fetch, cross-device asset manifests and per-device root path
 remapping. M7 adds explicit asset relations (original, transparent, pixel, PSD,
 final, derived/edit/version), a merged `related` view, version history with
-final markers and a shared `compare` command. This implements the
-[CLI/MCP RFC](CLI_MCP_RFC.md)
+final markers, a shared `compare` command and external generation record
+import from JSON. This implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
 ([#501](https://github.com/BerryUIKI/Omera/issues/501)).
 
 ## Build and run
@@ -116,6 +116,7 @@ pending migrations under the exclusive schema/recovery lock.
 | `versions final <ID>` / `versions unmark <ID>` | Mark an asset as its group's final version (clears the previous final), or clear the marker. |
 | `versions remove <ID>` | Remove an asset from its version group (never deletes files). |
 | `versions compare <ID> \| <ID...> [--include-raw]` | Compare a version with its group's final/other member, or compare explicit ids with shared comparison semantics. |
+| `metadata import <FILE\|-> [--overwrite] [--dry-run]` | Import external generation records from JSON, matched by `file_id`, `asset_id` or `content_sha256`; skips existing embedded metadata unless `--overwrite`. |
 | `thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]` | Render one bounded thumbnail (default/max edge 512 px) and write it to an explicit path. |
 | `contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]` | Render up to 25 numbered thumbnails into one bounded grid (default 4 columns, max edge 2048 px) and return the index → file mapping. |
 | `mcp [--allow <LIST>]` | Run the local stdio MCP server (read-only by default; see below). |
@@ -589,6 +590,43 @@ omera-cli versions remove 11
   rows and final markers for assets that resolve locally
   (`versions_imported`, `versions_skipped`).
 
+## External generation record import (M7)
+
+```bash
+omera-cli metadata import records.json --dry-run
+omera-cli metadata import records.json
+omera-cli metadata import records.json --overwrite
+cat records.json | omera-cli metadata import -
+```
+
+- Input is a JSON array of records (or `{ "records": [...] }` / `{ "items":
+  [...] }` / a single record object; `-` reads stdin). Each record matches one
+  existing file by `file_id`, then `asset_id`, then `content_sha256`:
+  - `unmatched`: no file matches the id/hash, or no target key is present;
+  - `ambiguous`: more than one file shares the `content_sha256`;
+  - `invalid`: the record is not an object, has no target key, or carries no
+    generation fields.
+- Metadata fields mirror the `ExtractedMetadata` DTO (flat, or nested under
+  `metadata`): `format` (`a1111`, `invokeai`, `novelai`, `sd`, `fooocus`,
+  `comfyui`, `easydiffusion`, `stableswarm`), `prompt`, `negative_prompt`
+  (or `negativePrompt`), `parameters`, `raw`, `model_name` (or `model`),
+  `model_hash`, `sampler`, `seed` (string or number), `steps`, `cfg_scale`
+  (or `cfg`), `guidance_scale`, `distilled_cfg_scale`, `shift`,
+  `schedule_type`, `clip_l_prompt`, `t5xxl_prompt`, `width`, `height`,
+  `duration_seconds`, `fps`, `video_codec`.
+- Existing embedded metadata is **never overwritten** unless `--overwrite` /
+  `overwrite: true` is passed: a file with generation metadata is reported as
+  `skipped_existing`. With `--overwrite`, imported fields merge over the
+  existing metadata and unset fields are preserved. The NSFW flag is
+  recomputed from the merged metadata.
+- Imported records become searchable like embedded metadata (`model:`,
+  `sampler:`, prompt text, etc.). `--dry-run` opens the library read-only,
+  reports `would_import`, and writes nothing; `--read-only` refuses real
+  imports while allowing `--dry-run`. The result reports `records`,
+  `matched`, `imported`, `skipped_existing`, `unmatched`, `ambiguous`,
+  `invalid`, `changed` and per-item `items` with `status`, `file_id` and the
+  imported `fields`.
+
 ## MCP server (M2)
 
 ```bash
@@ -629,7 +667,7 @@ no blanket write switch; capabilities are independent:
 | --- | --- |
 | `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files, `list_relations`, `list_versions`, `compare_versions`, `get_asset_availability`. |
 | `preview` | Thumbnails and contact sheets (image content); image-returning compare (M2, #506). |
-| `organize` | Tags, albums, ratings, favorites, NSFW flags (M3), asset relations (`add_relation`, `remove_relation`; M7), versions (`add_version`, `mark_final_version`, `unmark_final_version`, `remove_version`; M7+). |
+| `organize` | Tags, albums, ratings, favorites, NSFW flags (M3), asset relations (`add_relation`, `remove_relation`; M7), versions (`add_version`, `mark_final_version`, `unmark_final_version`, `remove_version`; M7+), external metadata (`import_metadata`; M7). |
 | `ingest` | Add folder, scan, copy import, `fetch_assets` (Git LFS fetch); move-import also needs `move` (M4/M6). |
 | `export` | Transform, export, export manifest; overwrite also needs explicit opt-in and a plan (M4). |
 | `move` | Move files; `import --move` also needs `ingest` (M4). |
@@ -866,6 +904,14 @@ their milestones with the same permission checks.
 - `remove_version` — permission `organize`, destructive write (membership
   only; never deletes files). Accepts `file_id`.
 
+### M7 external metadata tool
+
+- `import_metadata` — permission `organize`, non-destructive write. Accepts
+  `records` (1–10,000 record objects), optional `overwrite` (default false)
+  and `dry_run` (default false); returns the same per-item summary as the CLI
+  command (`imported`, `skipped_existing`, `unmatched`, `ambiguous`,
+  `invalid`, `items`). Over-limit batches return `payload_too_large`.
+
 ## JSON output contract
 
 With `--json` every command returns one versioned envelope on stdout:
@@ -881,7 +927,8 @@ Errors:
 ```
 
 Exit codes: `0` success, `1` domain error (`preview_failed`,
-`invalid_rating`), `2` usage error / payload too large, `3` not found
+`invalid_rating`, `invalid_metadata_import`, `self_relation`, `self_version`),
+`2` usage error / payload too large, `3` not found
 (`file_not_found`, `tag_not_found`, `album_not_found`, `source_missing`),
 `4` conflict (`already_exists`, `library_exists`, `manifest_library_mismatch`,
 `relation_exists`, `version_exists`, `path_conflict`, `operation_in_progress`, plan conflicts
