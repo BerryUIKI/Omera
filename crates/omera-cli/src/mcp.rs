@@ -1144,6 +1144,27 @@ fn schema_list_relations() -> Value {
     object_schema(properties, &[])
 }
 
+fn schema_import_metadata() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "records".into(),
+        json!({
+            "type": "array",
+            "description": "External generation records (max 10000). Match each by file_id, asset_id or content_sha256; metadata fields mirror the ExtractedMetadata DTO (prompt, negative_prompt, model_name, sampler, steps, cfg_scale, seed, width, height, parameters, raw, format, ...).",
+            "items": { "type": "object" },
+        }),
+    );
+    properties.insert(
+        "overwrite".into(),
+        boolean_property("Replace existing embedded metadata instead of skipping records whose file already has generation metadata."),
+    );
+    properties.insert(
+        "dry_run".into(),
+        boolean_property("Report would-be changes without writing."),
+    );
+    object_schema(properties, &["records"])
+}
+
 fn schema_list_versions() -> Value {
     let mut properties = Map::new();
     properties.insert(
@@ -2749,6 +2770,32 @@ fn tool_list_relations(state: &ServerState, args: &ToolArgs) -> Result<Value, To
     .map_err(Into::into)
 }
 
+fn tool_import_metadata(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["records", "overwrite", "dry_run"])?;
+    let records = match args.raw.get("records") {
+        Some(Value::Array(records)) => records.clone(),
+        Some(_) => {
+            return Err(ToolError::InvalidParams(
+                "'records' must be an array of record objects".into(),
+            ))
+        }
+        None => {
+            return Err(ToolError::InvalidParams(
+                "missing required argument 'records'".into(),
+            ))
+        }
+    };
+    if records.len() > MAX_ITEMS_PER_CALL {
+        return Err(ToolError::Domain(CliError::payload_too_large(format!(
+            "at most {MAX_ITEMS_PER_CALL} records are accepted per call"
+        ))));
+    }
+    let overwrite = args.optional_bool("overwrite")?.unwrap_or(false);
+    let dry_run = args.optional_bool("dry_run")?.unwrap_or(false);
+    crate::metadata_import::import_records_value(&state.global, records, overwrite, dry_run)
+        .map_err(Into::into)
+}
+
 fn tool_list_versions(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
     args.check_allowed(&["file_id", "include_nsfw"])?;
     let file_id = args.required_i64("file_id")?;
@@ -3581,6 +3628,16 @@ static TOOLS: &[ToolSpec] = &[
         destructive: false,
         input_schema: schema_list_relations,
         handler: ToolHandler::Json(tool_list_relations),
+    },
+    ToolSpec {
+        name: "import_metadata",
+        description: "Import external generation records from JSON for images without embedded prompts, matching by file_id, asset_id or content_sha256. Existing embedded metadata is skipped unless overwrite=true; per-item unmatched/ambiguous/invalid outcomes.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_import_metadata,
+        handler: ToolHandler::Json(tool_import_metadata),
     },
     ToolSpec {
         name: "list_versions",

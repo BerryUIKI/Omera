@@ -257,6 +257,7 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         | Command::VersionsUnmark(_)
         | Command::VersionsRemove(_)
         | Command::VersionsCompare(_) => crate::versions::execute(global, command),
+        Command::MetadataImport(_) => crate::metadata_import::execute(global, command),
         Command::Thumbnail(args) => preview_thumbnail(global, args),
         Command::ContactSheet(args) => preview_contact_sheet(global, args),
         Command::Recover(args) => recover(global, args),

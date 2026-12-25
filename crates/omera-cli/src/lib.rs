@@ -10,6 +10,7 @@ pub mod lfs;
 pub mod library;
 pub mod library_ops;
 pub mod mcp;
+pub mod metadata_import;
 pub mod organize;
 pub mod output_ops;
 pub mod permissions;
