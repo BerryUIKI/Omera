@@ -123,6 +123,37 @@ Acceptance for this tag restarts the per-release ledger: 0.7.1 → 0.8.0 has no
 record on any platform yet, and it is recorded in
 [VALIDATION_STATUS.md](VALIDATION_STATUS.md) when the owner reports it.
 
+## v1.1.0 release preparation — 2026-12-25
+
+The CLI and MCP release. The [CLI/MCP RFC](CLI_MCP_RFC.md) (v6, accepted and
+frozen on 2026-12-25) ships as a separate `omera-cli` binary and stdio MCP
+server that open the same `omera.db`; the desktop app gains the coherence
+monitor, library lock classes and operation-journal recovery the RFC depends on,
+plus the missing-media album, the SigLIP 2 semantic search path and gallery,
+file-operation and search fixes.
+
+- **Version.** `package.json`, `Cargo.toml` (`[workspace.package]`),
+  `src-tauri/tauri.conf.json` and `Cargo.lock` are synchronized at `1.1.0`, and
+  the seven-language release notes are authored in
+  `src/i18n/locales/release-notes.json`.
+- **Schema.** v21 → v30, all additive: CLI/MCP foundation identities, jobs and
+  plans (v24–v25), library root mappings and Git LFS storage state (v26), asset
+  relations (v27), version groups (v28), project assets (v29) and character
+  taxonomy (v30). Existing rows are preserved; the migration runs on first open.
+- **Channel.** A normal release with `--draft=false`, never a prerelease.
+- **Desktop trust.** No change to the signing trust, installer identity or
+  macOS entitlements. The `network.server` entitlement and its receipt apply as
+  recorded under v1.0.0.
+- **Extension assets.** `omera-capture.zip`, `omera-capture-0.9.0.zip` and their
+  SHA-256 sums keep the extension bundle's own 0.9.0 file names and are
+  published beside the 1.1.0 installers outside the installer signing path.
+- **CLI binary.** `omera-cli` is built from the workspace but is not bundled by
+  the desktop installer in this release; see [CLI.md](CLI.md).
+
+Acceptance for this tag begins a new ledger line: 1.0.0 → 1.1.0 has no record on
+any platform yet, and it is recorded in
+[VALIDATION_STATUS.md](VALIDATION_STATUS.md) when the owner reports it.
+
 ## v1.0.0 release preparation — 2026-12-13
 
 **The train shipped as 0.8.0 → 1.0.0.** 0.9.0 was not cut. It carried one

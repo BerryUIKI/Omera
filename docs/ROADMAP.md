@@ -19,6 +19,11 @@ This roadmap documents completed milestones and future engineering goals for **O
 > recorded before the tag and are still open; see
 > [VALIDATION_STATUS.md](VALIDATION_STATUS.md) and
 > [SIGNED_UPDATES.md](SIGNED_UPDATES.md).
+>
+> **Shipped as v1.1.0 on 2026-12-25.** Milestone 24 delivered the CLI and MCP
+> access surface ([CLI.md](CLI.md), [CLI_MCP_RFC.md](CLI_MCP_RFC.md)); the
+> roadmap graphic above still renders the 1.0.0 state and is regenerated when
+> the next milestone changes state.
 
 ---
 
@@ -240,6 +245,23 @@ not recorded before the tag.
 - [ ] Installed-update acceptance recorded **per release** on Windows x64, macOS aarch64 and Linux x64, including a skipped-version transition.
 - [ ] M15 motion-score real-media measurement recorded.
 - [ ] Security review of the endpoint and extension, release notes in seven languages, and documentation updates.
+
+### ✅ Milestone 24: CLI and MCP access for AI agents (shipped as v1.1.0)
+
+Scope and contract: [CLI_MCP_RFC.md](CLI_MCP_RFC.md) (v6, accepted and frozen
+2026-12-25) and [CLI.md](CLI.md). Implementation issues #502–#517.
+
+- [x] **`omera-cli` read commands** (#502): `info`, `search`, `show`, `resolve`, `folders`, `tags`, `albums`, `models`, `stats`, `libraries`; explicit read-only and read-write database open modes (#503).
+- [x] **Desktop coherence and recovery** (#504): `PRAGMA data_version` monitor, library-scoped lock classes, operation journal and `recover`.
+- [x] **Stdio MCP server** (#505): granular and combined permissions, library pinning, read/search/metadata tools.
+- [x] **Previews** (#506): `thumbnail` / `contact-sheet` and MCP image tools; M2 field acceptance recorded in [M2_FIELD_ACCEPTANCE.md](M2_FIELD_ACCEPTANCE.md).
+- [x] **Metadata writes** (#507): tags, albums, ratings, favorites, NSFW and `organize` MCP tools.
+- [x] **File operations and jobs** (#508, #509, #510): folder registration, scan, import, move, trash, cull, persisted jobs, dry-run plans, transform, export and manifests.
+- [x] **Local inference** (#511): semantic search, similarity, embeddings indexing, WD14 auto-tagging, model list/download shared with the desktop.
+- [x] **Multi-library, Git LFS and manifests** (#512): library registry, MCP allowed-library sets, LFS pointer awareness and fetch, cross-device manifests, root remapping.
+- [x] **Asset relations, versions and metadata import** (#513, #514, #517): explicit relation kinds, version groups with final markers, compare, external generation record import.
+- [x] **Project assets and character taxonomy** (#515, #516): Live2D/generic project manifests as one asset with members; character, costume, expression, action and style attributes with search tokens.
+- [x] **M2 Preview field acceptance** (#506): Huayuqi scenarios run against the real Berry Workspace asset set; hash backfill (`assets hash`) and dot-file skipping added from the findings.
 
 ### 🎯 Milestone 18: Local LAN Web Companion (Omera Remote) — post-1.0, third
 

@@ -29,6 +29,39 @@ between this historical log and the release itself:
 Scope for both is frozen in
 [OMERA_1.0_SCOPE_AND_RELEASE_PLAN.md](OMERA_1.0_SCOPE_AND_RELEASE_PLAN.md).
 
+## v1.1.0 candidate checks (2026-12-25)
+
+Recorded against the release branch `chore/release-1.1.0` before the tag. No
+native installer, installed update or real inference model was exercised; this
+section records automated checks only.
+
+| Check | Result |
+| --- | --- |
+| `pnpm build` | Passed |
+| `pnpm run test:stack` | Passed: 478 tests, 478 passed, 0 failed |
+| `cargo fmt --all -- --check` | Passed |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Passed |
+| `cargo test --workspace` | Passed, every suite green |
+| `node scripts/bump-version.mjs --check` | Passed at 1.1.0 |
+| `node scripts/generate-release-notes.mjs --check` | Passed, seven languages |
+| `node scripts/generate-ipc-reference.mjs --check` | Passed, 208 signatures |
+| `node scripts/package-extension.mjs --check` | Passed, extension 0.9.0 |
+
+The candidate moves the database schema from v21 to v30 with additive
+migrations (identities, jobs/plans, root mappings and Git LFS state, asset
+relations, version groups, project assets, character taxonomy). M2 field
+acceptance against the real Huayuqi asset set is recorded in
+[M2_FIELD_ACCEPTANCE.md](M2_FIELD_ACCEPTANCE.md).
+
+Open for this release:
+
+- **Installed update 1.0.0 → 1.1.0** — no platform recorded.
+- **macOS entitlement receipt** — the `network.server` check applies to the
+  1.1.0 DMG as it did to 1.0.0.
+- **Motion-score real-media measurement** remains open from Milestone 15.
+- **Installer size** — `scripts/installer-budget.mjs` needs a bundle directory,
+  and no 1.1.0 bundle was measured locally.
+
 ## v1.0.0 candidate checks (2026-12-13)
 
 Recorded against the release branch `chore/release-1.0.0` before the tag. No

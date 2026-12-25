@@ -7,20 +7,110 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-25
+
+Omera 1.1 is the CLI and MCP release: the full [CLI/MCP RFC](docs/CLI_MCP_RFC.md)
+(v6, accepted and frozen on 2026-12-25) ships as a new `omera-cli` binary and
+stdio MCP server that open the same `omera.db` as the desktop app. The desktop
+gains the coherence and recovery foundation the RFC depends on, the missing-media
+album, the SigLIP 2 semantic search path, and a set of gallery, file-operation
+and search fixes.
+
+**Compatibility.** The database schema moves from v21 to v30 and upgrades
+automatically on first launch. Existing libraries, ratings, tags, albums, stacks
+and notes are preserved; new tables and columns are additive. The desktop app's
+UI, identity and update trust are unchanged. The new `omera-cli` binary is not
+bundled by the desktop installer yet; build it with `cargo build -p omera-cli
+--release` and reference it by path in MCP client configuration.
+
 ### Added
 
-- **Missing-media album for lost files** ([#481](https://github.com/BerryUIKI/Omera/pull/481)).
-  When an indexed file disappears from disk, Omera keeps its record and marks
-  `missing_at` instead of deleting it, preserving ratings, tags, album links,
-  stack membership, notes and embeddings. Missing rows are excluded from all
-  regular views, counts, search, duplicates and semantic results and appear
-  only in a reserved system album ("Missing media") that is pinned in the
-  sidebar and cannot be renamed or deleted. Returning the file to its original
-  path and rescanning restores it automatically; selecting a single item can
-  relink a moved file on disk, and the album offers permanent removal of
-  missing records with confirmation without touching files on disk. Whole-folder
-  scans skip missing marking when the root is empty or traversal had errors.
-  Schema v23 adds `files.missing_at` and `albums.system_kind`.
+- **`omera-cli` and the local MCP server** ([#501](https://github.com/BerryUIKI/Omera/issues/501),
+  [#502](https://github.com/BerryUIKI/Omera/issues/502)–[#517](https://github.com/BerryUIKI/Omera/issues/517)).
+  A new `crates/omera-cli` binary opens the library directly through
+  `omera-storage` (no desktop app needed) and exposes the same code paths as a
+  scriptable CLI (`--json` envelope, stable exit codes) and a newline-delimited
+  JSON-RPC 2.0 MCP server over stdio (`omera-cli mcp`, read-only by default).
+  - **M1 read commands** — `info`, `search` with the app's query grammar,
+    `show`, `resolve`, `folders`, `tags`, `albums`, `models`, `stats`,
+    `libraries`, plus explicit read-only and read-write database open modes
+    ([#503](https://github.com/BerryUIKI/Omera/issues/503)). File DTOs carry
+    stable asset identity fields: `asset_id`, `library_id`, `root_id`,
+    `relative_path`, `content_sha256`, `availability` and `storage_backend`.
+  - **M2 MCP and previews** — granular permissions (`read`, `preview`,
+    `organize`, `ingest`, `export`, `move`, `trash`, `models`) with combined
+    permission rules, library pinning, `thumbnail` and `contact-sheet` commands
+    and `get_thumbnail` / `get_contact_sheet` image tools
+    ([#505](https://github.com/BerryUIKI/Omera/issues/505),
+    [#506](https://github.com/BerryUIKI/Omera/issues/506)).
+  - **M3 metadata writes** — `tags create/delete`, `files tag/untag`, album
+    lifecycle, `rate`, `favorite`, `nsfw` and the `organize` MCP tools
+    ([#507](https://github.com/BerryUIKI/Omera/issues/507)).
+  - **M4 file operations and output** — `folders add`, `scan`, `import`, `move`,
+    `trash`, `cull`, persisted background jobs with detached workers and
+    cooperative cancel/resume, single-use dry-run plans with TTL and stale/
+    mismatch checks, the operation journal and `recover`, `transform`, `export`,
+    `estimate-export` and `export-manifest`
+    ([#508](https://github.com/BerryUIKI/Omera/issues/508),
+    [#509](https://github.com/BerryUIKI/Omera/issues/509),
+    [#510](https://github.com/BerryUIKI/Omera/issues/510)).
+  - **M5 local inference** — `search --semantic`, `similar`, `embeddings
+    index|status`, `autotag`, `models download`, and the `semantic_search`,
+    `similar_files`, `embeddings_status`, `index_embeddings`, `autotag_files`
+    and `download_model` tools; model download/verification code moved into
+    `omera-clip` and `omera-tagger` so desktop and CLI share one implementation
+    ([#511](https://github.com/BerryUIKI/Omera/issues/511)).
+  - **M6 multi-library, Git LFS and manifests** — `libraries add/remove/switch`,
+    MCP `--allow-libraries`, Git LFS pointer detection (`storage_backend:
+    git_lfs`, `availability: remote_only`, `content_sha256` from the pointer
+    `oid`), `assets availability` / `assets fetch`, `folders remap`, portable
+    cross-device manifests (`libraries export-manifest` / `import-manifest`)
+    and MCP `get_asset_availability` / `fetch_assets`
+    ([#512](https://github.com/BerryUIKI/Omera/issues/512)).
+  - **M7 relations, versions and metadata import** — explicit asset relations
+    (`relations add/remove/list`, `related`, MCP `add_relation`,
+    `remove_relation`, `list_relations`), version groups and final markers
+    (`versions list/add/final/unmark/remove/compare`, MCP `list_versions`,
+    `add_version`, `mark_final_version`, `unmark_final_version`,
+    `remove_version`, `compare_versions`), `compare`, and external generation
+    record import (`metadata import <json>` / MCP `import_metadata`)
+    ([#513](https://github.com/BerryUIKI/Omera/issues/513),
+    [#514](https://github.com/BerryUIKI/Omera/issues/514),
+    [#517](https://github.com/BerryUIKI/Omera/issues/517)).
+  - **M8+ project assets and character taxonomy** — scan recognizes Live2D and
+    generic project manifests and indexes a project as one asset with member
+    files and roles (`projects`, `projects show`, MCP `list_projects` /
+    `get_project`); structured character/costume/expression/action/style
+    attributes (`taxonomy list/values/set/clear`, MCP `get_taxonomy`,
+    `list_taxonomy_values`, `set_taxonomy`, `clear_taxonomy`) with
+    `character:`/`costume:`/`expression:`/`action:`/`style:` search tokens in
+    both the Rust and frontend parsers ([#515](https://github.com/BerryUIKI/Omera/issues/515),
+    [#516](https://github.com/BerryUIKI/Omera/issues/516)).
+  - **Hash backfill and duplicates** — `assets hash` fills `content_sha256`
+    through a resumable `hash` job, `find-duplicates` and MCP `find_duplicates`
+    group by hash and report unhashed rows; scans now skip dot-prefixed files
+    such as macOS `._*` AppleDouble files.
+  - M2 field acceptance against the real Huayuqi asset set is recorded in
+    [docs/M2_FIELD_ACCEPTANCE.md](docs/M2_FIELD_ACCEPTANCE.md).
+- **Desktop coherence, lock classes and operation recovery**
+  ([#504](https://github.com/BerryUIKI/Omera/issues/504)). The desktop app keeps
+  a dedicated long-lived read-only `PRAGMA data_version` monitor (focus and idle
+  checks) so external CLI/MCP writes appear without a restart; file operations
+  take library-scoped OS advisory lock classes and record a per-item operation
+  journal that startup reconciliation and `omera-cli recover` can roll forward
+  or finalize.
+- **Missing-media album for lost files**
+  ([#481](https://github.com/BerryUIKI/Omera/pull/481)). A file that disappears
+  from disk is marked `missing_at` instead of deleted, keeping its ratings,
+  tags, albums, stacks, notes and embeddings; missing rows appear only in a
+  reserved "Missing media" system album and restore automatically when the file
+  returns.
+- **SigLIP 2 semantic search path** — the app downloads and verifies the vetted
+  SigLIP 2 model (new IPC `list_downloadable_clip_models`, `download_clip_model`
+  with progress, cancel, staging and checksum verification), loads CLIP and
+  SigLIP through a model spec derived from the model directory, scopes semantic
+  results to the active folder/album/tag/Inbox filter with real totals and
+  pagination, and defaults new installs to SigLIP 2.
 
 ### Fixed
 
@@ -65,7 +155,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shortcuts now await the backend through the shared curation path, show write
   failures instead of leaving an unsaved score, and refresh rating-filtered or
   rating-sorted results so items that no longer match disappear.
-
 - **Partially successful file operations refresh and retry only failed items**
   ([#487](https://github.com/BerryUIKI/Omera/issues/487)). Copy, move and
   trash now return a per-file outcome report instead of an aggregate count or
@@ -80,6 +169,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cover 1–9 and Shift+0 for 10 (0 still clears), and docs, help content and all
   locales reflect the shared ten-point scale so scores 5, 6, 8 and 10 round-trip
   unchanged.
+- **Search input accessibility and debounce** — the search box is a proper
+  combobox with `aria-expanded`/`aria-controls`/`aria-activedescendant`, starts
+  with no active suggestion, does not capture Tab, cancels a pending debounced
+  search when cleared or when a suggestion is accepted, and keeps placeholders
+  short with examples shown as focus help.
+- **Capture startup failures stay visible** — saving settings after a listener
+  failure keeps the Capture tab and dialog open with the error and a retry
+  instead of closing over the alert.
+- **Queued jobs are not reported interrupted before a worker claims them**, and
+  project manifest paths match canonically on Windows short-name paths.
+
+### Changed
+
+- **Schema v30** — the CLI/MCP foundation (v24), background jobs (v25), library
+  root mappings and Git LFS storage state (v26), asset relations (v27), version
+  groups (v28), project assets (v29) and character taxonomy (v30) are additive
+  migrations applied automatically on first open.
+- The desktop model download and verification code now lives in `omera-clip`
+  and `omera-tagger`; `src-tauri` keeps thin wrappers and the existing progress
+  events.
+- The CLI/MCP RFC is finalized at v6 and all tracked workstreams (#502–#517) are
+  delivered; the M2 field-acceptance record is in
+  [docs/M2_FIELD_ACCEPTANCE.md](docs/M2_FIELD_ACCEPTANCE.md).
 
 ## [1.0.0] - 2026-12-13
 
