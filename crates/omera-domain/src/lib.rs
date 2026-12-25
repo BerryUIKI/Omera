@@ -32,6 +32,7 @@ mod smart_folder;
 mod stack;
 mod storage_root;
 mod tag;
+pub mod taxonomy;
 pub mod transform;
 
 pub use album::Album;
@@ -79,4 +80,5 @@ pub use smart_folder::{SmartFolder, SMART_FOLDER_GRAMMAR_VERSION};
 pub use stack::StackSummary;
 pub use storage_root::{NormalizedPath, PathResolver, StorageRoot};
 pub use tag::Tag;
+pub use taxonomy::{AssetTaxonomy, TaxonomyDimension, TaxonomyValue};
 pub use transform::*;

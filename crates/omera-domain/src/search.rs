@@ -128,6 +128,17 @@ pub struct SearchCriteria {
     /// Optional keyset cursor for O(1) deep-page pagination.
     #[serde(default)]
     pub cursor: Option<PageCursor>,
+    /// Character taxonomy filters (case-insensitive exact matches).
+    #[serde(default)]
+    pub character: Option<String>,
+    #[serde(default)]
+    pub costume: Option<String>,
+    #[serde(default)]
+    pub expression: Option<String>,
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub style: Option<String>,
 }
 
 /// Keyset cursor for O(1) deep-page pagination across 500k+ assets.
@@ -199,6 +210,11 @@ mod tests {
             offset: Some(0),
             cursor: None,
             missing_only: Some(true),
+            character: Some("Miku".to_string()),
+            costume: Some("sailor".to_string()),
+            expression: Some("smile".to_string()),
+            action: Some("waving".to_string()),
+            style: Some("anime".to_string()),
         };
 
         let json = serde_json::to_string(&criteria).unwrap();

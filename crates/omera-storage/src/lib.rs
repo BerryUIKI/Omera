@@ -27,6 +27,7 @@ pub mod plans;
 pub mod projects;
 pub mod recovery;
 pub mod relations;
+pub mod taxonomy;
 pub mod versions;
 
 pub use db::{

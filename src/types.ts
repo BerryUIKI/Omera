@@ -651,6 +651,12 @@ export interface SearchCriteria {
   folder_paths?: string[] | null;
   /** Tag name resolved through the shared tag table, including folder tags. */
   tag_name?: string | null;
+  /** IP character taxonomy filters (case-insensitive exact matches). */
+  character?: string | null;
+  costume?: string | null;
+  expression?: string | null;
+  action?: string | null;
+  style?: string | null;
   sort?: FileSortField | null;
   direction?: SortDirection | null;
   limit?: number | null;

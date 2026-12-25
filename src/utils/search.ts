@@ -91,6 +91,18 @@ export function criteriaToQuery(c: SearchCriteria): string {
     parts.push(name.includes(" ") ? `tag:"${name}"` : `tag:${name}`);
   }
   if (c.folder_id != null) parts.push(`folder:${c.folder_id}`);
+  // IP character taxonomy.
+  for (const dimension of ["character", "costume", "expression", "action", "style"] as const) {
+    const value = c[dimension];
+    if (typeof value === "string" && value.trim()) {
+      const trimmed = value.trim();
+      parts.push(
+        trimmed.includes(" ")
+          ? `${dimension}:"${trimmed}"`
+          : `${dimension}:${trimmed}`,
+      );
+    }
+  }
 
   // Favorite
   if (c.is_favorite === true) {
@@ -205,6 +217,11 @@ export function countActiveFilters(c: SearchCriteria): number {
   if (c.min_height != null || c.max_height != null) count++;
   if (c.video_codec?.trim()) count++;
   if (c.min_motion != null || c.max_motion != null) count++;
+  if (c.character?.trim()) count++;
+  if (c.costume?.trim()) count++;
+  if (c.expression?.trim()) count++;
+  if (c.action?.trim()) count++;
+  if (c.style?.trim()) count++;
   return count;
 }
 
@@ -439,6 +456,22 @@ export function parseSearchQuery(query: string): SearchCriteria {
           if (Number.isInteger(id)) criteria.folder_id = id;
           break;
         }
+        case "character":
+          criteria.character = val;
+          break;
+        case "costume":
+          criteria.costume = val;
+          break;
+        case "expression":
+          criteria.expression = val;
+          break;
+        case "action":
+          criteria.action = val;
+          break;
+        case "style":
+        case "art_style":
+          criteria.style = val;
+          break;
         default:
           bareTerms.push(token);
           break;

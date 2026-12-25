@@ -156,6 +156,23 @@ pub fn parse_query(input: &str) -> SearchCriteria {
                         criteria.folder_id = Some(id);
                     }
                 }
+                // --- IP character taxonomy ---
+                // Mirrored by `src/utils/search.ts`; both parsers must agree.
+                "character" => {
+                    criteria.character = Some(val.to_string());
+                }
+                "costume" => {
+                    criteria.costume = Some(val.to_string());
+                }
+                "expression" => {
+                    criteria.expression = Some(val.to_string());
+                }
+                "action" => {
+                    criteria.action = Some(val.to_string());
+                }
+                "style" | "art_style" => {
+                    criteria.style = Some(val.to_string());
+                }
                 _ => {
                     // Unknown key: treat the whole token as a search term
                     bare_terms.push(token);
@@ -391,5 +408,19 @@ mod tests {
 
         let c3 = parse_query("is:sfw");
         assert_eq!(c3.is_nsfw, Some(false));
+    }
+
+    #[test]
+    fn parse_taxonomy_tokens() {
+        let criteria = parse_query(
+            r#"character:Miku costume:"school uniform" expression:smile action:running style:anime"#,
+        );
+        assert_eq!(criteria.character.as_deref(), Some("Miku"));
+        assert_eq!(criteria.costume.as_deref(), Some("school uniform"));
+        assert_eq!(criteria.expression.as_deref(), Some("smile"));
+        assert_eq!(criteria.action.as_deref(), Some("running"));
+        assert_eq!(criteria.style.as_deref(), Some("anime"));
+        let alias = parse_query("art_style:pixel");
+        assert_eq!(alias.style.as_deref(), Some("pixel"));
     }
 }
