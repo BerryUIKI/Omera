@@ -24,6 +24,7 @@ mod migration;
 mod pipeline;
 mod prompt_stacking;
 mod prompt_stat;
+mod relation;
 mod search;
 mod search_parser;
 mod similarity;
@@ -70,6 +71,7 @@ pub use migration::{
 pub use pipeline::{CleanupQueueItem, PipelineDetectedPath};
 pub use prompt_stacking::{plan_prompt_stacks, PromptStackCandidate, PromptStackPlan};
 pub use prompt_stat::{PromptInsights, PromptKeywordStat, PromptStat};
+pub use relation::{FileRelation, RelationKind};
 pub use search::{CursorFilePage, FilePage, PageCursor, SearchCriteria};
 pub use search_parser::parse_query;
 pub use similarity::{SimilarFilePage, SimilarityMatch};

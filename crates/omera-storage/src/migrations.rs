@@ -527,6 +527,24 @@ pub const MIGRATIONS: &[&str] = &[
     SELECT root_id, path, CAST(strftime('%s', 'now') AS INTEGER)
     FROM folders WHERE root_id IS NOT NULL;
     "#,
+    // v27: M7 explicit asset relations. Relations are keyed by stable
+    // `asset_id` values so they survive rescans, renames and moves and can be
+    // exported in cross-device manifests. Deleting an asset's relation rows is
+    // explicit (the files table is never rewritten by relation changes).
+    r#"
+    CREATE TABLE file_relations (
+        id             INTEGER PRIMARY KEY,
+        from_asset_id  TEXT NOT NULL,
+        to_asset_id    TEXT NOT NULL,
+        kind           TEXT NOT NULL,
+        note           TEXT,
+        created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        UNIQUE (from_asset_id, to_asset_id, kind)
+    ) STRICT;
+
+    CREATE INDEX idx_file_relations_from ON file_relations(from_asset_id);
+    CREATE INDEX idx_file_relations_to ON file_relations(to_asset_id);
+    "#,
 ];
 
 /// The schema version the current code migrates databases to.
