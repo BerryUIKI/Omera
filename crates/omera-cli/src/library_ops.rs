@@ -76,6 +76,8 @@ struct PortableManifest {
     library_id: String,
     roots: Vec<ManifestRoot>,
     assets: Vec<ManifestAsset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    relations: Vec<Value>,
 }
 
 fn registry_error(error: RegistryError) -> CliError {
@@ -390,12 +392,18 @@ pub fn libraries_export_manifest(
         })
         .collect();
 
+    let asset_ids: Vec<String> = assets
+        .iter()
+        .filter_map(|asset| asset.asset_id.clone())
+        .collect();
+    let relations = crate::relations::manifest_relations(&db, &asset_ids)?;
     let manifest = PortableManifest {
         manifest_version: MANIFEST_VERSION,
         kind: MANIFEST_KIND.to_string(),
         library_id: lib_id.clone(),
         roots,
         assets,
+        relations,
     };
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| CliError::domain("serialization_error", error.to_string()))?;
@@ -407,6 +415,7 @@ pub fn libraries_export_manifest(
         "library_id": lib_id,
         "root_count": manifest.roots.len(),
         "asset_count": manifest.assets.len(),
+        "relation_count": manifest.relations.len(),
         "overwritten": overwritten,
     }))
 }
@@ -1101,6 +1110,8 @@ pub fn libraries_import_manifest(
         }));
     }
 
+    let (relations_imported, relations_skipped) =
+        crate::relations::import_manifest_relations(&db, &manifest.relations, args.dry_run)?;
     let mut roots: Vec<Value> = root_outputs.into_values().collect();
     roots.sort_by(|left, right| {
         left.get("root_id")
@@ -1124,6 +1135,8 @@ pub fn libraries_import_manifest(
         "conflicts": conflicts,
         "would_link": would_link,
         "would_index": would_index,
+        "relations_imported": relations_imported,
+        "relations_skipped": relations_skipped,
         "assets": asset_outputs,
     }))
 }

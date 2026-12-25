@@ -310,6 +310,81 @@ fn emit_human(command: &Command, data: &Value) {
                     .unwrap_or(0)
             );
         }
+        Command::RelationsAdd(_) | Command::RelationsRemove(_) => {
+            println!(
+                "{}\t{}\t{}\t{}",
+                data.get("removed")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                data.get("relation_id")
+                    .and_then(Value::as_i64)
+                    .map(|value| value.to_string())
+                    .or_else(|| data
+                        .get("relation")
+                        .and_then(|relation| relation.get("id"))
+                        .and_then(Value::as_i64)
+                        .map(|value| value.to_string()))
+                    .unwrap_or_default(),
+                data.get("kind").and_then(Value::as_str).unwrap_or(""),
+                data.get("note").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+        Command::RelationsList(_) => {
+            if let Some(relations) = data.get("relations").and_then(Value::as_array) {
+                for relation in relations {
+                    println!(
+                        "{}\t{}\t{}\t{}",
+                        relation.get("id").and_then(Value::as_i64).unwrap_or(0),
+                        relation.get("kind").and_then(Value::as_str).unwrap_or(""),
+                        relation
+                            .get("from_asset_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        relation
+                            .get("to_asset_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                    );
+                }
+            }
+        }
+        Command::Related(_) => {
+            if let Some(members) = data.get("members").and_then(Value::as_array) {
+                for member in members {
+                    println!(
+                        "stack\t{}\t{}",
+                        member.get("id").and_then(Value::as_i64).unwrap_or(0),
+                        member.get("path").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+            }
+            if let Some(relations) = data.get("relations").and_then(Value::as_array) {
+                for relation in relations {
+                    println!(
+                        "relation\t{}\t{}\t{}\t{}",
+                        relation.get("id").and_then(Value::as_i64).unwrap_or(0),
+                        relation.get("kind").and_then(Value::as_str).unwrap_or(""),
+                        relation
+                            .get("direction")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        relation.get("file_id").and_then(Value::as_i64).unwrap_or(0)
+                    );
+                }
+            }
+        }
+        Command::Compare(_) => {
+            println!(
+                "all_equal: {}  differences: {}",
+                data.get("all_equal")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                data.get("differences")
+                    .and_then(Value::as_object)
+                    .map(|object| object.len())
+                    .unwrap_or(0)
+            );
+        }
         Command::Recover(_) => {
             println!(
                 "reconciled: {}  finalized: {}  rolled forward: {}  unresolved: {}",

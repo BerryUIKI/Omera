@@ -1536,6 +1536,11 @@ pub fn run_export_manifest(
         })
         .collect();
     let lib_id = library_identifier(&db);
+    let asset_ids: Vec<String> = assets
+        .iter()
+        .filter_map(|asset| asset.asset_id.clone())
+        .collect();
+    let relations = crate::relations::manifest_relations(&db, &asset_ids)?;
     let bytes = if format == "csv" {
         manifest_csv(&assets).into_bytes()
     } else {
@@ -1544,6 +1549,7 @@ pub fn run_export_manifest(
             "library_id": lib_id,
             "count": assets.len(),
             "assets": assets,
+            "relations": relations,
         });
         serde_json::to_vec_pretty(&document)
             .map_err(|error| CliError::domain("serialization_error", error.to_string()))?
@@ -1559,5 +1565,6 @@ pub fn run_export_manifest(
         "manifest_version": 1,
         "library_id": lib_id,
         "assets": assets,
+        "relations": relations,
     }))
 }
