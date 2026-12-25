@@ -1115,11 +1115,16 @@ asset identity with stable `asset_id` and per-device `root_id` mappings;
   manifests and `folders remap`; M7 adds asset relations, version management,
   compare and external metadata import; M8+ adds multi-file project assets and
   the IP character taxonomy.
-- M2's Preview release still requires field acceptance against the Huayuqi
-  library in Berry Workspace (find programmer-style avatars, 25-image numbered
-  contact sheet, first pixel-smile draft, version compare, duplicate
-  inspection and standard-reference selection); tracked on
-  [#506](https://github.com/BerryUIKI/Omera/issues/506).
+- M2 field acceptance against the real Huayuqi asset set in Berry Workspace
+  is recorded in [M2_FIELD_ACCEPTANCE.md](M2_FIELD_ACCEPTANCE.md) (programmer
+  avatars, 25-image numbered contact sheet, pixel-smile draft finding, version
+  compare, duplicate inspection after `assets hash`, standard reference
+  selection). Publishing a separate Preview installer remains a release step;
+  the acceptance ran with the local `omera-cli` build.
+- Scans do not compute `content_sha256`; duplicate inspection over a freshly
+  scanned library starts with `assets hash` (or the desktop's lazy
+  `backfill_content_hashes`), and `find-duplicates` / MCP `find_duplicates`
+  report unhashed rows separately until then.
 - Git LFS fetch is explicit and offline-verifiable: it reads the repository's
   local `.git/lfs/objects` store or runs `git lfs pull` without terminal
   credential prompts. It does not implement its own LFS HTTP batch client;

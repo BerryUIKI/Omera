@@ -1,8 +1,10 @@
 # CLI and MCP Access for AI Agents (RFC)
 
-Status: **Final draft v6 — freeze candidate** (requirements frozen for M1
-once this version is accepted; no further feature expansion).
-Date: 2026-12-21
+Status: **Final (v6 accepted 2026-12-25; requirements frozen, no further
+feature expansion).** M1–M6 and the M7/M8+ follow-up capabilities in Section
+10 are delivered; see the tracking table in Section 12 and
+[M2_FIELD_ACCEPTANCE.md](M2_FIELD_ACCEPTANCE.md).
+Date: 2026-12-21 (v6); accepted 2026-12-25
 Scope: a local command-line interface and a Model Context Protocol (MCP) server
 that let third-party AI agents (Claude Code, Codex, MCP clients, workflow
 scripts) search, inspect, organize, import, preview and process an Omera
@@ -999,7 +1001,26 @@ so these capabilities can land without breaking agent integrations.
   permission set.
 - **D23 M2 Preview release**: after M2, publish a Preview build and pass the
   Huayuqi-library field-acceptance scenarios in Berry Workspace before M2 is
-  considered done (Section 8).
+  considered done (Section 8). The scenarios were run against the real Huayuqi
+  asset set on 2026-12-25 with the local `omera-cli` build; results and the two
+  fixes it surfaced (AppleDouble dot-file skip, `assets hash` + CLI
+  `find-duplicates`) are recorded in
+  [M2_FIELD_ACCEPTANCE.md](M2_FIELD_ACCEPTANCE.md). Publishing a separate
+  Preview installer remains a release-manager step under the 1.0 train rules.
+- **D24 Metadata write history (deferred)**: metadata writes stay short
+  atomic last-write-wins transactions with no per-session undo journal in the
+  first generation. The review asked whether bulk metadata writes should stamp
+  each write with the job/session and keep the prior value so `recover` or
+  `undo --job` can revert a 4,000-file re-tag as a unit. That is a new feature
+  beyond the v6 freeze: it needs session/job identity on stateless CLI
+  invocations, retention and storage policy for prior values, and a conflict
+  model against concurrent desktop edits. The first generation instead
+  documents the semantics (Section 4.4, Section 5.2): single-tag/rating/album
+  edits are reversible with the inverse command, bulk writes are per-item
+  outcomes, and agents should scope destructive metadata changes with search
+  filters and review dry-run/plan outputs first. Metadata history and an
+  `undo --job` command are recorded in the deferred list below for a later
+  design.
 
 ### Deferred beyond the first generation (M1–M6)
 
@@ -1007,7 +1028,10 @@ so these capabilities can land without breaking agent integrations.
 - Stack operations (`stack`, `unstack`, organize-by-prompt).
 - Asset relations (M7), version management (M7/M8), project files and IP
   character management (M8+), external generation record import (M7) — each
-  with its own design.
+  with its own design (all delivered after the freeze; see Section 10 and 12).
+- Metadata write history / `undo --job` (D24): stamping each metadata write
+  with the job or session and retaining the prior value so a bulk metadata
+  change can be reverted as a unit. Deferred beyond the first generation.
 - Non-SQLite storage backends from the deferred multi-database RFC; the CLI
   should go through the `omera-storage` abstraction where practical so a
   future backend can be added without changing the CLI/MCP contract.
