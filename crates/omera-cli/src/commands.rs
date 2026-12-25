@@ -35,6 +35,20 @@ pub struct FileDto {
     /// Version group membership and final marker, when the asset is in a group.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<VersionDto>,
+    /// Multi-file project this media file belongs to, when it is a member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectDto {
+    pub project_id: String,
+    pub asset_id: String,
+    pub kind: String,
+    pub name: String,
+    pub manifest_path: String,
+    pub relative_dir: String,
+    pub member_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -258,6 +272,9 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         | Command::VersionsRemove(_)
         | Command::VersionsCompare(_) => crate::versions::execute(global, command),
         Command::MetadataImport(_) => crate::metadata_import::execute(global, command),
+        Command::ProjectsList | Command::ProjectShow(_) => {
+            crate::projects::execute(global, command)
+        }
         Command::Thumbnail(args) => preview_thumbnail(global, args),
         Command::ContactSheet(args) => preview_contact_sheet(global, args),
         Command::Recover(args) => recover(global, args),
@@ -414,6 +431,7 @@ pub(crate) fn build_dtos(
         .filter_map(|identity| identity.asset_id.clone())
         .collect();
     let versions = db.asset_versions_for(&asset_ids)?;
+    let projects = db.project_refs_for_files(&ids)?;
     let library_id = library_id(db);
     let mut dtos = Vec::with_capacity(files.len());
     for file in files {
@@ -450,6 +468,15 @@ pub(crate) fn build_dtos(
                 label: version.label.clone(),
                 is_final: version.is_final,
             });
+        let project = projects.get(&id).map(|reference| ProjectDto {
+            project_id: reference.project_id.clone(),
+            asset_id: reference.asset_id.clone(),
+            kind: reference.kind.clone(),
+            name: reference.name.clone(),
+            manifest_path: reference.manifest_path.clone(),
+            relative_dir: reference.relative_dir.clone(),
+            member_count: reference.member_count,
+        });
         dtos.push(FileDto {
             asset_id: identity.asset_id,
             library_id: library_id.clone(),
@@ -460,6 +487,7 @@ pub(crate) fn build_dtos(
             storage_backend,
             remote_size_bytes: identity.remote_size_bytes,
             version,
+            project,
             file,
         });
     }

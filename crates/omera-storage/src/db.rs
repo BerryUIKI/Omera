@@ -303,7 +303,7 @@ fn normalized_relative_path(file_path: &str, root_path: &str) -> Option<String> 
     }
 }
 
-fn utc_now_iso8601() -> String {
+pub(crate) fn utc_now_iso8601() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)

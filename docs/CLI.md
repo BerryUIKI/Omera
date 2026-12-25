@@ -1,4 +1,4 @@
-# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M5 local inference, M6 multi-library, Git LFS and cross-device manifests, M7 asset relations, versions, compare and external metadata import)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M5 local inference, M6 multi-library, Git LFS and cross-device manifests, M7 asset relations, versions, compare and external metadata import, M8+ project assets)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
@@ -18,7 +18,8 @@ with explicit fetch, cross-device asset manifests and per-device root path
 remapping. M7 adds explicit asset relations (original, transparent, pixel, PSD,
 final, derived/edit/version), a merged `related` view, version history with
 final markers, a shared `compare` command and external generation record
-import from JSON. This implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
+import from JSON. M8+ adds multi-file project assets (Live2D and generic
+project directories). This implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
 ([#501](https://github.com/BerryUIKI/Omera/issues/501)).
 
 ## Build and run
@@ -117,6 +118,8 @@ pending migrations under the exclusive schema/recovery lock.
 | `versions remove <ID>` | Remove an asset from its version group (never deletes files). |
 | `versions compare <ID> \| <ID...> [--include-raw]` | Compare a version with its group's final/other member, or compare explicit ids with shared comparison semantics. |
 | `metadata import <FILE\|-> [--overwrite] [--dry-run]` | Import external generation records from JSON, matched by `file_id`, `asset_id` or `content_sha256`; skips existing embedded metadata unless `--overwrite`. |
+| `projects [list]` | List multi-file project assets (Live2D `.model3.json`/`.model.json`, generic `.omera-project.json`) with member and linked-media counts. |
+| `projects show <PROJECT-ID\|ASSET-ID\|MANIFEST-PATH>` | Show one project asset with its member files, roles, linked media rows and on-disk state. |
 | `thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]` | Render one bounded thumbnail (default/max edge 512 px) and write it to an explicit path. |
 | `contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]` | Render up to 25 numbered thumbnails into one bounded grid (default 4 columns, max edge 2048 px) and return the index → file mapping. |
 | `mcp [--allow <LIST>]` | Run the local stdio MCP server (read-only by default; see below). |
@@ -627,6 +630,41 @@ cat records.json | omera-cli metadata import -
   `invalid`, `changed` and per-item `items` with `status`, `file_id` and the
   imported `fields`.
 
+## Multi-file project assets (M8+)
+
+```bash
+omera-cli projects
+omera-cli projects show <project-id|asset-id|manifest-path>
+```
+
+- Scan recognizes project directories by their manifest: Live2D
+  `.model3.json` / `.model.json` (`kind: "live2d"`) and generic
+  `.omera-project.json` (`kind: "generic"`). Each directory is indexed as one
+  project asset with a stable `project_id` and `asset_id`, keyed by
+  `(root_id, relative_dir)` so rescans keep identity.
+- Every file under the project directory becomes a member with a role:
+  `manifest`, `model` (`.moc3`/`.moc`), `physics` (`physics3.json`),
+  `motion` (`.motion3.json`), `expression` (`.exp3.json`), `pose`
+  (`.pose3.json`), `display_info` (`.cdi3.json`), `userdata`
+  (`.userdata3.json`), `texture` (textures or `textures/` images), `image`,
+  `audio`, or `other`. Hidden directories are skipped.
+- Media members that are also indexed file rows (textures, covers) link to
+  their `file_id`; a member move keeps that link and updates the member path on
+  rescan, so the project stays intact. Removing a member file removes it from
+  the project on rescan; removing the manifest prunes the project. Scan job
+  results report the synced `projects` count.
+- File DTOs (`search`, `show`, `resolve`, `get_file`) include a `project`
+  object (`project_id`, `asset_id`, `kind`, `name`, `manifest_path`,
+  `relative_dir`, `member_count`) for linked media members.
+- `projects list` returns `projects` and `total`; `projects show` returns the
+  project identity plus `members` (relative path, path, role, size, linked
+  `file_id`, `linked`, `exists_on_disk`, `media_file` summary) and `roles`
+  counts. Unknown selectors return `project_not_found` (exit 3).
+- `export-manifest` JSON and results include `projects` with members for
+  selected member assets; portable `libraries export-manifest` manifests
+  include `projects` (with member `asset_id` links where available) and
+  `project_count`.
+
 ## MCP server (M2)
 
 ```bash
@@ -665,7 +703,7 @@ no blanket write switch; capabilities are independent:
 
 | Permission | Capabilities in the RFC |
 | --- | --- |
-| `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files, `list_relations`, `list_versions`, `compare_versions`, `get_asset_availability`. |
+| `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files, `list_relations`, `list_versions`, `compare_versions`, `list_projects`, `get_project`, `get_asset_availability`. |
 | `preview` | Thumbnails and contact sheets (image content); image-returning compare (M2, #506). |
 | `organize` | Tags, albums, ratings, favorites, NSFW flags (M3), asset relations (`add_relation`, `remove_relation`; M7), versions (`add_version`, `mark_final_version`, `unmark_final_version`, `remove_version`; M7+), external metadata (`import_metadata`; M7). |
 | `ingest` | Add folder, scan, copy import, `fetch_assets` (Git LFS fetch); move-import also needs `move` (M4/M6). |
@@ -912,6 +950,13 @@ their milestones with the same permission checks.
   command (`imported`, `skipped_existing`, `unmatched`, `ambiguous`,
   `invalid`, `items`). Over-limit batches return `payload_too_large`.
 
+### M8+ project tools
+
+- `list_projects` — permission `read`, read-only. Lists project assets with
+  member and linked-media counts.
+- `get_project` — permission `read`, read-only. Accepts `project_id` (project
+  id, project asset id or manifest path) and returns the project with members.
+
 ## JSON output contract
 
 With `--json` every command returns one versioned envelope on stdout:
@@ -929,7 +974,8 @@ Errors:
 Exit codes: `0` success, `1` domain error (`preview_failed`,
 `invalid_rating`, `invalid_metadata_import`, `self_relation`, `self_version`),
 `2` usage error / payload too large, `3` not found
-(`file_not_found`, `tag_not_found`, `album_not_found`, `source_missing`),
+(`file_not_found`, `tag_not_found`, `album_not_found`, `source_missing`,
+`project_not_found`, `relation_not_found`, `version_not_found`),
 `4` conflict (`already_exists`, `library_exists`, `manifest_library_mismatch`,
 `relation_exists`, `version_exists`, `path_conflict`, `operation_in_progress`, plan conflicts
 `plan_stale` / `plan_mismatch` / `plan_expired` / `plan_used`,

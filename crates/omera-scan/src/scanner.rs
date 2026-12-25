@@ -149,6 +149,8 @@ pub struct ScanStats {
     pub duration_ms: u64,
     /// Walk errors encountered (directory read failures, permission errors).
     pub walk_errors: u64,
+    /// Multi-file project assets (Live2D and generic manifests) synced.
+    pub projects: u64,
 }
 
 /// A media file discovered by the walk, before container detection.
@@ -252,6 +254,7 @@ impl Scanner {
             failed: 0,
             duration_ms: 0,
             walk_errors: 0,
+            projects: 0,
         };
         let mut progress = ProgressReporter::new(folder_id, on_progress);
         progress.report(0, 0, None, true, true);
@@ -411,6 +414,11 @@ impl Scanner {
             }
         }
 
+        // Multi-file project assets (Live2D / generic manifests) are synced
+        // after media upserts so media members link to their file rows.
+        let detected_projects = crate::projects::detect_projects(root);
+        stats.projects = crate::projects::sync_projects(&db, folder_id, root, &detected_projects)?;
+
         // Only mark unobserved paths missing if the walk completed without errors.
         // If we encountered directory read failures or permission errors during
         // traversal, we cannot be certain that unobserved paths truly disappeared
@@ -467,6 +475,11 @@ impl Scanner {
             }
         }
 
+        let project_paths: Vec<PathBuf> = changed_paths
+            .iter()
+            .filter(|path| path.starts_with(root))
+            .cloned()
+            .collect();
         let found = candidates.len() as u64;
         let mut stats = ScanStats {
             folder_id,
@@ -478,6 +491,7 @@ impl Scanner {
             failed: 0,
             duration_ms: 0,
             walk_errors: 0,
+            projects: 0,
         };
         let mut progress = ProgressReporter::new(folder_id, on_progress);
         let db = Database::connect(&self.db_path)?;
@@ -587,6 +601,10 @@ impl Scanner {
 
             progress.report(index as u64 + 1, found, Some(path_str), false, false);
         }
+
+        // Reconcile multi-file project assets touched by the changed paths.
+        stats.projects =
+            crate::projects::sync_projects_for_paths(&db, folder_id, root, &project_paths)?;
 
         stats.duration_ms = started.elapsed().as_millis() as u64;
         progress.report(found, found, None, false, true);

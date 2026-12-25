@@ -12,6 +12,7 @@ pub mod file_operations;
 pub mod html_showcase;
 pub mod ingest;
 pub mod pipeline;
+pub mod projects;
 pub mod scanner;
 pub mod thumbnail;
 pub mod transfer;
