@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use omera_domain::{
     ExportFormat, ExportSidecar, FileSortField, MetadataPrivacyMode, PageCursor, RelationKind,
-    SortDirection, TransformFormat, TransformMetadataPolicy, TransformSpec,
+    SortDirection, TaxonomyDimension, TransformFormat, TransformMetadataPolicy, TransformSpec,
 };
 
 use crate::error::CliError;
@@ -71,6 +71,10 @@ pub enum Command {
     MetadataImport(MetadataImportArgs),
     ProjectsList,
     ProjectShow(ProjectShowArgs),
+    TaxonomyList(TaxonomyListArgs),
+    TaxonomyValues(TaxonomyValuesArgs),
+    TaxonomySet(TaxonomySetArgs),
+    TaxonomyClear(TaxonomyClearArgs),
     Thumbnail(ThumbnailArgs),
     ContactSheet(ContactSheetArgs),
     Mcp(McpArgs),
@@ -422,6 +426,32 @@ pub struct CompareArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaxonomyListArgs {
+    pub file_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaxonomyValuesArgs {
+    pub dimension: Option<TaxonomyDimension>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaxonomySetArgs {
+    pub ids: Vec<i64>,
+    pub character: Option<String>,
+    pub costume: Option<String>,
+    pub expression: Option<String>,
+    pub action: Option<String>,
+    pub style: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaxonomyClearArgs {
+    pub ids: Vec<i64>,
+    pub dimension: Option<TaxonomyDimension>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectShowArgs {
     pub selector: String,
 }
@@ -661,6 +691,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
         "versions" => parse_versions(command_args)?,
         "metadata" => parse_metadata(command_args)?,
         "projects" => parse_projects(command_args)?,
+        "taxonomy" => parse_taxonomy(command_args)?,
         "mcp" => Command::Mcp(parse_mcp(command_args)?),
         "thumbnail" => Command::Thumbnail(parse_thumbnail(command_args)?),
         "contact-sheet" => Command::ContactSheet(parse_contact_sheet(command_args)?),
@@ -1658,6 +1689,163 @@ fn parse_compare(args: &[String]) -> Result<CompareArgs, CliError> {
         ));
     }
     Ok(CompareArgs { ids, include_raw })
+}
+
+fn parse_taxonomy_dimension(value: &str) -> Result<TaxonomyDimension, CliError> {
+    TaxonomyDimension::parse(value).ok_or_else(|| {
+        CliError::usage(format!(
+            "unknown taxonomy dimension '{value}'; valid dimensions: {}",
+            TaxonomyDimension::list()
+        ))
+    })
+}
+
+fn parse_taxonomy(args: &[String]) -> Result<Command, CliError> {
+    let Some((sub, rest)) = args.split_first() else {
+        return Err(CliError::usage(
+            "usage: omera-cli taxonomy <list|values|set|clear> ...",
+        ));
+    };
+    match sub.as_str() {
+        "list" => match rest {
+            [id] if !id.starts_with("--") => Ok(Command::TaxonomyList(TaxonomyListArgs {
+                file_id: parse_id(id, "taxonomy list")?,
+            })),
+            _ => Err(CliError::usage("usage: omera-cli taxonomy list <ID>")),
+        },
+        "values" => {
+            let mut dimension = None;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                if arg == "--dimension" {
+                    dimension = Some(parse_taxonomy_dimension(take_value(
+                        rest,
+                        &mut index,
+                        "--dimension",
+                    )?)?);
+                } else if let Some(value) = arg.strip_prefix("--dimension=") {
+                    dimension = Some(parse_taxonomy_dimension(value)?);
+                } else {
+                    return Err(CliError::usage(format!(
+                        "unknown argument '{arg}' for taxonomy values"
+                    )));
+                }
+                index += 1;
+            }
+            Ok(Command::TaxonomyValues(TaxonomyValuesArgs { dimension }))
+        }
+        "set" => {
+            let mut ids = Vec::new();
+            let mut character = None;
+            let mut costume = None;
+            let mut expression = None;
+            let mut action = None;
+            let mut style = None;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                let mut set_flag = |target: &mut Option<String>, flag: &str| -> Result<(), CliError> {
+                    *target = Some(take_value(rest, &mut index, flag)?.to_string());
+                    Ok(())
+                };
+                if arg == "--character" {
+                    set_flag(&mut character, "--character")?;
+                } else if let Some(value) = arg.strip_prefix("--character=") {
+                    character = Some(value.to_string());
+                } else if arg == "--costume" {
+                    set_flag(&mut costume, "--costume")?;
+                } else if let Some(value) = arg.strip_prefix("--costume=") {
+                    costume = Some(value.to_string());
+                } else if arg == "--expression" {
+                    set_flag(&mut expression, "--expression")?;
+                } else if let Some(value) = arg.strip_prefix("--expression=") {
+                    expression = Some(value.to_string());
+                } else if arg == "--action" {
+                    set_flag(&mut action, "--action")?;
+                } else if let Some(value) = arg.strip_prefix("--action=") {
+                    action = Some(value.to_string());
+                } else if arg == "--style" {
+                    set_flag(&mut style, "--style")?;
+                } else if let Some(value) = arg.strip_prefix("--style=") {
+                    style = Some(value.to_string());
+                } else if arg.starts_with("--") {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{arg}' for taxonomy set"
+                    )));
+                } else {
+                    ids.push(parse_id(arg, "taxonomy set")?);
+                    if ids.len() > MAX_ITEMS_PER_CALL {
+                        return Err(CliError::payload_too_large(format!(
+                            "at most {MAX_ITEMS_PER_CALL} items are accepted per call"
+                        )));
+                    }
+                }
+                index += 1;
+            }
+            if ids.is_empty() {
+                return Err(CliError::usage(
+                    "taxonomy set requires at least one file id",
+                ));
+            }
+            if character.is_none()
+                && costume.is_none()
+                && expression.is_none()
+                && action.is_none()
+                && style.is_none()
+            {
+                return Err(CliError::usage(
+                    "taxonomy set requires at least one of --character, --costume, --expression, --action or --style",
+                ));
+            }
+            Ok(Command::TaxonomySet(TaxonomySetArgs {
+                ids,
+                character,
+                costume,
+                expression,
+                action,
+                style,
+            }))
+        }
+        "clear" => {
+            let mut ids = Vec::new();
+            let mut dimension = None;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                if arg == "--dimension" {
+                    dimension = Some(parse_taxonomy_dimension(take_value(
+                        rest,
+                        &mut index,
+                        "--dimension",
+                    )?)?);
+                } else if let Some(value) = arg.strip_prefix("--dimension=") {
+                    dimension = Some(parse_taxonomy_dimension(value)?);
+                } else if arg.starts_with("--") {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{arg}' for taxonomy clear"
+                    )));
+                } else {
+                    ids.push(parse_id(arg, "taxonomy clear")?);
+                    if ids.len() > MAX_ITEMS_PER_CALL {
+                        return Err(CliError::payload_too_large(format!(
+                            "at most {MAX_ITEMS_PER_CALL} items are accepted per call"
+                        )));
+                    }
+                }
+                index += 1;
+            }
+            if ids.is_empty() {
+                return Err(CliError::usage(
+                    "taxonomy clear requires at least one file id",
+                ));
+            }
+            Ok(Command::TaxonomyClear(TaxonomyClearArgs { ids, dimension }))
+        }
+        other => Err(CliError::usage(format!(
+            "unknown taxonomy subcommand '{other}'; usage: omera-cli taxonomy <list <ID> | values [--dimension <dim>] | set <ID...> [--character <v>] [--costume <v>] [--expression <v>] [--action <v>] [--style <v>] | clear <ID...> [--dimension <dim>]>"
+        ))),
+    }
 }
 
 fn parse_projects(args: &[String]) -> Result<Command, CliError> {
@@ -3366,6 +3554,14 @@ COMMANDS:
     projects [list]         List multi-file project assets (Live2D, generic)
     projects show <PROJECT-ID|ASSET-ID|MANIFEST-PATH>
                             Show a project asset and its member files
+    taxonomy list <ID>      Show an asset's character/costume/expression/action/style
+    taxonomy values [--dimension <dim>]
+                            List distinct taxonomy values with counts
+    taxonomy set <ID...> [--character <v>] [--costume <v>] [--expression <v>]
+                [--action <v>] [--style <v>]
+                            Set taxonomy attributes (blank clears a dimension)
+    taxonomy clear <ID...> [--dimension <dim>]
+                            Clear all taxonomy attributes or one dimension
     thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]
                             Render a bounded thumbnail (default/max edge 512 px)
     contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]
@@ -3376,6 +3572,7 @@ COMMANDS:
 
 SEARCH OPTIONS:
     --folder <ID>  --album <ID>  --tag <ID|NAME>  --favorite
+    character:<v>  costume:<v>  expression:<v>  action:<v>  style:<v>
     --nsfw  --sfw  --include-nsfw  --stack <ID>
     --limit <N> (default 50, max 200)  --offset <N>
     --cursor <JSON>  --sort <FIELD>  --direction <asc|desc>

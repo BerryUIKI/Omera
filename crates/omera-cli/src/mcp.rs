@@ -22,7 +22,8 @@ use crate::args::{
     EmbeddingsIndexArgs, EmbeddingsStatusArgs, ExportArgs, ExportManifestArgs, FlagArgs,
     GlobalOptions, ImportArgs, JobsListArgs, JobsStatusArgs, McpArgs, ModelsDownloadArgs, MoveArgs,
     ProjectShowArgs, RateArgs, RelatedArgs, RelationAddArgs, RelationRemoveArgs, ResolveArgs,
-    SearchArgs, ShowArgs, SimilarArgs, StatsArgs, TagFilesArgs, TransformArgs, TrashArgs,
+    SearchArgs, ShowArgs, SimilarArgs, StatsArgs, TagFilesArgs, TaxonomyClearArgs,
+    TaxonomyListArgs, TaxonomySetArgs, TaxonomyValuesArgs, TransformArgs, TrashArgs,
     VersionAddArgs, VersionTargetArgs, VersionsListArgs, DEFAULT_EXPORT_TEMPLATE, DEFAULT_LIMIT,
     MAX_ITEMS_PER_CALL, MAX_LIMIT, MAX_MANIFEST_IDS,
 };
@@ -1142,6 +1143,51 @@ fn schema_list_relations() -> Value {
         integer_property("Optional file id to list relations touching its asset."),
     );
     object_schema(properties, &[])
+}
+
+fn schema_get_taxonomy() -> Value {
+    let mut properties = Map::new();
+    properties.insert("file_id".into(), integer_property("File id."));
+    object_schema(properties, &["file_id"])
+}
+
+fn schema_list_taxonomy_values() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "dimension".into(),
+        string_property("Optional dimension: character, costume, expression, action or style."),
+    );
+    object_schema(properties, &[])
+}
+
+fn schema_set_taxonomy() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids to classify (1 to 10000 per call)."),
+    );
+    properties.insert(
+        "character".into(),
+        string_property("Character value; empty string clears the dimension."),
+    );
+    properties.insert("costume".into(), string_property("Costume value."));
+    properties.insert("expression".into(), string_property("Expression value."));
+    properties.insert("action".into(), string_property("Action value."));
+    properties.insert("style".into(), string_property("Art style value."));
+    object_schema(properties, &["file_ids"])
+}
+
+fn schema_clear_taxonomy() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_ids".into(),
+        id_array_property("File ids whose taxonomy attributes to clear."),
+    );
+    properties.insert(
+        "dimension".into(),
+        string_property("Optional dimension to clear; omit to clear all dimensions."),
+    );
+    object_schema(properties, &["file_ids"])
 }
 
 fn schema_list_projects() -> Value {
@@ -2783,6 +2829,97 @@ fn tool_list_relations(state: &ServerState, args: &ToolArgs) -> Result<Value, To
     .map_err(Into::into)
 }
 
+fn tool_get_taxonomy(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_id"])?;
+    let file_id = args.required_i64("file_id")?;
+    commands::execute(
+        &state.global,
+        &Command::TaxonomyList(TaxonomyListArgs { file_id }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_list_taxonomy_values(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["dimension"])?;
+    let dimension = match args.optional_string("dimension")? {
+        Some(value) => Some(
+            omera_domain::TaxonomyDimension::parse(&value).ok_or_else(|| {
+                ToolError::InvalidParams(format!(
+                    "'dimension' must be one of: {}",
+                    omera_domain::TaxonomyDimension::list()
+                ))
+            })?,
+        ),
+        None => None,
+    };
+    commands::execute(
+        &state.global,
+        &Command::TaxonomyValues(TaxonomyValuesArgs { dimension }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_set_taxonomy(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[
+        "file_ids",
+        "character",
+        "costume",
+        "expression",
+        "action",
+        "style",
+    ])?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let character = args.optional_string("character")?;
+    let costume = args.optional_string("costume")?;
+    let expression = args.optional_string("expression")?;
+    let action = args.optional_string("action")?;
+    let style = args.optional_string("style")?;
+    if character.is_none()
+        && costume.is_none()
+        && expression.is_none()
+        && action.is_none()
+        && style.is_none()
+    {
+        return Err(ToolError::InvalidParams(
+            "provide at least one of 'character', 'costume', 'expression', 'action' or 'style'"
+                .into(),
+        ));
+    }
+    commands::execute(
+        &state.global,
+        &Command::TaxonomySet(TaxonomySetArgs {
+            ids,
+            character,
+            costume,
+            expression,
+            action,
+            style,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_clear_taxonomy(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_ids", "dimension"])?;
+    let ids = args.required_batch_ids("file_ids")?;
+    let dimension = match args.optional_string("dimension")? {
+        Some(value) => Some(
+            omera_domain::TaxonomyDimension::parse(&value).ok_or_else(|| {
+                ToolError::InvalidParams(format!(
+                    "'dimension' must be one of: {}",
+                    omera_domain::TaxonomyDimension::list()
+                ))
+            })?,
+        ),
+        None => None,
+    };
+    commands::execute(
+        &state.global,
+        &Command::TaxonomyClear(TaxonomyClearArgs { ids, dimension }),
+    )
+    .map_err(Into::into)
+}
+
 fn tool_list_projects(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
     args.check_allowed(&[])?;
     commands::execute(&state.global, &Command::ProjectsList).map_err(Into::into)
@@ -3656,6 +3793,46 @@ static TOOLS: &[ToolSpec] = &[
         destructive: false,
         input_schema: schema_list_relations,
         handler: ToolHandler::Json(tool_list_relations),
+    },
+    ToolSpec {
+        name: "get_taxonomy",
+        description: "Show an asset's structured IP character taxonomy attributes (character, costume, expression, action, style).",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_get_taxonomy,
+        handler: ToolHandler::Json(tool_get_taxonomy),
+    },
+    ToolSpec {
+        name: "list_taxonomy_values",
+        description: "List distinct taxonomy values with file counts, optionally filtered to one dimension.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_list_taxonomy_values,
+        handler: ToolHandler::Json(tool_list_taxonomy_values),
+    },
+    ToolSpec {
+        name: "set_taxonomy",
+        description: "Set structured taxonomy attributes (character, costume, expression, action, style) on up to 10000 files; empty string clears a dimension.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_set_taxonomy,
+        handler: ToolHandler::Json(tool_set_taxonomy),
+    },
+    ToolSpec {
+        name: "clear_taxonomy",
+        description: "Clear all taxonomy attributes or one dimension on up to 10000 files.",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_clear_taxonomy,
+        handler: ToolHandler::Json(tool_clear_taxonomy),
     },
     ToolSpec {
         name: "list_projects",

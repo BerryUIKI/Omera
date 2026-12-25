@@ -112,3 +112,20 @@ test("countActiveFilters counts a motion band once", () => {
   assert.equal(countActiveFilters({ min_motion: 0 }), 1, "zero is an active filter");
   assert.equal(countActiveFilters({}), 0);
 });
+
+test("serializes and parses character taxonomy tokens", () => {
+  assert.equal(criteriaToQuery({ character: "Miku" }), "character:Miku");
+  assert.equal(
+    criteriaToQuery({ costume: "school uniform", expression: "smile" }),
+    'costume:"school uniform" expression:smile',
+  );
+  const parsed = parseSearchQuery(
+    'character:Miku costume:"school uniform" expression:smile action:running art_style:anime',
+  );
+  assert.equal(parsed.character, "Miku");
+  assert.equal(parsed.costume, "school uniform");
+  assert.equal(parsed.expression, "smile");
+  assert.equal(parsed.action, "running");
+  assert.equal(parsed.style, "anime");
+  assert.equal(countActiveFilters(parsed), 5);
+});

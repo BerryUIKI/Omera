@@ -2385,6 +2385,23 @@ impl Database {
             params.push(rusqlite::types::Value::Integer(tid));
         }
 
+        // IP character taxonomy filters: exact case-insensitive dimension matches
+        // against the asset-keyed `file_taxonomy` row.
+        for (dimension, value) in [
+            ("character", criteria.character.as_deref()),
+            ("costume", criteria.costume.as_deref()),
+            ("expression", criteria.expression.as_deref()),
+            ("action", criteria.action.as_deref()),
+            ("style", criteria.style.as_deref()),
+        ] {
+            if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+                conditions.push(format!(
+                    "asset_id IN (SELECT asset_id FROM file_taxonomy WHERE {dimension} = ? COLLATE NOCASE)"
+                ));
+                params.push(rusqlite::types::Value::Text(value.to_string()));
+            }
+        }
+
         if let Some(media_type) = &criteria.media_type {
             match media_type.to_lowercase().as_str() {
                 "video" | "videos" => {

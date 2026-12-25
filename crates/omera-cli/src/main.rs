@@ -450,6 +450,37 @@ fn emit_human(command: &Command, data: &Value) {
                 }
             }
         }
+        Command::TaxonomyList(_) => {
+            println!(
+                "character: {}  costume: {}  expression: {}  action: {}  style: {}",
+                data.get("character").and_then(Value::as_str).unwrap_or(""),
+                data.get("costume").and_then(Value::as_str).unwrap_or(""),
+                data.get("expression").and_then(Value::as_str).unwrap_or(""),
+                data.get("action").and_then(Value::as_str).unwrap_or(""),
+                data.get("style").and_then(Value::as_str).unwrap_or("")
+            );
+        }
+        Command::TaxonomyValues(_) => {
+            if let Some(values) = data.get("values").and_then(Value::as_array) {
+                for value in values {
+                    println!(
+                        "{}\t{}\t{}",
+                        value.get("dimension").and_then(Value::as_str).unwrap_or(""),
+                        value.get("value").and_then(Value::as_str).unwrap_or(""),
+                        value.get("count").and_then(Value::as_i64).unwrap_or(0)
+                    );
+                }
+            }
+        }
+        Command::TaxonomySet(_) | Command::TaxonomyClear(_) => {
+            println!(
+                "matched: {}  succeeded: {}  failed: {}  changed: {}",
+                data.get("matched").and_then(Value::as_u64).unwrap_or(0),
+                data.get("succeeded").and_then(Value::as_u64).unwrap_or(0),
+                data.get("failed").and_then(Value::as_u64).unwrap_or(0),
+                data.get("changed").and_then(Value::as_u64).unwrap_or(0)
+            );
+        }
         Command::MetadataImport(_) => {
             println!(
                 "records: {}  matched: {}  imported: {}  skipped: {}  unmatched: {}  ambiguous: {}",

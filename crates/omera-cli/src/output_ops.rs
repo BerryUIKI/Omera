@@ -1575,6 +1575,20 @@ pub fn run_export_manifest(
             })).collect::<Vec<_>>(),
         }));
     }
+    let taxonomy_rows = db.taxonomies_for_manifest(&asset_ids)?;
+    let taxonomy: Vec<Value> = taxonomy_rows
+        .iter()
+        .map(|row| {
+            json!({
+                "asset_id": row.asset_id,
+                "character": row.character,
+                "costume": row.costume,
+                "expression": row.expression,
+                "action": row.action,
+                "style": row.style,
+            })
+        })
+        .collect();
     let bytes = if format == "csv" {
         manifest_csv(&assets).into_bytes()
     } else {
@@ -1587,6 +1601,7 @@ pub fn run_export_manifest(
             "versions": versions,
             "final_asset_ids": final_asset_ids,
             "projects": projects,
+            "taxonomy": taxonomy,
         });
         serde_json::to_vec_pretty(&document)
             .map_err(|error| CliError::domain("serialization_error", error.to_string()))?
@@ -1606,5 +1621,6 @@ pub fn run_export_manifest(
         "versions": versions,
         "final_asset_ids": final_asset_ids,
         "projects": projects,
+        "taxonomy": taxonomy,
     }))
 }

@@ -600,6 +600,32 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE INDEX idx_project_members_file ON project_members(file_id)
         WHERE file_id IS NOT NULL;
     "#,
+    // v30: M8+ IP character taxonomy. Structured attributes alongside tags and
+    // smart albums: each file can carry a character, costume, expression,
+    // action and art style. Attributes are keyed by stable `asset_id` so they
+    // survive rescans, moves and manifest import; `character_taxonomy` keeps a
+    // per-library distinct value list for suggestions.
+    r#"
+    CREATE TABLE file_taxonomy (
+        asset_id   TEXT PRIMARY KEY,
+        character  TEXT,
+        costume    TEXT,
+        expression TEXT,
+        action     TEXT,
+        style      TEXT,
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    ) STRICT;
+
+    CREATE INDEX idx_file_taxonomy_character ON file_taxonomy(character) WHERE character IS NOT NULL;
+    CREATE INDEX idx_file_taxonomy_style ON file_taxonomy(style) WHERE style IS NOT NULL;
+
+    CREATE TABLE character_taxonomy (
+        dimension  TEXT NOT NULL CHECK (dimension IN ('character', 'costume', 'expression', 'action', 'style')),
+        value      TEXT NOT NULL COLLATE NOCASE,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        PRIMARY KEY (dimension, value)
+    ) STRICT;
+    "#,
 ];
 
 /// The schema version the current code migrates databases to.

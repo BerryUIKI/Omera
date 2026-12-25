@@ -38,6 +38,18 @@ pub struct FileDto {
     /// Multi-file project this media file belongs to, when it is a member.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectDto>,
+    /// Structured character taxonomy attributes, when any are set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taxonomy: Option<TaxonomyDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TaxonomyDto {
+    pub character: Option<String>,
+    pub costume: Option<String>,
+    pub expression: Option<String>,
+    pub action: Option<String>,
+    pub style: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -275,6 +287,10 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         Command::ProjectsList | Command::ProjectShow(_) => {
             crate::projects::execute(global, command)
         }
+        Command::TaxonomyList(_)
+        | Command::TaxonomyValues(_)
+        | Command::TaxonomySet(_)
+        | Command::TaxonomyClear(_) => crate::taxonomy::execute(global, command),
         Command::Thumbnail(args) => preview_thumbnail(global, args),
         Command::ContactSheet(args) => preview_contact_sheet(global, args),
         Command::Recover(args) => recover(global, args),
@@ -432,6 +448,7 @@ pub(crate) fn build_dtos(
         .collect();
     let versions = db.asset_versions_for(&asset_ids)?;
     let projects = db.project_refs_for_files(&ids)?;
+    let taxonomies = db.taxonomies_for(&asset_ids)?;
     let library_id = library_id(db);
     let mut dtos = Vec::with_capacity(files.len());
     for file in files {
@@ -468,6 +485,18 @@ pub(crate) fn build_dtos(
                 label: version.label.clone(),
                 is_final: version.is_final,
             });
+        let taxonomy = identity
+            .asset_id
+            .as_deref()
+            .and_then(|asset_id| taxonomies.get(asset_id))
+            .filter(|taxonomy| !taxonomy.is_empty())
+            .map(|taxonomy| TaxonomyDto {
+                character: taxonomy.character.clone(),
+                costume: taxonomy.costume.clone(),
+                expression: taxonomy.expression.clone(),
+                action: taxonomy.action.clone(),
+                style: taxonomy.style.clone(),
+            });
         let project = projects.get(&id).map(|reference| ProjectDto {
             project_id: reference.project_id.clone(),
             asset_id: reference.asset_id.clone(),
@@ -488,6 +517,7 @@ pub(crate) fn build_dtos(
             remote_size_bytes: identity.remote_size_bytes,
             version,
             project,
+            taxonomy,
             file,
         });
     }

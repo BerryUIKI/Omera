@@ -18,4 +18,5 @@ pub mod plans;
 pub mod preview;
 pub mod projects;
 pub mod relations;
+pub mod taxonomy;
 pub mod versions;
