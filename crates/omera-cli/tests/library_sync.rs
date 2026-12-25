@@ -119,6 +119,19 @@ fn run_error(data_dir: &Path, extra: &[&str], args: &[&str]) -> (i32, String) {
     )
 }
 
+/// Canonicalized path comparison that also tolerates Windows 8.3 short names
+/// (RUNNER~1) versus long names (runneradmin) returned by different APIs.
+fn same_canonical(left: &Path, right: &Path) -> bool {
+    let canon = |path: &Path| {
+        fs::canonicalize(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase()
+    };
+    canon(left) == canon(right)
+}
+
 fn create_library(data_dir: &Path) -> PathBuf {
     fs::create_dir_all(data_dir).unwrap();
     let db_path = data_dir.join("omera.db");
@@ -180,9 +193,14 @@ fn libraries_registry_add_list_switch_remove_and_resolution() {
     // A registered library is resolvable by name or stored library id.
     let by_name = run_ok(&data_dir, &["--library", "Studio"], &["info"]);
     assert_eq!(by_name["library_id"], studio_library_id);
-    assert_eq!(
+    assert!(
+        same_canonical(
+            Path::new(by_name["database_path"].as_str().unwrap()),
+            &studio_db
+        ),
+        "{} vs {}",
         by_name["database_path"],
-        studio_db.to_string_lossy().as_ref()
+        studio_db.display()
     );
     let by_id = run_ok(&data_dir, &["--library", &studio_library_id], &["search"]);
     assert_eq!(by_id["total"], 1);
@@ -445,13 +463,16 @@ fn folders_remap_rebinds_root_and_updates_file_paths_and_availability() {
     assert_eq!(file["root_id"], root_id);
     assert_eq!(file["availability"], "local");
     let new_path = PathBuf::from(file["path"].as_str().unwrap());
-    assert!(new_path.starts_with(&root_b));
+    assert!(same_canonical(&new_path, &root_b.join("sub").join("a.png")));
     assert!(new_path.is_file());
 
     let missing = run_ok(&data_dir, &[], &["show", &gone_id.to_string()]);
     let file = &missing["files"][0];
     assert_eq!(file["availability"], "missing");
-    assert!(PathBuf::from(file["path"].as_str().unwrap()).starts_with(&root_b));
+    assert!(same_canonical(
+        Path::new(file["path"].as_str().unwrap()),
+        &root_b.join("gone.png")
+    ));
 
     let (code, error) = run_error(
         &data_dir,
@@ -735,12 +756,12 @@ fn portable_manifest_resolves_assets_across_devices_and_disambiguates_roots() {
     {
         let db = Database::open_read_only(&device_c_db).unwrap();
         let file = db.get_file_by_asset_id(&desired_asset_id).unwrap().unwrap();
-        let expected_path = root_c1_new.join("avatar.png").to_string_lossy().to_string();
+        let expected_path = root_c1_new.join("avatar.png");
         assert!(
-            file.path.eq_ignore_ascii_case(&expected_path),
+            same_canonical(Path::new(&file.path), &expected_path),
             "{} vs {}",
             file.path,
-            expected_path
+            expected_path.display()
         );
         assert!(linked["assets"]
             .as_array()
