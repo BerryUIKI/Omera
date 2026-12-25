@@ -4,13 +4,13 @@
 //! to stderr. The library resolved at startup is pinned for the whole session;
 //! only explicitly permitted tools are listed and callable.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
-use omera_domain::{FileSortField, ImageFile, PageCursor, SortDirection, TransformSpec};
+use omera_domain::{FileSortField, PageCursor, SortDirection, TransformSpec};
 use omera_storage::jobs::{self as storage_jobs, JobRecord};
 use omera_storage::{Database, DatabaseError};
 use serde_json::{json, Map, Value};
@@ -20,9 +20,9 @@ use crate::args::{
     parse_sidecar_mode, parse_transform_format, AddFolderArgs, AlbumCreateArgs, AlbumDeleteArgs,
     AlbumFilesArgs, AlbumRenameArgs, AssetsIdArgs, Command, CullArgs, ExportArgs,
     ExportManifestArgs, FlagArgs, GlobalOptions, ImportArgs, JobsListArgs, JobsStatusArgs, McpArgs,
-    MoveArgs, RateArgs, ResolveArgs, SearchArgs, ShowArgs, StatsArgs, TagFilesArgs, TransformArgs,
-    TrashArgs, DEFAULT_EXPORT_TEMPLATE, DEFAULT_LIMIT, MAX_ITEMS_PER_CALL, MAX_LIMIT,
-    MAX_MANIFEST_IDS,
+    MoveArgs, RateArgs, RelatedArgs, RelationAddArgs, RelationRemoveArgs, ResolveArgs, SearchArgs,
+    ShowArgs, StatsArgs, TagFilesArgs, TransformArgs, TrashArgs, DEFAULT_EXPORT_TEMPLATE,
+    DEFAULT_LIMIT, MAX_ITEMS_PER_CALL, MAX_LIMIT, MAX_MANIFEST_IDS,
 };
 use crate::commands;
 use crate::error::CliError;
@@ -1096,6 +1096,47 @@ fn schema_find_duplicates() -> Value {
             "default": DEFAULT_LIMIT,
             "description": "Maximum number of duplicate groups to return.",
         }),
+    );
+    object_schema(properties, &[])
+}
+
+fn schema_add_relation() -> Value {
+    let mut properties = Map::new();
+    properties.insert("from_file_id".into(), integer_property("Source file id."));
+    properties.insert("to_file_id".into(), integer_property("Target file id."));
+    properties.insert(
+        "kind".into(),
+        string_property(
+            "Relation kind: original, transparent, pixel, psd, final, derived, edit, version.",
+        ),
+    );
+    properties.insert("note".into(), string_property("Optional note."));
+    object_schema(properties, &["from_file_id", "to_file_id", "kind"])
+}
+
+fn schema_remove_relation() -> Value {
+    let mut properties = Map::new();
+    properties.insert("relation_id".into(), integer_property("Relation row id."));
+    properties.insert(
+        "from_file_id".into(),
+        integer_property("Source file id (with to_file_id and kind)."),
+    );
+    properties.insert(
+        "to_file_id".into(),
+        integer_property("Target file id (with from_file_id and kind)."),
+    );
+    properties.insert(
+        "kind".into(),
+        string_property("Relation kind (with from_file_id and to_file_id)."),
+    );
+    object_schema(properties, &[])
+}
+
+fn schema_list_relations() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "file_id".into(),
+        integer_property("Optional file id to list relations touching its asset."),
     );
     object_schema(properties, &[])
 }
@@ -2566,129 +2607,91 @@ fn tool_compare_files(state: &ServerState, args: &ToolArgs) -> Result<Value, Too
     let file_ids = args.required_id_array("file_ids", 2, MAX_COMPARE_FILES)?;
     let include_raw = args.optional_bool("include_raw")?.unwrap_or(false);
     let db = state.open_pinned_db()?;
-
-    let mut files: Vec<ImageFile> = Vec::with_capacity(file_ids.len());
-    for id in &file_ids {
-        let file = db.get_file_by_id(*id)?.ok_or_else(|| {
-            CliError::not_found("file_not_found", format!("no file with id {id}"))
-        })?;
-        files.push(file);
-    }
-
-    let mut dtos = commands::build_dtos(&db, files, true)?;
-    if !include_raw {
-        for dto in &mut dtos {
-            if let Some(metadata) = dto.file.metadata.as_mut() {
-                metadata.raw = None;
-            }
-        }
-    }
-    let json_files: Vec<Value> = dtos
-        .iter()
-        .map(serde_json::to_value)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| {
-            ToolError::Domain(CliError::domain("serialization_error", error.to_string()))
-        })?;
-
-    const TOP_LEVEL_FIELDS: &[&str] = &[
-        "container",
-        "size_bytes",
-        "rating",
-        "is_favorite",
-        "is_nsfw",
-        "content_sha256",
-    ];
-    let mut per_file: Vec<BTreeMap<String, Value>> = Vec::with_capacity(json_files.len());
-    for file in &json_files {
-        let mut fields = BTreeMap::new();
-        for key in TOP_LEVEL_FIELDS {
-            fields.insert(
-                (*key).to_string(),
-                file.get(*key).cloned().unwrap_or(Value::Null),
-            );
-        }
-        if let Some(metadata) = file.get("metadata").and_then(Value::as_object) {
-            for (key, value) in metadata {
-                fields.insert(format!("metadata.{key}"), value.clone());
-            }
-        }
-        per_file.push(fields);
-    }
-
-    let keys: BTreeSet<String> = per_file
-        .iter()
-        .flat_map(|fields| fields.keys().cloned())
-        .collect();
-    let mut differences = Map::new();
-    let mut equal_fields = Vec::new();
-    for key in keys {
-        let values: Vec<Value> = per_file
-            .iter()
-            .map(|fields| fields.get(&key).cloned().unwrap_or(Value::Null))
-            .collect();
-        let equal = values.windows(2).all(|pair| pair[0] == pair[1]);
-        if equal {
-            equal_fields.push(key);
-        } else {
-            differences.insert(key, Value::Array(values));
-        }
-    }
-
-    let all_equal = differences.is_empty();
-    Ok(json!({
-        "files": json_files,
-        "differences": Value::Object(differences),
-        "equal_fields": equal_fields,
-        "all_equal": all_equal,
-    }))
+    crate::relations::compare_files_value(&db, &file_ids, include_raw).map_err(Into::into)
 }
 
 fn tool_get_related_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
     args.check_allowed(&["file_id", "include_nsfw"])?;
     let file_id = args.required_i64("file_id")?;
     let include_nsfw = args.optional_bool("include_nsfw")?.unwrap_or(false);
-    let db = state.open_pinned_db()?;
+    crate::relations::related(
+        &state.global,
+        &RelatedArgs {
+            file_id,
+            include_nsfw,
+        },
+    )
+    .map_err(Into::into)
+}
 
-    let file = db.get_file_by_id(file_id)?.ok_or_else(|| {
-        CliError::not_found("file_not_found", format!("no file with id {file_id}"))
+fn tool_add_relation(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["from_file_id", "to_file_id", "kind", "note"])?;
+    let from_id = args.required_i64("from_file_id")?;
+    let to_id = args.required_i64("to_file_id")?;
+    let kind_text = args.required_string("kind")?;
+    let kind = omera_domain::RelationKind::parse(&kind_text).ok_or_else(|| {
+        ToolError::InvalidParams(format!(
+            "'kind' must be one of: {}",
+            omera_domain::RelationKind::list()
+        ))
     })?;
-    let Some(stack_id) = file.stack_id.clone() else {
-        return Ok(json!({
-            "file_id": file_id,
-            "stack_id": Value::Null,
-            "stack_order": file.stack_order,
-            "members": [],
-            "total": 0,
-            "nsfw_excluded": 0,
-            "truncated": false,
-        }));
+    let note = args.optional_string("note")?;
+    commands::execute(
+        &state.global,
+        &Command::RelationsAdd(RelationAddArgs {
+            from_id,
+            to_id,
+            kind,
+            note,
+        }),
+    )
+    .map_err(Into::into)
+}
+
+fn tool_remove_relation(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["relation_id", "from_file_id", "to_file_id", "kind"])?;
+    let relation_id = args.optional_i64("relation_id")?;
+    let from_id = args.optional_i64("from_file_id")?;
+    let to_id = args.optional_i64("to_file_id")?;
+    let kind = match args.optional_string("kind")? {
+        Some(value) => Some(omera_domain::RelationKind::parse(&value).ok_or_else(|| {
+            ToolError::InvalidParams(format!(
+                "'kind' must be one of: {}",
+                omera_domain::RelationKind::list()
+            ))
+        })?),
+        None => None,
     };
-
-    let all_members = db.get_stack_members(&stack_id)?;
-    let mut visible = Vec::new();
-    let mut nsfw_excluded = 0usize;
-    for member in all_members {
-        if member.is_nsfw && !include_nsfw {
-            nsfw_excluded += 1;
-        } else {
-            visible.push(member);
-        }
+    if relation_id.is_some() && (from_id.is_some() || to_id.is_some() || kind.is_some()) {
+        return Err(ToolError::InvalidParams(
+            "'relation_id' cannot be combined with 'from_file_id', 'to_file_id' or 'kind'".into(),
+        ));
     }
-    let total = visible.len();
-    let truncated = total > MAX_LIMIT;
-    visible.truncate(MAX_LIMIT);
-    let members = commands::build_dtos(&db, visible, false)?;
+    if relation_id.is_none() && (from_id.is_none() || to_id.is_none() || kind.is_none()) {
+        return Err(ToolError::InvalidParams(
+            "provide 'relation_id' or all of 'from_file_id', 'to_file_id' and 'kind'".into(),
+        ));
+    }
+    commands::execute(
+        &state.global,
+        &Command::RelationsRemove(RelationRemoveArgs {
+            relation_id,
+            from_id,
+            to_id,
+            kind,
+        }),
+    )
+    .map_err(Into::into)
+}
 
-    Ok(json!({
-        "file_id": file_id,
-        "stack_id": stack_id,
-        "stack_order": file.stack_order,
-        "members": members,
-        "total": total,
-        "nsfw_excluded": nsfw_excluded,
-        "truncated": truncated,
-    }))
+fn tool_list_relations(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["file_id"])?;
+    let file_id = args.optional_i64("file_id")?;
+    commands::execute(
+        &state.global,
+        &Command::RelationsList(crate::args::RelationsListArgs { file_id }),
+    )
+    .map_err(Into::into)
 }
 
 fn preview_edge_arg(
@@ -3008,7 +3011,7 @@ static TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "compare_files",
-        description: "Compare metadata, generation parameters and file attributes across 2 to 10 files.",
+        description: "Compare metadata, generation parameters and file attributes across 2 to 10 files (including related versions).",
         base_permissions: &[Permission::Read],
         conditional_permissions: None,
         read_only: true,
@@ -3018,13 +3021,43 @@ static TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "get_related_files",
-        description: "List files related to a file; currently returns the members of its stack in stack order.",
+        description: "List stack members and explicit asset relations (original, transparent, pixel, psd, final, derived, edit, version) for a file. NSFW related files are excluded unless include_nsfw=true.",
         base_permissions: &[Permission::Read],
         conditional_permissions: None,
         read_only: true,
         destructive: false,
         input_schema: schema_get_related_files,
         handler: ToolHandler::Json(tool_get_related_files),
+    },
+    ToolSpec {
+        name: "add_relation",
+        description: "Create an explicit relation between two assets keyed by stable asset_id (survives rescans and moves).",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: false,
+        input_schema: schema_add_relation,
+        handler: ToolHandler::Json(tool_add_relation),
+    },
+    ToolSpec {
+        name: "remove_relation",
+        description: "Remove an explicit asset relation by relation id or by (from_file_id, to_file_id, kind).",
+        base_permissions: &[Permission::Organize],
+        conditional_permissions: None,
+        read_only: false,
+        destructive: true,
+        input_schema: schema_remove_relation,
+        handler: ToolHandler::Json(tool_remove_relation),
+    },
+    ToolSpec {
+        name: "list_relations",
+        description: "List explicit asset relations, optionally restricted to relations touching one file's asset.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_list_relations,
+        handler: ToolHandler::Json(tool_list_relations),
     },
     ToolSpec {
         name: "get_thumbnail",
@@ -3301,6 +3334,7 @@ static TOOLS: &[ToolSpec] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     fn state(read_only: bool) -> ServerState {
         let global = GlobalOptions::default();

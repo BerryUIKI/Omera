@@ -1,4 +1,4 @@
-# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M6 multi-library, Git LFS and cross-device manifests)
+# Omera CLI and MCP (M1 read-only, M2 MCP and previews, M3 metadata writes, M4 file operations, jobs, transform/export, M6 multi-library, Git LFS and cross-device manifests, M7 asset relations and compare)
 
 `omera-cli` is a local command-line and stdio MCP front-end for an Omera
 library. It opens `omera.db` directly through `omera-storage`; the desktop app
@@ -11,8 +11,10 @@ folder registration/scan, managed import, move, trash, stack-draft cull,
 persisted background jobs, dry-run execution plans, batch transform/export
 (resumable jobs), export size estimates and asset manifests. M6 adds the
 multi-library registry, Git LFS pointer awareness with explicit fetch,
-cross-device asset manifests and per-device root path remapping. This
-implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
+cross-device asset manifests and per-device root path remapping. M7 adds
+explicit asset relations (original, transparent, pixel, PSD, final,
+derived/edit/version), a merged `related` view and a shared `compare` command.
+This implements the [CLI/MCP RFC](CLI_MCP_RFC.md)
 ([#501](https://github.com/BerryUIKI/Omera/issues/501)). Inference follows in
 M5 ([#511](https://github.com/BerryUIKI/Omera/issues/511)).
 
@@ -101,6 +103,11 @@ pending migrations under the exclusive schema/recovery lock.
 | `assets availability <ID...>` | Live availability (`local`, `missing`, `remote_only`), storage backend and Git LFS pointer state. |
 | `assets fetch <ID...>` | Explicitly materialize Git LFS pointer assets after verifying the pointer's SHA-256 object id and size. |
 | `folders remap <ROOT_ID> <NEW_PATH>` | Rebind a registered root to a new local directory and rewrite its indexed file paths under the same relative paths. |
+| `related <ID> [--include-nsfw]` | Stack members plus explicit asset relations touching the file's asset (outgoing/incoming, kind, note, other file id). |
+| `relations add <FROM-ID> <TO-ID> --kind <kind> [--note <text>]` | Create an explicit relation between two assets (`original`, `transparent`, `pixel`, `psd`, `final`, `derived`, `edit`, `version`). |
+| `relations remove <RELATION-ID>` / `relations remove <FROM-ID> <TO-ID> --kind <kind>` | Remove an explicit relation (never deletes files). |
+| `relations list [--file <ID>]` | List all explicit relations or those touching one file's asset. |
+| `compare <ID...> [--include-raw]` | Metadata/parameter diff across 2–10 files (including related versions): `differences`, `equal_fields`, `all_equal`. |
 | `thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]` | Render one bounded thumbnail (default/max edge 512 px) and write it to an explicit path. |
 | `contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]` | Render up to 25 numbered thumbnails into one bounded grid (default 4 columns, max edge 2048 px) and return the index → file mapping. |
 | `mcp [--allow <LIST>]` | Run the local stdio MCP server (read-only by default; see below). |
@@ -420,6 +427,46 @@ omera-cli libraries import-manifest library-manifest.json \
   is not moved; the operation only repairs local path mapping. A conflicting
   destination path returns `path_conflict` (exit 4).
 
+## Asset relations and compare (M7)
+
+```bash
+omera-cli relations add 10 11 --kind transparent --note "cutout"
+omera-cli relations add 10 12 --kind pixel
+omera-cli related 10
+omera-cli relations list --file 11
+omera-cli relations remove 11 10 --kind original
+omera-cli compare 10 12 --include-raw
+```
+
+- Relations are directed edges stored in `file_relations` (schema v27) keyed
+  by the stable `asset_id` of both sides, so they survive rescans, renames and
+  moves. Supported kinds: `original`, `transparent`, `pixel`, `psd`, `final`,
+  `derived`, `edit`, `version` (aliases such as `transparent_cutout`,
+  `final_export` and `edited` are accepted).
+- `relations add` rejects self-relations (`self_relation`, exit 1), duplicate
+  edges (`relation_exists`, exit 4) and unknown file ids (`file_not_found`,
+  exit 3). A reverse edge is distinct from the forward edge. `relations
+  remove` deletes only the relation row (`files_deleted: 0`) and returns
+  `relation_not_found` (exit 3) when nothing matched. Mutations are refused
+  with `--read-only` and use the `organize` permission in MCP.
+- `related <ID>` keeps the M2 stack-member list (`members`, `total`,
+  `nsfw_excluded`, `truncated`) and adds `relations` (with `id`, `kind`,
+  `direction` `outgoing`/`incoming`, `note`, `from_asset_id`/`to_asset_id`,
+  `file_id`, `file_exists`, `is_nsfw`), `relations_total`,
+  `relations_nsfw_excluded` and `relations_truncated`. NSFW-related files are
+  hidden unless `--include-nsfw` is passed, matching the NSFW default.
+- `compare` and MCP `compare_files` share one implementation: per-file
+  attributes plus flattened `metadata.*` values, `differences` keyed by field,
+  `equal_fields` and `all_equal`. Comparing related versions works exactly like
+  comparing any other pair and supports `--include-raw` / `include_raw`.
+- Manifest inclusion: `export-manifest` JSON documents and results include a
+  `relations` array for the selected assets; portable `libraries
+  export-manifest` manifests include a top-level `relations` array
+  (`from_asset_id`, `to_asset_id`, `kind`, `note`) and `libraries
+  import-manifest` restores edges whose two assets resolve locally
+  (`relations_imported`, `relations_skipped`; duplicates are skipped
+  idempotently). CSV export manifests keep their stable column layout.
+
 ## MCP server (M2)
 
 ```bash
@@ -458,9 +505,9 @@ no blanket write switch; capabilities are independent:
 
 | Permission | Capabilities in the RFC |
 | --- | --- |
-| `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files, `get_asset_availability`. |
+| `read` (default) | Search, metadata, lists, stats, resolve, duplicates, compare, related files, `list_relations`, `get_asset_availability`. |
 | `preview` | Thumbnails and contact sheets (image content); image-returning compare (M2, #506). |
-| `organize` | Tags, albums, ratings, favorites, NSFW flags (M3). |
+| `organize` | Tags, albums, ratings, favorites, NSFW flags (M3), asset relations (`add_relation`, `remove_relation`; M7). |
 | `ingest` | Add folder, scan, copy import, `fetch_assets` (Git LFS fetch); move-import also needs `move` (M4/M6). |
 | `export` | Transform, export, export manifest; overwrite also needs explicit opt-in and a plan (M4). |
 | `move` | Move files; `import --move` also needs `ingest` (M4). |
@@ -526,8 +573,9 @@ a text content block and as `structuredContent`.
   (`content_sha256`, `container`, `size_bytes`, `rating`, `is_favorite`,
   `is_nsfw` and `metadata.*`). Parameters are compared by default; `raw`
   metadata is included with `include_raw: true`.
-- `get_related_files` — stack members for a file in stack order, honoring
-  `include_nsfw` and reporting `nsfw_excluded` and `truncated`.
+- `get_related_files` — stack members for a file in stack order plus explicit
+  asset relations (`relations`, `relations_total`, `relations_nsfw_excluded`,
+  `relations_truncated`), honoring `include_nsfw` for both.
 - `get_thumbnail` (permission `preview`) — render one bounded PNG thumbnail
   (`file_id`, optional `max_edge` 16–512 default 512, optional `include_nsfw`)
   and return an MCP `image/png` content block plus metadata in the text block
@@ -641,6 +689,18 @@ their milestones with the same permission checks.
   verification, refreshes availability, and returns per-item `fetched` /
   `already_local` / `failed` outcomes. Refused in `--read-only` sessions.
 
+### M7 relation tools
+
+- `list_relations` — permission `read`, read-only. Optional `file_id` restricts
+  to relations touching that file's asset; returns `relations` and `total`.
+- `add_relation` — permission `organize`, non-destructive write. Accepts
+  `from_file_id`, `to_file_id`, `kind`, optional `note`; creates an
+  asset-id-keyed relation and returns the relation plus both endpoints.
+- `remove_relation` — permission `organize`, destructive write (relation only).
+  Accepts either `relation_id` or all of `from_file_id`, `to_file_id`, `kind`.
+- `compare_files` — permission `read`; works across related versions and
+  returns `files`, `differences`, `equal_fields` and `all_equal`.
+
 ## JSON output contract
 
 With `--json` every command returns one versioned envelope on stdout:
@@ -659,7 +719,7 @@ Exit codes: `0` success, `1` domain error (`preview_failed`,
 `invalid_rating`), `2` usage error / payload too large, `3` not found
 (`file_not_found`, `tag_not_found`, `album_not_found`, `source_missing`),
 `4` conflict (`already_exists`, `library_exists`, `manifest_library_mismatch`,
-`path_conflict`, `operation_in_progress`, plan conflicts
+`relation_exists`, `path_conflict`, `operation_in_progress`, plan conflicts
 `plan_stale` / `plan_mismatch` / `plan_expired` / `plan_used`,
 `destination_exists`), `5` refused (`library_not_found`,
 `schema_upgrade_required`, `schema_too_new`, `nsfw_opt_in_required`,
@@ -702,6 +762,8 @@ File objects returned by `search`, `show` and `resolve` include:
 - `remote_size_bytes` — expected remote object size for Git LFS pointer rows,
   otherwise null.
 
+Explicit asset relations are keyed by `asset_id`, so they survive rescans,
+renames, moves and cross-device manifest import.
 `(library_id, root_id, relative_path)` is the unambiguous location key when a
 library has several roots and is the cross-device manifest matching key.
 `libraries export-manifest` / `libraries import-manifest` exchange portable

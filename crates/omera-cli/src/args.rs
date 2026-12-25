@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use omera_domain::{
-    ExportFormat, ExportSidecar, FileSortField, MetadataPrivacyMode, PageCursor, SortDirection,
-    TransformFormat, TransformMetadataPolicy, TransformSpec,
+    ExportFormat, ExportSidecar, FileSortField, MetadataPrivacyMode, PageCursor, RelationKind,
+    SortDirection, TransformFormat, TransformMetadataPolicy, TransformSpec,
 };
 
 use crate::error::CliError;
@@ -57,6 +57,11 @@ pub enum Command {
     AssetsAvailability(AssetsIdArgs),
     AssetsFetch(AssetsIdArgs),
     FoldersRemap(FoldersRemapArgs),
+    Related(RelatedArgs),
+    RelationsAdd(RelationAddArgs),
+    RelationsRemove(RelationRemoveArgs),
+    RelationsList(RelationsListArgs),
+    Compare(CompareArgs),
     Thumbnail(ThumbnailArgs),
     ContactSheet(ContactSheetArgs),
     Mcp(McpArgs),
@@ -333,6 +338,39 @@ pub struct FoldersRemapArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelatedArgs {
+    pub file_id: i64,
+    pub include_nsfw: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelationAddArgs {
+    pub from_id: i64,
+    pub to_id: i64,
+    pub kind: RelationKind,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelationRemoveArgs {
+    pub relation_id: Option<i64>,
+    pub from_id: Option<i64>,
+    pub to_id: Option<i64>,
+    pub kind: Option<RelationKind>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelationsListArgs {
+    pub file_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompareArgs {
+    pub ids: Vec<i64>,
+    pub include_raw: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpArgs {
     pub requested_permissions: BTreeSet<Permission>,
     /// Optional explicit allowed-library selectors for multi-library MCP.
@@ -532,6 +570,9 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
         "stats" => Command::Stats(parse_stats(command_args)?),
         "libraries" => parse_libraries(command_args)?,
         "assets" => parse_assets(command_args)?,
+        "related" => Command::Related(parse_related(command_args)?),
+        "relations" => parse_relations(command_args)?,
+        "compare" => Command::Compare(parse_compare(command_args)?),
         "mcp" => Command::Mcp(parse_mcp(command_args)?),
         "thumbnail" => Command::Thumbnail(parse_thumbnail(command_args)?),
         "contact-sheet" => Command::ContactSheet(parse_contact_sheet(command_args)?),
@@ -1061,6 +1102,186 @@ fn parse_assets(args: &[String]) -> Result<Command, CliError> {
             "unknown assets subcommand '{other}'; usage: omera-cli assets <availability|fetch> <ID...>"
         ))),
     }
+}
+
+fn parse_related(args: &[String]) -> Result<RelatedArgs, CliError> {
+    let mut file_id = None;
+    let mut include_nsfw = false;
+    for arg in args {
+        match arg.as_str() {
+            "--include-nsfw" => include_nsfw = true,
+            other if other.starts_with("--") => {
+                return Err(CliError::usage(format!(
+                    "unknown option '{other}' for related"
+                )))
+            }
+            other => {
+                if file_id.is_some() {
+                    return Err(CliError::usage(
+                        "usage: omera-cli related <ID> [--include-nsfw]",
+                    ));
+                }
+                file_id = Some(parse_id(other, "related")?);
+            }
+        }
+    }
+    let file_id =
+        file_id.ok_or_else(|| CliError::usage("usage: omera-cli related <ID> [--include-nsfw]"))?;
+    Ok(RelatedArgs {
+        file_id,
+        include_nsfw,
+    })
+}
+
+fn parse_relation_kind(value: &str, _command: &str) -> Result<RelationKind, CliError> {
+    RelationKind::parse(value).ok_or_else(|| {
+        CliError::usage(format!(
+            "unknown relation kind '{value}'; valid kinds: {}",
+            RelationKind::list()
+        ))
+    })
+}
+
+fn parse_relations(args: &[String]) -> Result<Command, CliError> {
+    let Some((sub, rest)) = args.split_first() else {
+        return Ok(Command::RelationsList(RelationsListArgs { file_id: None }));
+    };
+    match sub.as_str() {
+        "add" => {
+            let mut positionals = Vec::new();
+            let mut kind = None;
+            let mut note = None;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                if arg == "--kind" {
+                    kind = Some(parse_relation_kind(
+                        take_value(rest, &mut index, "--kind")?,
+                        "relations add",
+                    )?);
+                } else if let Some(value) = arg.strip_prefix("--kind=") {
+                    kind = Some(parse_relation_kind(value, "relations add")?);
+                } else if arg == "--note" {
+                    note = Some(take_value(rest, &mut index, "--note")?.to_string());
+                } else if let Some(value) = arg.strip_prefix("--note=") {
+                    note = Some(value.to_string());
+                } else if arg.starts_with("--") {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{arg}' for relations add"
+                    )));
+                } else {
+                    positionals.push(parse_id(arg, "relations add")?);
+                }
+                index += 1;
+            }
+            let [from_id, to_id] = positionals.as_slice() else {
+                return Err(CliError::usage(
+                    "usage: omera-cli relations add <FROM-ID> <TO-ID> --kind <kind> [--note <text>]",
+                ));
+            };
+            let kind = kind.ok_or_else(|| {
+                CliError::usage("relations add requires --kind <kind>")
+            })?;
+            Ok(Command::RelationsAdd(RelationAddArgs {
+                from_id: *from_id,
+                to_id: *to_id,
+                kind,
+                note,
+            }))
+        }
+        "remove" => {
+            let mut positionals = Vec::new();
+            let mut kind = None;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                if arg == "--kind" {
+                    kind = Some(parse_relation_kind(
+                        take_value(rest, &mut index, "--kind")?,
+                        "relations remove",
+                    )?);
+                } else if let Some(value) = arg.strip_prefix("--kind=") {
+                    kind = Some(parse_relation_kind(value, "relations remove")?);
+                } else if arg.starts_with("--") {
+                    return Err(CliError::usage(format!(
+                        "unknown option '{arg}' for relations remove"
+                    )));
+                } else {
+                    positionals.push(parse_id(arg, "relations remove")?);
+                }
+                index += 1;
+            }
+            match positionals.as_slice() {
+                [relation_id] if kind.is_none() => Ok(Command::RelationsRemove(
+                    RelationRemoveArgs {
+                        relation_id: Some(*relation_id),
+                        from_id: None,
+                        to_id: None,
+                        kind: None,
+                    },
+                )),
+                [from_id, to_id] => {
+                    let kind = kind.ok_or_else(|| {
+                        CliError::usage(
+                            "relations remove <FROM-ID> <TO-ID> requires --kind <kind>",
+                        )
+                    })?;
+                    Ok(Command::RelationsRemove(RelationRemoveArgs {
+                        relation_id: None,
+                        from_id: Some(*from_id),
+                        to_id: Some(*to_id),
+                        kind: Some(kind),
+                    }))
+                }
+                _ => Err(CliError::usage(
+                    "usage: omera-cli relations remove <RELATION-ID> | relations remove <FROM-ID> <TO-ID> --kind <kind>",
+                )),
+            }
+        }
+        "list" => {
+            let mut file_id = None;
+            let mut index = 0;
+            while index < rest.len() {
+                let arg = rest[index].as_str();
+                if arg == "--file" {
+                    file_id = Some(parse_id(take_value(rest, &mut index, "--file")?, "--file")?);
+                } else if let Some(value) = arg.strip_prefix("--file=") {
+                    file_id = Some(parse_id(value, "--file")?);
+                } else {
+                    return Err(CliError::usage(format!(
+                        "unknown argument '{arg}' for relations list"
+                    )));
+                }
+                index += 1;
+            }
+            Ok(Command::RelationsList(RelationsListArgs { file_id }))
+        }
+        other => Err(CliError::usage(format!(
+            "unknown relations subcommand '{other}'; usage: omera-cli relations [add <FROM> <TO> --kind <kind> [--note <text>] | remove <RELATION-ID> | remove <FROM> <TO> --kind <kind> | list [--file <ID>]]"
+        ))),
+    }
+}
+
+fn parse_compare(args: &[String]) -> Result<CompareArgs, CliError> {
+    let mut ids = Vec::new();
+    let mut include_raw = false;
+    for arg in args {
+        match arg.as_str() {
+            "--include-raw" => include_raw = true,
+            other if other.starts_with("--") => {
+                return Err(CliError::usage(format!(
+                    "unknown option '{other}' for compare"
+                )))
+            }
+            other => ids.push(parse_id(other, "compare")?),
+        }
+    }
+    if ids.len() < 2 || ids.len() > 10 {
+        return Err(CliError::usage(
+            "usage: omera-cli compare <ID...> [--include-raw] (2 to 10 file ids)",
+        ));
+    }
+    Ok(CompareArgs { ids, include_raw })
 }
 
 fn parse_mcp(args: &[String]) -> Result<McpArgs, CliError> {
@@ -2544,6 +2765,17 @@ COMMANDS:
     assets fetch <ID...>    Download Git LFS pointer assets into local files
     folders remap <ROOT_ID> <NEW_PATH>
                             Rebind a root to a new local directory (path remapping)
+    related <ID> [--include-nsfw]
+                            List stack members and explicit asset relations
+    relations add <FROM-ID> <TO-ID> --kind <kind> [--note <text>]
+                            Link two assets (original, transparent, pixel, psd,
+                            final, derived, edit, version)
+    relations remove <RELATION-ID> | <FROM-ID> <TO-ID> --kind <kind>
+                            Remove an explicit asset relation
+    relations list [--file <ID>]
+                            List explicit asset relations
+    compare <ID...> [--include-raw]
+                            Compare metadata and parameters across 2-10 files
     thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]
                             Render a bounded thumbnail (default/max edge 512 px)
     contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]
