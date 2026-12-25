@@ -408,6 +408,48 @@ fn emit_human(command: &Command, data: &Value) {
         | Command::VersionsRemove(_) => {
             println!("{}", serde_json::to_string_pretty(data).unwrap_or_default());
         }
+        Command::ProjectsList => {
+            if let Some(projects) = data.get("projects").and_then(Value::as_array) {
+                for project in projects {
+                    println!(
+                        "{}\t{}\t{}\t{}",
+                        project
+                            .get("project_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        project.get("kind").and_then(Value::as_str).unwrap_or(""),
+                        project.get("name").and_then(Value::as_str).unwrap_or(""),
+                        project
+                            .get("relative_dir")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                    );
+                }
+            }
+        }
+        Command::ProjectShow(_) => {
+            println!(
+                "{}\t{}\t{} members",
+                data.get("project_id").and_then(Value::as_str).unwrap_or(""),
+                data.get("name").and_then(Value::as_str).unwrap_or(""),
+                data.get("member_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            );
+            if let Some(members) = data.get("members").and_then(Value::as_array) {
+                for member in members {
+                    println!(
+                        "{}\t{}\t{}",
+                        member.get("role").and_then(Value::as_str).unwrap_or(""),
+                        member
+                            .get("relative_path")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        member.get("path").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+            }
+        }
         Command::MetadataImport(_) => {
             println!(
                 "records: {}  matched: {}  imported: {}  skipped: {}  unmatched: {}  ambiguous: {}",

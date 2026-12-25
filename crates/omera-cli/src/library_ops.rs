@@ -80,6 +80,8 @@ struct PortableManifest {
     relations: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     versions: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    projects: Vec<Value>,
 }
 
 fn registry_error(error: RegistryError) -> CliError {
@@ -416,6 +418,35 @@ pub fn libraries_export_manifest(
             .and_then(Value::as_str)
             .cmp(&right.get("asset_id").and_then(Value::as_str))
     });
+    let mut projects: Vec<Value> = Vec::new();
+    for project in db.list_projects()? {
+        let members = db.list_project_members(&project.project_id)?;
+        let member_rows: Vec<Value> = members
+            .iter()
+            .map(|member| {
+                let member_asset = member
+                    .file_id
+                    .and_then(|file_id| identities.get(&file_id))
+                    .and_then(|identity| identity.asset_id.clone());
+                json!({
+                    "relative_path": member.relative_path,
+                    "role": member.role,
+                    "size_bytes": member.size_bytes,
+                    "asset_id": member_asset,
+                })
+            })
+            .collect();
+        projects.push(json!({
+            "project_id": project.project_id,
+            "asset_id": project.asset_id,
+            "root_id": project.root_id,
+            "relative_dir": project.relative_dir,
+            "manifest_path": project.manifest_path,
+            "kind": project.kind,
+            "name": project.name,
+            "members": member_rows,
+        }));
+    }
     let manifest = PortableManifest {
         manifest_version: MANIFEST_VERSION,
         kind: MANIFEST_KIND.to_string(),
@@ -424,6 +455,7 @@ pub fn libraries_export_manifest(
         assets,
         relations,
         versions,
+        projects,
     };
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| CliError::domain("serialization_error", error.to_string()))?;
@@ -437,6 +469,7 @@ pub fn libraries_export_manifest(
         "asset_count": manifest.assets.len(),
         "relation_count": manifest.relations.len(),
         "version_count": manifest.versions.len(),
+        "project_count": manifest.projects.len(),
         "overwritten": overwritten,
     }))
 }

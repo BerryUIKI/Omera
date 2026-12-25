@@ -21,9 +21,9 @@ use crate::args::{
     AlbumFilesArgs, AlbumRenameArgs, AssetsIdArgs, AutotagArgs, Command, CullArgs,
     EmbeddingsIndexArgs, EmbeddingsStatusArgs, ExportArgs, ExportManifestArgs, FlagArgs,
     GlobalOptions, ImportArgs, JobsListArgs, JobsStatusArgs, McpArgs, ModelsDownloadArgs, MoveArgs,
-    RateArgs, RelatedArgs, RelationAddArgs, RelationRemoveArgs, ResolveArgs, SearchArgs, ShowArgs,
-    SimilarArgs, StatsArgs, TagFilesArgs, TransformArgs, TrashArgs, VersionAddArgs,
-    VersionTargetArgs, VersionsListArgs, DEFAULT_EXPORT_TEMPLATE, DEFAULT_LIMIT,
+    ProjectShowArgs, RateArgs, RelatedArgs, RelationAddArgs, RelationRemoveArgs, ResolveArgs,
+    SearchArgs, ShowArgs, SimilarArgs, StatsArgs, TagFilesArgs, TransformArgs, TrashArgs,
+    VersionAddArgs, VersionTargetArgs, VersionsListArgs, DEFAULT_EXPORT_TEMPLATE, DEFAULT_LIMIT,
     MAX_ITEMS_PER_CALL, MAX_LIMIT, MAX_MANIFEST_IDS,
 };
 use crate::commands;
@@ -1142,6 +1142,19 @@ fn schema_list_relations() -> Value {
         integer_property("Optional file id to list relations touching its asset."),
     );
     object_schema(properties, &[])
+}
+
+fn schema_list_projects() -> Value {
+    object_schema(Map::new(), &[])
+}
+
+fn schema_get_project() -> Value {
+    let mut properties = Map::new();
+    properties.insert(
+        "project_id".into(),
+        string_property("Project id, project asset id, or manifest path."),
+    );
+    object_schema(properties, &["project_id"])
 }
 
 fn schema_import_metadata() -> Value {
@@ -2770,6 +2783,21 @@ fn tool_list_relations(state: &ServerState, args: &ToolArgs) -> Result<Value, To
     .map_err(Into::into)
 }
 
+fn tool_list_projects(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&[])?;
+    commands::execute(&state.global, &Command::ProjectsList).map_err(Into::into)
+}
+
+fn tool_get_project(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
+    args.check_allowed(&["project_id"])?;
+    let selector = args.required_string("project_id")?;
+    commands::execute(
+        &state.global,
+        &Command::ProjectShow(ProjectShowArgs { selector }),
+    )
+    .map_err(Into::into)
+}
+
 fn tool_import_metadata(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
     args.check_allowed(&["records", "overwrite", "dry_run"])?;
     let records = match args.raw.get("records") {
@@ -3628,6 +3656,26 @@ static TOOLS: &[ToolSpec] = &[
         destructive: false,
         input_schema: schema_list_relations,
         handler: ToolHandler::Json(tool_list_relations),
+    },
+    ToolSpec {
+        name: "list_projects",
+        description: "List multi-file project assets (Live2D models, generic project manifests) with member counts and linked media counts.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_list_projects,
+        handler: ToolHandler::Json(tool_list_projects),
+    },
+    ToolSpec {
+        name: "get_project",
+        description: "Show one project asset by project id, asset id or manifest path, including member files with roles and linked media rows.",
+        base_permissions: &[Permission::Read],
+        conditional_permissions: None,
+        read_only: true,
+        destructive: false,
+        input_schema: schema_get_project,
+        handler: ToolHandler::Json(tool_get_project),
     },
     ToolSpec {
         name: "import_metadata",

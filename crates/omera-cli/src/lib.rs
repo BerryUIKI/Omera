@@ -16,5 +16,6 @@ pub mod output_ops;
 pub mod permissions;
 pub mod plans;
 pub mod preview;
+pub mod projects;
 pub mod relations;
 pub mod versions;

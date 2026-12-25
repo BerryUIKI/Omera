@@ -42,7 +42,11 @@ adds version groups and final markers (`asset_versions`, schema v28) with
 version markers on file DTOs and manifests. M7 also adds external generation
 record import (`metadata import` / MCP `import_metadata`) matching records by
 `file_id`, `asset_id` or `content_sha256` without overwriting embedded
-metadata unless explicitly requested.
+metadata unless explicitly requested. M8+ adds multi-file project assets
+(`project_assets` / `project_members`, schema v29): scan recognizes Live2D
+and generic project manifests, indexes each project as one asset with member
+files/roles, links media members to file rows, and exposes `projects`
+CLI/MCP commands plus manifest project export.
 
 ---
 

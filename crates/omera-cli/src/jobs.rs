@@ -197,6 +197,7 @@ fn run_scan_job(
             "updated": folder_stats.updated,
             "unchanged": folder_stats.unchanged,
             "removed": folder_stats.removed,
+            "projects": folder_stats.projects,
         }));
         let checkpoint = json!({
             "completed_folder_ids": completed,

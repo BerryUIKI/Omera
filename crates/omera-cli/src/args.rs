@@ -69,6 +69,8 @@ pub enum Command {
     VersionsRemove(VersionTargetArgs),
     VersionsCompare(CompareArgs),
     MetadataImport(MetadataImportArgs),
+    ProjectsList,
+    ProjectShow(ProjectShowArgs),
     Thumbnail(ThumbnailArgs),
     ContactSheet(ContactSheetArgs),
     Mcp(McpArgs),
@@ -420,6 +422,11 @@ pub struct CompareArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectShowArgs {
+    pub selector: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetadataImportArgs {
     pub path: String,
     pub overwrite: bool,
@@ -653,6 +660,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, CliError> {
         "compare" => Command::Compare(parse_compare(command_args)?),
         "versions" => parse_versions(command_args)?,
         "metadata" => parse_metadata(command_args)?,
+        "projects" => parse_projects(command_args)?,
         "mcp" => Command::Mcp(parse_mcp(command_args)?),
         "thumbnail" => Command::Thumbnail(parse_thumbnail(command_args)?),
         "contact-sheet" => Command::ContactSheet(parse_contact_sheet(command_args)?),
@@ -1650,6 +1658,28 @@ fn parse_compare(args: &[String]) -> Result<CompareArgs, CliError> {
         ));
     }
     Ok(CompareArgs { ids, include_raw })
+}
+
+fn parse_projects(args: &[String]) -> Result<Command, CliError> {
+    match args.first().map(String::as_str) {
+        None | Some("list") => {
+            if args.len() > 1 {
+                return Err(CliError::usage("usage: omera-cli projects [list]"));
+            }
+            Ok(Command::ProjectsList)
+        }
+        Some("show") => match &args[1..] {
+            [selector] if !selector.starts_with("--") => Ok(Command::ProjectShow(ProjectShowArgs {
+                selector: selector.clone(),
+            })),
+            _ => Err(CliError::usage(
+                "usage: omera-cli projects show <PROJECT-ID|ASSET-ID|MANIFEST-PATH>",
+            )),
+        },
+        Some(other) => Err(CliError::usage(format!(
+            "unknown projects subcommand '{other}'; usage: omera-cli projects [list | show <PROJECT-ID|ASSET-ID|MANIFEST-PATH>]"
+        ))),
+    }
 }
 
 fn parse_metadata(args: &[String]) -> Result<Command, CliError> {
@@ -3333,6 +3363,9 @@ COMMANDS:
                             Compare a version with its group's final or explicit files
     metadata import <FILE|-> [--overwrite] [--dry-run]
                             Import external generation records from JSON records
+    projects [list]         List multi-file project assets (Live2D, generic)
+    projects show <PROJECT-ID|ASSET-ID|MANIFEST-PATH>
+                            Show a project asset and its member files
     thumbnail <ID> --out <PATH> [--max-edge N] [--include-nsfw]
                             Render a bounded thumbnail (default/max edge 512 px)
     contact-sheet <ID...> --out <PATH> [--columns N] [--max-edge N] [--include-nsfw]

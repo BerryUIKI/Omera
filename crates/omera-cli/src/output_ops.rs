@@ -1550,6 +1550,31 @@ pub fn run_export_manifest(
         .filter(|(_, version)| version["is_final"] == true)
         .map(|(asset_id, _)| asset_id)
         .collect();
+    let selected_ids: Vec<i64> = assets.iter().map(|asset| asset.file_id).collect();
+    let project_refs = db.project_refs_for_files(&selected_ids)?;
+    let mut projects: Vec<Value> = Vec::new();
+    let mut seen_projects = HashSet::new();
+    for reference in project_refs.values() {
+        if !seen_projects.insert(reference.project_id.clone()) {
+            continue;
+        }
+        let members = db.list_project_members(&reference.project_id)?;
+        projects.push(json!({
+            "project_id": reference.project_id,
+            "asset_id": reference.asset_id,
+            "kind": reference.kind,
+            "name": reference.name,
+            "manifest_path": reference.manifest_path,
+            "relative_dir": reference.relative_dir,
+            "member_count": reference.member_count,
+            "members": members.iter().map(|member| json!({
+                "relative_path": member.relative_path,
+                "role": member.role,
+                "size_bytes": member.size_bytes,
+                "file_id": member.file_id,
+            })).collect::<Vec<_>>(),
+        }));
+    }
     let bytes = if format == "csv" {
         manifest_csv(&assets).into_bytes()
     } else {
@@ -1561,6 +1586,7 @@ pub fn run_export_manifest(
             "relations": relations,
             "versions": versions,
             "final_asset_ids": final_asset_ids,
+            "projects": projects,
         });
         serde_json::to_vec_pretty(&document)
             .map_err(|error| CliError::domain("serialization_error", error.to_string()))?
@@ -1579,5 +1605,6 @@ pub fn run_export_manifest(
         "relations": relations,
         "versions": versions,
         "final_asset_ids": final_asset_ids,
+        "projects": projects,
     }))
 }
