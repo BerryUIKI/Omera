@@ -271,6 +271,12 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
         }
         Command::AssetsAvailability(args) => crate::library_ops::assets_availability(global, args),
         Command::AssetsFetch(args) => crate::library_ops::assets_fetch(global, args),
+        Command::AssetsHash(args) => crate::hashing::run_assets_hash(global, args),
+        Command::FindDuplicates(args) => {
+            let resolved = resolve(global)?;
+            let db = resolved.open_read_only()?;
+            crate::hashing::find_duplicates_value(&db, args.include_nsfw, args.limit)
+        }
         Command::FoldersRemap(args) => crate::library_ops::folders_remap(global, args),
         Command::Related(_)
         | Command::RelationsAdd(_)

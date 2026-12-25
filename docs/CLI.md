@@ -108,6 +108,8 @@ pending migrations under the exclusive schema/recovery lock.
 | `libraries import-manifest <FILE> [--map <ROOT_ID>=<PATH>]... [--dry-run] [--adopt-library-id]` | Resolve a portable manifest against local roots: link asset ids, register mapped roots and index local files. |
 | `assets availability <ID...>` | Live availability (`local`, `missing`, `remote_only`), storage backend and Git LFS pointer state. |
 | `assets fetch <ID...>` | Explicitly materialize Git LFS pointer assets after verifying the pointer's SHA-256 object id and size. |
+| `assets hash <ID...> [--limit N] [--detach]` | Hash unhashed assets (or the explicit ids) into `content_sha256` through a resumable `hash` job (default 200 per call, max 10,000). |
+| `find-duplicates [--include-nsfw] [--limit N]` | Exact duplicate groups by `content_sha256` with unhashed ids reported separately (NSFW excluded by default). |
 | `folders remap <ROOT_ID> <NEW_PATH>` | Rebind a registered root to a new local directory and rewrite its indexed file paths under the same relative paths. |
 | `related <ID> [--include-nsfw]` | Stack members plus explicit asset relations touching the file's asset (outgoing/incoming, kind, note, other file id). |
 | `relations add <FROM-ID> <TO-ID> --kind <kind> [--note <text>]` | Create an explicit relation between two assets (`original`, `transparent`, `pixel`, `psd`, `final`, `derived`, `edit`, `version`). |
@@ -482,6 +484,14 @@ extension container detection:
 - Managed import and drag/drop ingest refuse undownloaded pointers with a
   message naming the oid and size instead of copying or indexing pointer text
   as media.
+- `assets hash [IDs...] [--limit N] [--detach]` fills `content_sha256` for
+  unhashed assets (or explicit ids) through a persisted, resumable `hash` job
+  (permission `ingest` in MCP terms; refused with `--read-only`). It is the
+  backfill companion to `find-duplicates` / MCP `find_duplicates`, which group
+  present files by `content_sha256` and list unhashed ids separately
+  (`unhashed_file_ids`, `unhashed_count`). Scans do not hash by default, so
+  duplicate inspection over a freshly scanned library starts with `assets
+  hash` (or the desktop's lazy `backfill_content_hashes`).
 
 ### Cross-device manifests and path remapping
 
@@ -1119,6 +1129,9 @@ asset identity with stable `asset_id` and per-device `root_id` mappings;
   indexes files that exist under mapped local roots and reports unmatched
   entries instead of creating phantom remote rows. `--adopt-library-id` adopts
   the manifest's library id when bootstrapping a fresh device library.
+- Scan ignores dot-prefixed files and hidden directories, including macOS
+  `._*` AppleDouble resource-fork files that carry a media extension but are
+  not images.
 - Move-import moves only the source media file to the OS trash after the
   managed copy is verified; source sidecars that were copied into the vault
   are left in the source directory rather than trashed.

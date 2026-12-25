@@ -4,6 +4,7 @@ pub mod args;
 pub mod commands;
 pub mod error;
 pub mod file_ops;
+pub mod hashing;
 pub mod inference;
 pub mod jobs;
 pub mod lfs;

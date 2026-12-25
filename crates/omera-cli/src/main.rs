@@ -293,6 +293,49 @@ fn emit_human(command: &Command, data: &Value) {
                 }
             }
         }
+        Command::AssetsHash(_) => {
+            if let Some(job) = data.get("job") {
+                println!(
+                    "{}\t{}\thashed: {}  failed: {}",
+                    job.get("id").and_then(Value::as_str).unwrap_or(""),
+                    job.get("state").and_then(Value::as_str).unwrap_or(""),
+                    job.get("result")
+                        .and_then(|result| result.get("hashed"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                    job.get("result")
+                        .and_then(|result| result.get("failed"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                );
+            }
+        }
+        Command::FindDuplicates(_) => {
+            println!(
+                "groups: {}  unhashed: {}  nsfw excluded: {}",
+                data.get("total_groups")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                data.get("unhashed_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                data.get("nsfw_excluded")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            );
+            if let Some(groups) = data.get("groups").and_then(Value::as_array) {
+                for group in groups {
+                    println!(
+                        "{}\t{} files",
+                        group
+                            .get("content_sha256")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        group.get("file_count").and_then(Value::as_u64).unwrap_or(0)
+                    );
+                }
+            }
+        }
         Command::FoldersRemap(_) => {
             println!(
                 "{}\t{}\tremapped {} of {} files ({} present, {} missing)",

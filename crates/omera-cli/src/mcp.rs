@@ -4,7 +4,6 @@
 //! to stderr. The library resolved at startup is pinned for the whole session;
 //! only explicitly permitted tools are listed and callable.
 
-use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
@@ -45,8 +44,6 @@ pub const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05
 
 const MAX_GET_FILES: usize = 100;
 const MAX_COMPARE_FILES: usize = 10;
-const MAX_DUPLICATE_GROUP_FILES: usize = 100;
-const MAX_UNHASHED_IDS: usize = 100;
 
 const JSONRPC_PARSE_ERROR: i64 = -32700;
 const JSONRPC_INVALID_REQUEST: i64 = -32600;
@@ -2679,62 +2676,7 @@ fn tool_find_duplicates(state: &ServerState, args: &ToolArgs) -> Result<Value, T
     let include_nsfw = args.optional_bool("include_nsfw")?.unwrap_or(false);
     let limit = parse_limit(args, "limit", DEFAULT_LIMIT, MAX_LIMIT)?;
     let db = state.open_pinned_db()?;
-
-    let states = db.list_present_file_hash_states()?;
-    let mut nsfw_excluded = 0usize;
-    let mut by_hash: HashMap<String, Vec<i64>> = HashMap::new();
-    let mut unhashed_ids = Vec::new();
-    for row in states {
-        if row.is_nsfw && !include_nsfw {
-            nsfw_excluded += 1;
-            continue;
-        }
-        match row.content_hash.filter(|hash| !hash.trim().is_empty()) {
-            Some(hash) => by_hash.entry(hash).or_default().push(row.file_id),
-            None => unhashed_ids.push(row.file_id),
-        }
-    }
-
-    let mut groups: Vec<(String, Vec<i64>)> = by_hash
-        .into_iter()
-        .filter(|(_, ids)| ids.len() > 1)
-        .collect();
-    groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
-
-    let total_groups = groups.len();
-    let groups_truncated = total_groups > limit;
-    let unhashed_count = unhashed_ids.len();
-    let unhashed_truncated = unhashed_count > MAX_UNHASHED_IDS;
-    unhashed_ids.truncate(MAX_UNHASHED_IDS);
-
-    let mut group_values = Vec::new();
-    for (hash, ids) in groups.into_iter().take(limit) {
-        let file_count = ids.len();
-        let files_truncated = file_count > MAX_DUPLICATE_GROUP_FILES;
-        let mut files = Vec::with_capacity(file_count.min(MAX_DUPLICATE_GROUP_FILES));
-        for id in ids.iter().take(MAX_DUPLICATE_GROUP_FILES) {
-            if let Some(file) = db.get_file_by_id(*id)? {
-                files.push(file);
-            }
-        }
-        let files = commands::build_dtos(&db, files, false)?;
-        group_values.push(json!({
-            "content_sha256": hash,
-            "file_count": file_count,
-            "files": files,
-            "files_truncated": files_truncated,
-        }));
-    }
-
-    Ok(json!({
-        "groups": group_values,
-        "total_groups": total_groups,
-        "groups_truncated": groups_truncated,
-        "unhashed_file_ids": unhashed_ids,
-        "unhashed_count": unhashed_count,
-        "unhashed_truncated": unhashed_truncated,
-        "nsfw_excluded": nsfw_excluded,
-    }))
+    crate::hashing::find_duplicates_value(&db, include_nsfw, limit).map_err(Into::into)
 }
 
 fn tool_compare_files(state: &ServerState, args: &ToolArgs) -> Result<Value, ToolError> {
