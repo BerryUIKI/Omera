@@ -236,7 +236,7 @@ node scripts/generate-og-card.mjs         # site/assets/og/omera-link-card.png
 
 **進行中。** マイルストーン 15（動画）はコードが完成し、実メディアでの検証を待っています。マイルストーン 17（ComfyUI スタジオ）にはパイプラインの深さが残っています。
 
-**次。** マイルストーン 18 と 19 が 1.0 の後に続きます —— LAN の Web コンパニオンとカラー分析で、カラー分析が先です。Eagle のパレットは取り込み時に既に取得しているため、費用がいちばん低く済みます。*reference to generation* もここに加わります。
+**次。** マイルストーン 25–27 はチームワークフローを計画します：デスクトップの複数ライブラリ切り替え、単一書き手のチームワークフロー、長期的なチームスタジオのアカウントと権限。マイルストーン 18 と 19（LAN Web コンパニオン、カラー分析）と *reference to generation* はその後に続きます。詳細は [TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md](docs/TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md)。
 
 [完全なチェックリスト →](docs/ROADMAP.md)
 

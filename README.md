@@ -236,7 +236,7 @@ The site under `site/` is plain HTML and CSS on the same token layer as the appl
 
 **Open.** Milestone 15 (video) is code complete and waits on real-media validation. Milestone 17 (ComfyUI studio) has pipeline depth left.
 
-**Next.** Milestones 18 and 19 follow the release — the LAN web companion and colour analytics — with colour analytics first, because Eagle palettes are already captured on import. *Reference to generation* joins them.
+**Next.** Milestones 25–27 plan team workflows: desktop multi-library switching, the single-writer team workflow, and long-term team studio collaboration with accounts and permissions. Milestones 18 and 19 — the LAN web companion and colour analytics — and *reference to generation* follow; see [TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md](docs/TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md).
 
 [Full checklist →](docs/ROADMAP.md)
 
