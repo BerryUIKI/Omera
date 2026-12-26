@@ -29,6 +29,43 @@ between this historical log and the release itself:
 Scope for both is frozen in
 [OMERA_1.0_SCOPE_AND_RELEASE_PLAN.md](OMERA_1.0_SCOPE_AND_RELEASE_PLAN.md).
 
+## v1.1.1 candidate checks (2026-12-27)
+
+Recorded against the release branch `chore/release-1.1.1` before the tag. No
+native installer, installed update or real inference model was exercised; this
+section records automated checks only. The release carries the macOS window
+chrome fix from PR #546.
+
+| Check | Result |
+| --- | --- |
+| `pnpm build` | Passed |
+| `pnpm run test:stack` | Passed: 478 tests, 476 passed, 2 skipped, 0 failed |
+| `node scripts/bump-version.mjs --check` | Passed at 1.1.1 |
+| `node scripts/generate-release-notes.mjs --check` | Passed, seven languages |
+| `cargo check --workspace` | Passed; `Cargo.lock` refreshed |
+| CI on the release branch | Passed: Ubuntu, macOS and Windows |
+| CI on merged `main` (`db3ebeb`) | Passed |
+
+The candidate carries no schema migration: the database stays at v30 from
+1.1.0. The full Rust test, format and clippy gates ran in CI on the release
+branch and on the merged `main` commit; they were not re-run locally for this
+documentation-only receipt.
+
+Published on 2026-12-26 at 23:29:49 UTC (release run 52023329869, all five jobs
+green; receipt in [SIGNED_UPDATES.md](SIGNED_UPDATES.md)).
+
+Open for this release:
+
+- **Installed update 1.1.0 → 1.1.1** — no platform recorded.
+- **macOS visual confirmation** — the rounded corners and traffic-light
+  placement were not captured visually on the build machine (no screen-recording
+  permission); the built app launched and created its window.
+- **macOS entitlement receipt** — the `network.server` check applies to the
+  1.1.1 DMG as it did to 1.1.0.
+- **Motion-score real-media measurement** remains open from Milestone 15.
+- **Installer size** — `scripts/installer-budget.mjs` needs a bundle directory,
+  and no 1.1.1 bundle was measured locally.
+
 ## v1.1.0 candidate checks (2026-12-25)
 
 Recorded against the release branch `chore/release-1.1.0` before the tag. No

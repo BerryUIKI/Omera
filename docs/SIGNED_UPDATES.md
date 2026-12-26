@@ -123,6 +123,57 @@ Acceptance for this tag restarts the per-release ledger: 0.7.1 → 0.8.0 has no
 record on any platform yet, and it is recorded in
 [VALIDATION_STATUS.md](VALIDATION_STATUS.md) when the owner reports it.
 
+## v1.1.1 published release receipt — recorded 2026-12-27
+
+[v1.1.1](https://github.com/BerryUIKI/Omera/releases/tag/v1.1.1) was published
+on 2026-12-26 at 23:29:49 UTC (2026-12-27 in UTC+8). Its annotated tag points at
+`db3ebeb13b5a1576a79d9e014f0db20697c057bf`, the `main` merge of the release PR
+#547, which follows the macOS window chrome fix merged from PR #546
+(`d8233fa`). [Release run 52023329869](https://github.com/BerryUIKI/Omera/actions/runs/52023329869)
+passed all five jobs: `Validate release version and destination`, `Build macOS
+(aarch64)`, `Build Linux (x64)`, `Build Windows (x64)` and `Publish release`.
+Normal CI passed on the release branch (`chore/release-1.1.1`) and on the
+merged `main` commit.
+
+The public release is stable, not a draft or prerelease, and is what
+`releases/latest` resolves to. It carries 18 assets: seven signed installer
+packages, each with an adjacent `.minisig` — Windows NSIS `x64-setup.exe` and
+`x64_en-US.msi`, macOS aarch64 `Omera_1.1.1_aarch64.dmg` and the renamed
+`Omera_macOS_aarch64.dmg`, and Linux x64 AppImage, DEB and RPM — plus
+`Omera_aarch64.app.tar.gz`, and the capture extension assets
+`omera-capture.zip`, `omera-capture-0.9.0.zip` and `omera-capture.zip.sha256`.
+Publication ran the same streaming verifier as the application over every
+supported installer before promotion, and the seven-language release notes from
+`src/i18n/locales/release-notes.json` are the published release body.
+
+This receipt confirms public asset inventory and a green signed publication run.
+It is not a new downloaded-byte verification. Installed-update acceptance for
+1.1.0 → 1.1.1 is still unrecorded on every platform and is recorded in
+[VALIDATION_STATUS.md](VALIDATION_STATUS.md) when the owner reports it.
+
+## v1.1.1 release preparation — 2026-12-27
+
+A patch release with one desktop fix: macOS uses the native window frame again.
+The macOS-only platform config `src-tauri/tauri.macos.conf.json` keeps native
+decorations for rounded corners, uses an overlay title bar with a hidden title
+and positions the traffic-light controls; `TitleBar.vue` hides its custom
+Windows-style controls on macOS. Windows and Linux are unchanged.
+
+- **Version.** `package.json`, `Cargo.toml` (`[workspace.package]`),
+  `src-tauri/tauri.conf.json` and `Cargo.lock` are synchronized at `1.1.1`, and
+  the seven-language release notes are authored in
+  `src/i18n/locales/release-notes.json`.
+- **Schema.** No change: the database stays at v30 from 1.1.0.
+- **Channel.** A normal release with `--draft=false`, never a prerelease.
+- **Desktop trust.** No change to the signing trust, installer identity or
+  macOS entitlements.
+- **CLI binary.** `omera-cli` is built from the workspace but is not bundled by
+  the desktop installer in this release; see [CLI.md](CLI.md).
+
+Acceptance for this tag extends the ledger line started by 1.1.0: 1.1.0 → 1.1.1
+has no record on any platform yet, and it is recorded in
+[VALIDATION_STATUS.md](VALIDATION_STATUS.md) when the owner reports it.
+
 ## v1.1.0 published release receipt — recorded 2026-12-25
 
 [v1.1.0](https://github.com/BerryUIKI/Omera/releases/tag/v1.1.0) was published
