@@ -38,6 +38,7 @@ statements about shipped behavior.
 - [Motion score design](MOTION_SCORE_DESIGN.md) — algorithm, persistence and compute trigger for the last Milestone 15 facet
 - [Image transformation plan](IMAGE_TRANSFORM_PLAN.md) — export, import and batch transform phases
 - [Multi-database collaboration RFC](MULTI_DATABASE_COLLABORATION_RFC.md) — deferred remote database direction
+- [Team libraries and collaboration plan](TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md) — agreed model for one library per team, personal libraries and long-term accounts/permissions
 
 ## User wiki
 

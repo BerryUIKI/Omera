@@ -236,7 +236,7 @@ node scripts/generate-og-card.mjs         # site/assets/og/omera-link-card.png
 
 **仍在進行。** 里程碑 15（影片）程式碼已完成，等待真實素材驗證；里程碑 17（ComfyUI 工作室）還有管線深度待補。
 
-**接下來。** 里程碑 18 與 19 在 1.0 之後 —— 區域網路 Web 夥伴與色彩分析，其中色彩分析優先，因為匯入時已經擷取了 Eagle 調色盤。*Reference to generation* 一併順延到這裡。
+**接下來。** 里程碑 25–27 規劃團隊工作流：桌面端多庫切換、單寫者團隊工作流，以及遠期的團隊協作與帳號權限；里程碑 18 與 19（區域網路 Web 夥伴、色彩分析）與 *reference to generation* 在其後。詳見 [TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md](docs/TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md)。
 
 [完整清單 →](docs/ROADMAP.md)
 

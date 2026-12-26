@@ -232,8 +232,8 @@ function roadmap(c) {
   const parts = [
     box(0, 0, 1200, 800, { fill: c.frame, radius: 0 }),
     text(40, 52, "Omera roadmap", { size: 22, weight: 600, fill: c.primary, tracking: "-0.5" }),
-    text(40, 78, "Status at 1.1.0 · December 2026", { size: 11, family: MONO, fill: c.muted }),
-    text(1160, 52, "v1.1.0 published 2026-12-25", { size: 11, family: MONO, fill: c.value, anchor: "end" }),
+    text(40, 78, "Status at 1.1.1 · December 2026", { size: 11, family: MONO, fill: c.muted }),
+    text(1160, 52, "v1.1.1 published 2026-12-26", { size: 11, family: MONO, fill: c.value, anchor: "end" }),
     text(1160, 74, "Full checklist → docs/ROADMAP.md", { size: 11, family: MONO, fill: c.muted, anchor: "end" }),
     rule(40, 96, 1160, 96, c.rule),
   ];
@@ -242,7 +242,7 @@ function roadmap(c) {
   const numbers = [
     ["19", "milestones complete"],
     ["2", "in progress"],
-    ["2", "planned"],
+    ["5", "planned"],
   ];
   numbers.forEach(([value, label], index) => {
     const x = 40 + index * 200;
@@ -343,14 +343,25 @@ function roadmap(c) {
       ],
     },
     {
+      title: "Team libraries", range: "Milestones 25–27", state: "planned",
+      items: [
+        "Desktop multi-library switching — next",
+        "Per-library cache and config isolation",
+        "One writer per team library — NAS",
+        "Remote roots, read-only links, manifests",
+        "Team studio: accounts and permissions",
+        "Concurrent editing — long-term",
+      ],
+    },
+    {
       title: "Still open after 1.0", range: "Milestones 15, 17, 18, 19", state: "4 open",
       items: [
         "Milestone 15 video — code complete, unvalidated",
         "Milestone 17 ComfyUI studio — pipeline depth",
         "Milestone 18 LAN web companion — after 1.0",
         "Milestone 19 colour analytics — after 1.0",
-        "Requested next: colour analytics first",
         "Reference to generation moved here from 0.9.0",
+        "Milestones 18 and 19 follow team libraries",
       ],
     },
   ];
@@ -387,8 +398,8 @@ function roadmap(c) {
   }));
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800" role="img" aria-labelledby="title desc">
-<title id="title">Omera roadmap status at 1.1.0</title>
-<desc id="desc">Nineteen milestones are complete and two are in progress. Milestone 23 shipped the 1.0 identity as v1.0.0 on 2026-12-13, and Milestone 24 shipped the CLI and MCP surface as v1.1.0 on 2026-12-25. Reference to generation was deferred past 1.0.0, and Milestones 18 and 19 follow.</desc>
+<title id="title">Omera roadmap status at 1.1.1</title>
+<desc id="desc">Nineteen milestones are complete, two are in progress and five are planned. Milestone 23 shipped the 1.0 identity as v1.0.0 on 2026-12-13, Milestone 24 shipped the CLI and MCP surface as v1.1.0 on 2026-12-25, and v1.1.1 shipped the native macOS window chrome on 2026-12-26. Milestones 25–27 plan team libraries and collaboration; reference to generation was deferred past 1.0.0, and Milestones 18 and 19 follow.</desc>
 ${BANNER}
 ${parts.join("\n")}
 </svg>
