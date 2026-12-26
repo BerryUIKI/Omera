@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { t } from "../i18n";
+import { isMacOS } from "../utils/platform";
 import BrandMark from "./BrandMark.vue";
 
 defineProps<{
@@ -15,6 +16,10 @@ const emit = defineEmits<{
 }>();
 
 const appWindow = getCurrentWindow();
+// macOS uses the native traffic-light controls (tauri.macos.conf.json keeps
+// decorations on with an overlay title bar), so the custom buttons are only
+// rendered on Windows/Linux.
+const isMac = isMacOS();
 const isMaximized = ref(false);
 let unlistenResize: UnlistenFn | null = null;
 
@@ -68,7 +73,14 @@ async function onClose() {
 </script>
 
 <template>
-  <header class="titlebar" data-tauri-drag-region @dblclick="onToggleMaximize">
+  <!-- On macOS the overlay title bar already handles double-click zoom, so
+       only Windows/Linux need the explicit handler. -->
+  <header
+    class="titlebar"
+    :class="{ 'is-macos': isMac }"
+    data-tauri-drag-region
+    @dblclick="isMac ? undefined : onToggleMaximize"
+  >
     <div class="titlebar-left">
       <!-- Leading Slot (e.g. Sidebar toggle button before logo) -->
       <slot name="leading"></slot>
@@ -103,47 +115,49 @@ async function onClose() {
     <div class="titlebar-controls">
       <slot name="actions"></slot>
 
-      <button
-        type="button"
-        class="control-btn minimize"
-        title="Minimize"
-        aria-label="Minimize"
-        @click="onMinimize"
-      >
-        <svg viewBox="0 0 12 12" width="11" height="11">
-          <path d="M 1 6.5 L 11 6.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
-        </svg>
-      </button>
+      <template v-if="!isMac">
+        <button
+          type="button"
+          class="control-btn minimize"
+          title="Minimize"
+          aria-label="Minimize"
+          @click="onMinimize"
+        >
+          <svg viewBox="0 0 12 12" width="11" height="11">
+            <path d="M 1 6.5 L 11 6.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
+        </button>
 
-      <button
-        type="button"
-        class="control-btn maximize"
-        :title="isMaximized ? 'Restore Down' : 'Maximize'"
-        :aria-label="isMaximized ? 'Restore Down' : 'Maximize'"
-        @click="onToggleMaximize"
-      >
-        <!-- Maximize icon -->
-        <svg v-if="!isMaximized" viewBox="0 0 12 12" width="11" height="11">
-          <rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.2" rx="1" />
-        </svg>
-        <!-- Restore down icon -->
-        <svg v-else viewBox="0 0 12 12" width="11" height="11">
-          <rect x="3.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1" rx="0.5" />
-          <path d="M 1.5 4.5 L 1.5 10.5 L 7.5 10.5 L 7.5 4.5 Z" fill="var(--color-bg-app)" stroke="currentColor" stroke-width="1" />
-        </svg>
-      </button>
+        <button
+          type="button"
+          class="control-btn maximize"
+          :title="isMaximized ? 'Restore Down' : 'Maximize'"
+          :aria-label="isMaximized ? 'Restore Down' : 'Maximize'"
+          @click="onToggleMaximize"
+        >
+          <!-- Maximize icon -->
+          <svg v-if="!isMaximized" viewBox="0 0 12 12" width="11" height="11">
+            <rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.2" rx="1" />
+          </svg>
+          <!-- Restore down icon -->
+          <svg v-else viewBox="0 0 12 12" width="11" height="11">
+            <rect x="3.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1" rx="0.5" />
+            <path d="M 1.5 4.5 L 1.5 10.5 L 7.5 10.5 L 7.5 4.5 Z" fill="var(--color-bg-app)" stroke="currentColor" stroke-width="1" />
+          </svg>
+        </button>
 
-      <button
-        type="button"
-        class="control-btn close"
-        title="Close"
-        aria-label="Close"
-        @click="onClose"
-      >
-        <svg viewBox="0 0 12 12" width="11" height="11">
-          <path d="M 2 2 L 10 10 M 10 2 L 2 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
-        </svg>
-      </button>
+        <button
+          type="button"
+          class="control-btn close"
+          title="Close"
+          aria-label="Close"
+          @click="onClose"
+        >
+          <svg viewBox="0 0 12 12" width="11" height="11">
+            <path d="M 2 2 L 10 10 M 10 2 L 2 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </template>
     </div>
   </header>
 </template>
@@ -169,6 +183,12 @@ async function onClose() {
   height: 100%;
   flex-shrink: 0;
   min-width: 0;
+}
+
+/* macOS: leave room for the native traffic-light controls at the top-left
+ * (tauri.macos.conf.json positions them at x=16 in a 48 px overlay title bar). */
+.titlebar.is-macos .titlebar-left {
+  padding-left: 76px;
 }
 
 .titlebar-brand {

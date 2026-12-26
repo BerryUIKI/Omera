@@ -20,7 +20,7 @@ The Rust backend is structured as a modular Cargo workspace rooted at `/Cargo.to
 
 | Crate Path | Role & Responsibility | Key Dependencies |
 | :--- | :--- | :--- |
-| **`src-tauri/`** | Thin application shell. Manages window state, frameless window decorations, app lifecycle, updater, watcher, cloud backup/sync orchestration and legacy migration coordination, and exposes IPC endpoints to the frontend. | `tauri`, `tauri-plugin-dialog`, `tauri-plugin-opener`, `notify`, `keyring`, internal crates |
+| **`src-tauri/`** | Thin application shell. Manages window state and platform window chrome (`tauri.conf.json` + `tauri.macos.conf.json`), app lifecycle, updater, watcher, cloud backup/sync orchestration and legacy migration coordination, and exposes IPC endpoints to the frontend. | `tauri`, `tauri-plugin-dialog`, `tauri-plugin-opener`, `notify`, `keyring`, internal crates |
 | **`crates/omera-domain/`** | Pure domain models, value objects, metadata formats (`MetadataFormat`), sort criteria, search parsing, stacking plans, transform and collaboration types. Zero I/O dependencies. | `serde`, `serde_json` |
 | **`crates/omera-metadata/`** | Container sniffers (`detect_container`), Git LFS pointer detection (`lfs`), and metadata extractors for WebUI (A1111/SD.Next), ComfyUI, NovelAI, Fooocus, InvokeAI, EasyDiffusion, LoRA, EXIF, MP4/WebM video, and `.txt`/`.json` sidecars. | `omera-domain`, `kamadak-exif`, `serde_json` |
 | **`crates/omera-scan/`** | Recursive recovery scanner plus path-targeted reconciliation, thumbnail generation and manifests, AIGC pipeline, file operations, batch transform/export, and standalone HTML showcase. Uses incremental fingerprinting `(size_bytes, modified_at)`, batches database upserts, and emits progress events. | `omera-domain`, `omera-metadata`, `omera-storage`, `walkdir`, `image`, `rayon`, `trash`, `zip` |
@@ -72,7 +72,7 @@ All user metadata, albums, tags, and cached checkpoint models are persisted in a
 The frontend is built with **Vue 3 Composition API** + **TypeScript** + **Vite**:
 
 ### 1. Studio Layout Architecture
-- **Frameless Window (`TitleBar.vue`)**: Implements custom Windows/macOS/Linux frameless window controls with `@tauri-apps/api/window` and titlebar dragging.
+- **Window chrome (`TitleBar.vue`)**: Windows and Linux use a frameless window (`tauri.conf.json` `decorations: false`) with custom minimize/maximize/close controls. macOS merges `tauri.macos.conf.json` at build time: it keeps native decorations for rounded corners and native traffic lights, sets `titleBarStyle: "Overlay"` with `hiddenTitle`, positions the traffic lights for the 48 px title bar, and the component hides its custom controls and reserves the top-left inset (`is-macos`). Dragging uses `data-tauri-drag-region`; double-click zoom is handled by the overlay title bar on macOS and by the component elsewhere.
 - **Integrated MenuBar (`MenuBar.vue`)**: Desktop dropdown menus (`File`, `Edit`, `View`, `Tools`, `Help`) with clean single-language rendering.
 - **Left Navigation (`Sidebar.vue`)**: Collapsible navigation bar managing library views, recursive folder trees, color tags, and smart albums.
 - **Center Canvas (`VirtualGrid.vue` & `FileList.vue`)**: Virtualized fixed-width Grid and Waterfall layouts. Viewport resizing changes column count without stretching cards; per-column binary search limits scroll-time visibility work to the active window.
