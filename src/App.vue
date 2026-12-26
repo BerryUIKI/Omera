@@ -3056,10 +3056,9 @@ function onResetZoom() {
         <!-- Toggle Sidebar Button (Eagle style at far left before software name) -->
         <button
           type="button"
-          class="titlebar-quick-btn"
+          class="titlebar-quick-btn titlebar-leading-btn"
           :class="{ active: sidebarOpen }"
           :title="sidebarOpen ? t.nav.hideSidebar : t.nav.showSidebar"
-          style="margin-left: 8px;"
           @click="sidebarOpen = !sidebarOpen"
         >
           <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
@@ -3815,6 +3814,10 @@ function onResetZoom() {
   cursor: pointer;
   transition: background-color var(--om-dur-micro) var(--om-ease-standard),
     color var(--om-dur-micro) var(--om-ease-standard);
+}
+
+.titlebar-leading-btn {
+  margin-left: 8px;
 }
 
 .titlebar-quick-btn:hover {
