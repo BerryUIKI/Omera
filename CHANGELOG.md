@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-27
+
+A patch release with one desktop fix: macOS uses the native window frame again.
+Windows and Linux are unchanged.
+
+**Compatibility.** No database schema change (stays at v30), no library or
+settings migration, and no change to identity, update trust or `omera-cli`.
+Installed libraries open unchanged.
+
+### Fixed
+
+- **Native macOS window chrome** ([#546](https://github.com/BerryUIKI/Omera/pull/546)).
+  `src-tauri/tauri.conf.json` disables window decorations for the custom
+  frameless title bar used on Windows and Linux. On macOS that produced a
+  borderless window: the corners were square and the custom Windows-style
+  minimize/maximize/close buttons were shown on the right. A macOS-only
+  platform config (`src-tauri/tauri.macos.conf.json`, merged by Tauri at build
+  time) now keeps native decorations for rounded corners, uses an overlay
+  title bar with a hidden title, and positions the native traffic-light
+  controls for the 48 px title bar. `TitleBar.vue` hides its custom controls on
+  macOS, reserves the top-left inset for the traffic lights and leaves
+  double-click zoom to the overlay title bar. Dragging, the title bar contents
+  and the menu bar are unchanged.
+
 ## [1.1.0] - 2026-12-25
 
 Omera 1.1 is the CLI and MCP release: the full [CLI/MCP RFC](docs/CLI_MCP_RFC.md)
