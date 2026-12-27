@@ -2,6 +2,7 @@
 
 pub mod args;
 pub mod commands;
+pub mod curation;
 pub mod error;
 pub mod file_ops;
 pub mod hashing;

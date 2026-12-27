@@ -84,6 +84,18 @@ struct PortableManifest {
     projects: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     taxonomy: Vec<Value>,
+    /// Tag definitions (`name`, `color`). Absent in pre-curation manifests.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<crate::curation::ManifestTag>,
+    /// User album definitions (`name`, `description`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    albums: Vec<crate::curation::ManifestAlbum>,
+    /// Per-asset curation keyed by `asset_id`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    curation: Vec<crate::curation::ManifestAssetCuration>,
+    /// Folder tags keyed by `root_id`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    folder_tags: Vec<crate::curation::ManifestFolderTags>,
 }
 
 fn registry_error(error: RegistryError) -> CliError {
@@ -402,6 +414,20 @@ pub fn libraries_export_manifest(
         .iter()
         .filter_map(|asset| asset.asset_id.clone())
         .collect();
+    let curation_pairs: Vec<(i64, Option<String>)> = files
+        .iter()
+        .filter_map(|file| {
+            let id = file.id?;
+            let asset_id = identities
+                .get(&id)
+                .and_then(|identity| identity.asset_id.clone());
+            Some((id, asset_id))
+        })
+        .collect();
+    let tags = crate::curation::manifest_tags(&db)?;
+    let albums = crate::curation::manifest_albums(&db)?;
+    let curation = crate::curation::manifest_asset_curation(&db, &curation_pairs)?;
+    let folder_tags = crate::curation::manifest_folder_tags(&db)?;
     let relations = crate::relations::manifest_relations(&db, &asset_ids)?;
     let version_rows = db.asset_versions_for(&asset_ids)?;
     let mut versions: Vec<Value> = version_rows
@@ -473,6 +499,10 @@ pub fn libraries_export_manifest(
         versions,
         projects,
         taxonomy,
+        tags,
+        albums,
+        curation,
+        folder_tags,
     };
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| CliError::domain("serialization_error", error.to_string()))?;
@@ -488,6 +518,10 @@ pub fn libraries_export_manifest(
         "version_count": manifest.versions.len(),
         "project_count": manifest.projects.len(),
         "taxonomy_count": manifest.taxonomy.len(),
+        "tag_count": manifest.tags.len(),
+        "album_count": manifest.albums.len(),
+        "curation_count": manifest.curation.len(),
+        "folder_tag_count": manifest.folder_tags.len(),
         "overwritten": overwritten,
     }))
 }
@@ -1193,6 +1227,41 @@ pub fn libraries_import_manifest(
         .collect();
     let (taxonomy_imported, taxonomy_skipped) =
         db.import_taxonomies(&taxonomy_rows, args.dry_run)?;
+    // Dry-run curation reports use the asset and root ids the import loop
+    // above would resolve, including rows it would index or register.
+    let dry_run_assets: std::collections::HashSet<String> = asset_outputs
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.get("status").and_then(Value::as_str),
+                Some("matched" | "linked" | "would_link" | "indexed" | "would_index")
+            )
+        })
+        .filter_map(|entry| entry.get("asset_id").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect();
+    let dry_run_roots: std::collections::HashSet<String> = root_outputs
+        .iter()
+        .filter(|(_, entry)| {
+            matches!(
+                entry.get("status").and_then(Value::as_str),
+                Some("mapped" | "would_remap" | "registered" | "would_register" | "existing")
+            )
+        })
+        .map(|(root_id, _)| root_id.clone())
+        .collect();
+    let curation = crate::curation::import_manifest_curation(
+        &db,
+        &crate::curation::CurationImport {
+            tags: &manifest.tags,
+            albums: &manifest.albums,
+            asset_rows: &manifest.curation,
+            folder_tags: &manifest.folder_tags,
+            dry_run_assets: &dry_run_assets,
+            dry_run_roots: &dry_run_roots,
+        },
+        args.dry_run,
+    )?;
     let mut roots: Vec<Value> = root_outputs.into_values().collect();
     roots.sort_by(|left, right| {
         left.get("root_id")
@@ -1222,6 +1291,16 @@ pub fn libraries_import_manifest(
         "versions_skipped": versions_skipped,
         "taxonomy_imported": taxonomy_imported,
         "taxonomy_skipped": taxonomy_skipped,
+        "tags_created": curation.tags_created,
+        "tags_existing": curation.tags_existing,
+        "albums_created": curation.albums_created,
+        "albums_existing": curation.albums_existing,
+        "curation_imported": curation.curation_imported,
+        "curation_skipped": curation.curation_skipped,
+        "folder_tags_imported": curation.folder_tags_imported,
+        "folder_tags_skipped": curation.folder_tags_skipped,
+        "stacks_imported": curation.stacks_imported,
+        "stacks_skipped": curation.stacks_skipped,
         "assets": asset_outputs,
     }))
 }

@@ -133,8 +133,8 @@ pending migrations under the exclusive schema/recovery lock.
 | `libraries add <NAME> <PATH>` | Additively register an existing `omera.db` (file or containing directory); refuses duplicates and reserved names. |
 | `libraries remove <NAME\|ID>` | Unregister a library; the database and media stay untouched (`data_deleted: false`). |
 | `libraries switch <NAME\|ID>` | Select the active library by updating `library-location.json` after identity validation. |
-| `libraries export-manifest --out <FILE> [--overwrite]` | Export a portable cross-device manifest of all roots and asset identity fields. |
-| `libraries import-manifest <FILE> [--map <ROOT_ID>=<PATH>]... [--dry-run] [--adopt-library-id]` | Resolve a portable manifest against local roots: link asset ids, register mapped roots and index local files. |
+| `libraries export-manifest --out <FILE> [--overwrite]` | Export a portable cross-device manifest of all roots, asset identity fields, and curation (tags, albums, ratings, favorites, notes, NSFW, stacks, folder tags). |
+| `libraries import-manifest <FILE> [--map <ROOT_ID>=<PATH>]... [--dry-run] [--adopt-library-id]` | Resolve a portable manifest against local roots: link asset ids, register mapped roots, index local files and restore curation keyed by `asset_id`. |
 | `assets availability <ID...>` | Live availability (`local`, `missing`, `remote_only`), storage backend and Git LFS pointer state. |
 | `assets fetch <ID...>` | Explicitly materialize Git LFS pointer assets after verifying the pointer's SHA-256 object id and size. |
 | `assets hash <ID...> [--limit N] [--detach]` | Hash unhashed assets (or the explicit ids) into `content_sha256` through a resumable `hash` job (default 200 per call, max 10,000). |
@@ -537,6 +537,29 @@ omera-cli libraries import-manifest library-manifest.json \
   `container`, `availability`, `storage_backend` and `remote_size_bytes`.
   Two roots with the same `relative_path` are disambiguated by `root_id`; no
   device-local `file_id` or absolute path is written.
+- Curation is carried in four top-level arrays, all omitted when empty and
+  optional on import so manifests written before curation still load:
+  - `tags`: `{ name, color }` for every tag definition, including unused ones.
+  - `albums`: `{ name, description }` for every user album (system albums are
+    not exported).
+  - `curation`: one row per asset with any curation, keyed by `asset_id`:
+    `tags` (names), `albums` (names), `rating` (1–10 or null), `favorite`,
+    `nsfw`, `notes`, `stack_id` and `stack_order`.
+  - `folder_tags`: `{ root_id, tags, inherit_tags }` for folders that carry
+    folder tags or tag inheritance.
+  The export result reports `tag_count`, `album_count`, `curation_count` and
+  `folder_tag_count`.
+- `libraries import-manifest` restores curation after resolving assets and
+  roots: missing tags and albums are created (an existing tag's empty color or
+  album's empty description is filled; existing values are kept), tag and
+  album membership is added idempotently, and rating, favorite, NSFW flag,
+  notes and stack membership are set on the local row. Rows whose `asset_id`
+  does not resolve locally are skipped. The result reports `tags_created`,
+  `tags_existing`, `albums_created`, `albums_existing`, `curation_imported`,
+  `curation_skipped`, `folder_tags_imported`, `folder_tags_skipped`,
+  `stacks_imported` and `stacks_skipped`; `--dry-run` reports the same counts
+  without writing. Re-importing the same manifest never duplicates tags,
+  albums, memberships or stacks.
 - `libraries import-manifest` checks the manifest `library_id` against the
   opened library (`manifest_library_mismatch`, exit 4) unless
   `--adopt-library-id` is passed. Explicit `--map <root_id>=<path>` bindings
@@ -597,6 +620,32 @@ omera-cli compare 10 12 --include-raw
   import-manifest` restores edges whose two assets resolve locally
   (`relations_imported`, `relations_skipped`; duplicates are skipped
   idempotently). CSV export manifests keep their stable column layout.
+
+## Curation in portable manifests
+
+```bash
+omera-cli libraries export-manifest --out library-manifest.json
+omera-cli libraries import-manifest library-manifest.json --dry-run
+omera-cli libraries import-manifest library-manifest.json
+```
+
+- Tags (`name`, `color`), user albums (`name`, `description`), per-asset
+  curation (`tags`, `albums`, `rating`, `favorite`, `nsfw`, `notes`,
+  `stack_id`, `stack_order`) and folder tags (`root_id`, `tags`,
+  `inherit_tags`) travel in the portable manifest keyed by `asset_id` (and
+  `root_id` for folders). The single-library `export-manifest` JSON adds a
+  per-asset `curation` array for the selected ids; CSV keeps its columns.
+- `libraries import-manifest` restores curation for every asset that resolves
+  locally, creates missing tags and albums, and never duplicates tags, album
+  memberships or stacks on a re-run. Existing tag colors and album descriptions
+  are kept; only empty ones are filled. `--dry-run` writes nothing and reports
+  the same counts as the real run. Manifests written before curation fields
+  existed (no `tags`, `albums`, `curation` or `folder_tags` keys) still import.
+- The result adds `tags_created`, `tags_existing`, `albums_created`,
+  `albums_existing`, `curation_imported`, `curation_skipped`,
+  `folder_tags_imported`, `folder_tags_skipped`, `stacks_imported` and
+  `stacks_skipped`; `libraries export-manifest` adds `tag_count`,
+  `album_count`, `curation_count` and `folder_tag_count`.
 
 ## Version management (M7+)
 
@@ -906,8 +955,12 @@ source-overlap guard).
   `filename_template` default `{name}`, `max_edge`, `overwrite`, `dry_run`,
   `plan_id`, `wait_seconds`) runs the shared export pipeline.
 - `export_manifest` (`file_ids`, `out`, optional `format` `json|csv`,
-  `overwrite`) writes the identity manifest; 1–100 ids, over the cap returns
-  `payload_too_large`.
+  `overwrite`) writes the identity manifest with per-asset `curation`
+  (tags, albums, rating, favorite, nsfw, notes, stack) for the selected
+  assets; 1–100 ids, over the cap returns `payload_too_large`. Full library
+  curation export and import (tag/album definitions, folder tags, stacks) is
+  the `omera-cli libraries export-manifest|import-manifest` pair; no MCP tool
+  wraps the portable library manifest yet.
 
 `dry_run` defaults to `false` for transform/export (unlike the destructive
 library file tools) and `wait_seconds` (1–300) opts into an inline bounded
@@ -1124,7 +1177,8 @@ renames, moves and cross-device manifest import.
 `(library_id, root_id, relative_path)` is the unambiguous location key when a
 library has several roots and is the cross-device manifest matching key.
 `libraries export-manifest` / `libraries import-manifest` exchange portable
-asset identity with stable `asset_id` and per-device `root_id` mappings;
+asset identity with stable `asset_id` and per-device `root_id` mappings, plus
+tags, albums, ratings, favorites, notes, NSFW flags, stacks and folder tags;
 `folders remap` updates local path bindings without moving media.
 
 ## Known limitations

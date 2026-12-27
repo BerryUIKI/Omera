@@ -1589,6 +1589,8 @@ pub fn run_export_manifest(
             })
         })
         .collect();
+    let identities = db.file_asset_identities(&selected_ids)?;
+    let curation = crate::curation::curation_rows_for_assets(&db, &identities, &selected_ids)?;
     let bytes = if format == "csv" {
         manifest_csv(&assets).into_bytes()
     } else {
@@ -1602,6 +1604,7 @@ pub fn run_export_manifest(
             "final_asset_ids": final_asset_ids,
             "projects": projects,
             "taxonomy": taxonomy,
+            "curation": curation,
         });
         serde_json::to_vec_pretty(&document)
             .map_err(|error| CliError::domain("serialization_error", error.to_string()))?
@@ -1622,5 +1625,6 @@ pub fn run_export_manifest(
         "final_asset_ids": final_asset_ids,
         "projects": projects,
         "taxonomy": taxonomy,
+        "curation": curation,
     }))
 }

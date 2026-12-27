@@ -31,8 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offers create-new and register-existing forms. Onboarding now distinguishes
   "Create a new library" from "Open an existing library" (register and switch,
   no database copy), and the status bar shows the active library name.
-- **`omera-cli` release archives** ([#549](https://github.com/BerryUIKI/Omera/issues/549)).
-  Every release now publishes `omera-cli-<version>-windows-x64.zip`,
+- **`omera-cli` release archives** ([#549](https://github.com/BerryUIKI/Omera/issues/549)). Every release now publishes `omera-cli-<version>-windows-x64.zip`,
   `omera-cli-<version>-macos-aarch64.zip` and
   `omera-cli-<version>-linux-x64.zip`, each with a `.minisig` signature made
   with the pinned update key. Archives contain the binary (with the executable
@@ -43,6 +42,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks the archive packaging. The desktop installer still does not bundle
   `omera-cli` or add it to `PATH`; `docs/CLI.md` and the READMEs list the
   archives and the absolute-path MCP configuration per platform.
+- **Curation in portable manifests** ([#551](https://github.com/BerryUIKI/Omera/issues/551)).
+  `omera-cli libraries export-manifest` now carries tag definitions
+  (`name`, `color`), user albums (`name`, `description`), per-asset curation
+  (`tags`, `albums`, `rating`, `favorite`, `nsfw`, `notes`, `stack_id`,
+  `stack_order`) and folder tags (`root_id`, `tags`, `inherit_tags`), all keyed
+  by stable `asset_id`/`root_id`. `libraries import-manifest` restores them
+  idempotently, creating missing tags and albums, skipping unresolved assets,
+  and reporting counts that `--dry-run` also returns without writing. Existing
+  manifests without curation fields still import. The single-library
+  `export-manifest` JSON adds a per-asset `curation` array; CSV columns are
+  unchanged.
 
 ### Changed
 
