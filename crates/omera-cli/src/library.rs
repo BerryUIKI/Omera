@@ -138,6 +138,13 @@ pub fn resolve(global: &GlobalOptions) -> Result<ResolvedLibrary, CliError> {
 }
 
 impl ResolvedLibrary {
+    /// Library-scoped state root for caches and per-library files. The default
+    /// library keeps the historical app-data root; registered libraries use
+    /// `<data-dir>/libraries/<library_id>`.
+    pub fn state_root(&self) -> PathBuf {
+        omera_storage::library_location::library_state_root(&self.data_dir, &self.db_path)
+    }
+
     /// Open the resolved library read-only and validate any requested name.
     ///
     /// M1 reads never write. A named library other than `active`/`default`

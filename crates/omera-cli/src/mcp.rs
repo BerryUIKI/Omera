@@ -344,6 +344,16 @@ impl ServerState {
         })
     }
 
+    /// Library-scoped state root for the pinned database.
+    fn state_root(&self) -> PathBuf {
+        omera_storage::library_location::library_state_root(
+            &self.data_dir,
+            &resolve(&self.global)
+                .map(|resolved| resolved.db_path)
+                .unwrap_or_else(|_| self.data_dir.join("omera.db")),
+        )
+    }
+
     fn open_pinned_db(&self) -> Result<Database, CliError> {
         let resolved = resolve(&self.global)?;
         let db = resolved.open_read_only()?;
@@ -3027,7 +3037,12 @@ fn tool_get_thumbnail(
     let db = state.open_pinned_db()?;
     let file = preview::require_file(&db, file_id)?;
     preview::ensure_preview_nsfw_allowed(std::slice::from_ref(&file), include_nsfw)?;
-    let rendered = preview::render_thumbnail(&state.data_dir, &file, max_edge, PreviewFormat::Png)?;
+    let rendered = preview::render_thumbnail(
+        &state.state_root(),
+        &file,
+        max_edge,
+        PreviewFormat::Png,
+    )?;
     let mime_type = rendered.mime_type();
     let width = rendered.width;
     let height = rendered.height;
@@ -3115,7 +3130,7 @@ fn tool_get_contact_sheet(
     }
     preview::ensure_preview_nsfw_allowed(&files, include_nsfw)?;
     let sheet = preview::render_contact_sheet(
-        &state.data_dir,
+        &state.state_root(),
         &files,
         columns,
         max_edge,
