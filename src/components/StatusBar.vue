@@ -39,6 +39,14 @@ const progressPercent = computed(() => {
   return Math.min(100, Math.round((props.progress.scanned / props.progress.found) * 100));
 });
 
+const libraryLabel = computed(() => {
+  const info = props.info;
+  if (!info) return "";
+  if (info.library_name) return info.library_name;
+  if (info.library_id && info.library_id !== "default") return info.library_id.slice(0, 8);
+  return "";
+});
+
 const thumbPercent = computed(() => {
   if (!props.thumbProgress || props.thumbProgress.total === 0) return 0;
   return Math.min(100, Math.round((props.thumbProgress.current / props.thumbProgress.total) * 100));
@@ -67,7 +75,7 @@ const thumbPercent = computed(() => {
     <!-- Center: App / DB Meta -->
     <div class="status-center">
       <span v-if="info" class="db-indicator" :title="info.database_path">
-        SQLite v{{ info.schema_version }} · {{ info.database_path.split(/[\\/]/).pop() }}
+        <template v-if="libraryLabel">{{ libraryLabel }} · </template>SQLite v{{ info.schema_version }} · {{ info.database_path.split(/[\\/]/).pop() }}
       </span>
     </div>
 

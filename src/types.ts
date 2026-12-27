@@ -5,6 +5,34 @@ export interface AppInfo {
   app_version: string;
   schema_version: number;
   database_path: string;
+  /** Stable library identity stored in `meta.library_id`. */
+  library_id?: string;
+  /** Registry name of the active library, when it is registered. */
+  library_name?: string;
+}
+
+/** One library in the desktop library list. */
+export interface LibraryEntry {
+  /** Registry name; empty for an unregistered active/default library. */
+  name: string;
+  library_id: string;
+  database_path: string;
+  active: boolean;
+  exists: boolean;
+  registered: boolean;
+  is_default: boolean;
+}
+
+export interface LibrariesView {
+  libraries: LibraryEntry[];
+  active_database_path: string;
+}
+
+export interface LibraryRegistration {
+  name: string;
+  library_id: string;
+  database_path: string;
+  added_at: number;
 }
 
 export type FolderType = "link" | "managed" | "pipeline";
