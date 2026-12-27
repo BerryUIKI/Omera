@@ -31,6 +31,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offers create-new and register-existing forms. Onboarding now distinguishes
   "Create a new library" from "Open an existing library" (register and switch,
   no database copy), and the status bar shows the active library name.
+- **`omera-cli` release archives** ([#549](https://github.com/BerryUIKI/Omera/issues/549)).
+  Every release now publishes `omera-cli-<version>-windows-x64.zip`,
+  `omera-cli-<version>-macos-aarch64.zip` and
+  `omera-cli-<version>-linux-x64.zip`, each with a `.minisig` signature made
+  with the pinned update key. Archives contain the binary (with the executable
+  bit on Unix) and `LICENSE`; packaging refuses a binary whose
+  `omera-cli --json --version` differs from the workspace version. The release
+  workflow builds, signs and uploads the archive on each platform and verifies
+  the downloaded archives before publishing the draft. CI builds the CLI and
+  checks the archive packaging. The desktop installer still does not bundle
+  `omera-cli` or add it to `PATH`; `docs/CLI.md` and the READMEs list the
+  archives and the absolute-path MCP configuration per platform.
 
 ### Changed
 

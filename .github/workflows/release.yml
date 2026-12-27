@@ -108,6 +108,7 @@ jobs:
           pnpm build
           cargo build -p omera --bin verify-update
           node scripts/update-signing.mjs preflight
+          cargo build -p omera-cli --release --target ${{ matrix.target }}
 
       # ── Preflight: validate Developer ID certificate ─────────────────────────
       - name: Validate Developer ID certificate
@@ -416,6 +417,22 @@ jobs:
           node scripts/release-update-assets.mjs upload \
             "${{ matrix.target }}" "$RUNNER_TEMP/${{ matrix.dmg_asset_name }}"
 
+      - name: Build, sign and upload the omera-cli archive
+        if: env.QUALIFICATION_ONLY != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OMERA_UPDATE_SIGNING_KEY: ${{ secrets.OMERA_UPDATE_SIGNING_KEY }}
+          OMERA_UPDATE_SIGNING_PASSWORD: ${{ secrets.OMERA_UPDATE_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          node scripts/package-cli.mjs --upload --target ${{ matrix.target }}
+
+      - name: Verify the omera-cli archive
+        if: env.QUALIFICATION_ONLY == 'true'
+        run: |
+          set -euo pipefail
+          node scripts/package-cli.mjs --check --target ${{ matrix.target }}
+
       - name: Sign and verify final qualification installers
         if: env.QUALIFICATION_ONLY == 'true'
         env:
@@ -511,6 +528,7 @@ jobs:
           pnpm build
           cargo build -p omera --bin verify-update
           node scripts/update-signing.mjs preflight
+          cargo build -p omera-cli --release --target ${{ matrix.target }}
 
       - name: Build Tauri application
         uses: tauri-apps/tauri-action@v0
@@ -533,6 +551,16 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/release-update-assets.mjs upload "${{ matrix.target }}"
+
+      - name: Build, sign and upload the omera-cli archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OMERA_UPDATE_SIGNING_KEY: ${{ secrets.OMERA_UPDATE_SIGNING_KEY }}
+          OMERA_UPDATE_SIGNING_PASSWORD: ${{ secrets.OMERA_UPDATE_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          node scripts/package-cli.mjs --upload --target ${{ matrix.target }}
 
       - name: Preserve production verifier for publication gate
         if: matrix.os_name == 'Linux'
@@ -603,6 +631,7 @@ jobs:
           chmod +x target/debug/verify-update
           gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/signed-release" --repo "$GITHUB_REPOSITORY"
           node scripts/release-update-assets.mjs verify "$RUNNER_TEMP/signed-release"
+          node scripts/package-cli.mjs --verify "$RUNNER_TEMP/signed-release"
 
       - name: Generate multilingual release notes
         env:
@@ -612,6 +641,25 @@ jobs:
                 || github.ref_name }}
         run: |
           node scripts/generate-release-notes.mjs "$RELEASE_TAG" --output release_notes.md
+
+      - name: Require release notes to list the omera-cli archives
+        env:
+          RELEASE_TAG: >-
+            ${{ github.event_name == 'workflow_dispatch'
+                && inputs.tag_name
+                || github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          for asset in \
+            "omera-cli-${version}-windows-x64.zip" \
+            "omera-cli-${version}-macos-aarch64.zip" \
+            "omera-cli-${version}-linux-x64.zip"; do
+            if ! grep -qF "$asset" release_notes.md; then
+              echo "::error::Release notes must list the omera-cli archive $asset"
+              exit 1
+            fi
+          done
 
       - name: Promote draft release to published
         env:

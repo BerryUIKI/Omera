@@ -81,6 +81,11 @@ jobs:
       - name: Check the capture extension packages cleanly
         run: node scripts/package-extension.mjs --check
 
+      - name: Check the omera-cli archive packages cleanly
+        run: |
+          cargo build -p omera-cli
+          node scripts/package-cli.mjs --check
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 

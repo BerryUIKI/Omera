@@ -31,6 +31,35 @@ cargo build -p omera-cli --release
 ./target/release/omera-cli --help
 ```
 
+### Release archives
+
+Every release publishes `omera-cli` as a signed ZIP beside the desktop
+installers, one per supported desktop target:
+
+| Target | Archive | Binary inside |
+| --- | --- | --- |
+| Windows x64 (`x86_64-pc-windows-msvc`) | `omera-cli-<version>-windows-x64.zip` | `omera-cli.exe` |
+| macOS Apple Silicon (`aarch64-apple-darwin`) | `omera-cli-<version>-macos-aarch64.zip` | `omera-cli` |
+| Linux x64 (`x86_64-unknown-linux-gnu`) | `omera-cli-<version>-linux-x64.zip` | `omera-cli` |
+
+Each archive holds the binary and `LICENSE` at its root, with the executable bit
+set on Unix, and has an adjacent `.minisig` signature made with the same pinned
+update key as the installers (`src-tauri/update-public-key.txt`). `omera-cli
+--version` (and `--json --version`) reports the workspace version; release
+packaging refuses a binary whose version differs from the release. Verify a
+download with `verify-update <public-key-file> <archive>` before unzipping.
+
+The desktop installer does not bundle `omera-cli`; it is not added to `PATH`.
+Unzip it anywhere and reference the absolute path in MCP client configurations:
+
+- Windows: `"command": "C:\\Tools\\omera-cli\\omera-cli.exe", "args": ["mcp"]`
+- macOS/Linux: `"command": "/opt/omera-cli/omera-cli", "args": ["mcp"]`
+
+When the binary is on `PATH`, `"command": "omera-cli"` works as well. The
+release workflow builds the archive on each platform with the workspace CLI
+tests, signs it, and verifies the downloaded archives before publishing the
+draft.
+
 ## Library resolution
 
 The CLI resolves the library the same way as the desktop app:
@@ -1145,7 +1174,9 @@ asset identity with stable `asset_id` and per-device `root_id` mappings;
   `jobs resume`.
 - The `app_running_hint` is a best-effort process-name check and may be `null`
   when the lookup tool is unavailable.
-- Packaging: no installer/PATH integration yet; build the binary with
-  `cargo build -p omera-cli --release` and invoke it by path, or reference its
-  absolute path in MCP client configurations (`"command": "/path/to/omera-cli",
-  "args": ["mcp"]`). The desktop installer does not bundle `omera-cli`.
+- Packaging: `omera-cli` ships as a signed archive beside the desktop
+  installers (see [Release archives](#release-archives)); the desktop installer
+  does not bundle it and does not add it to `PATH`. Unzip the archive for your
+  platform and reference the absolute path in MCP client configurations
+  (`"command": "/path/to/omera-cli", "args": ["mcp"]`), or put it on `PATH`
+  yourself.

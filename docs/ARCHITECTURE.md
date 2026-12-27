@@ -93,7 +93,8 @@ The frontend is built with **Vue 3 Composition API** + **TypeScript** + **Vite**
 - **Updater (`src/utils/updater.ts` & `UpdateModal.vue`)**: SemVer comparison against GitHub Releases API with automated asset matching and release notes rendering.
   Download and installation both use the streaming Minisign verifier in
   `src-tauri/src/update_verification.rs`. Release tooling shares that verifier,
-  pins the public build input and verifies final draft installers before publication.
+  pins the public build input and verifies final draft installers and the
+  `omera-cli` release archives before publication.
   See [SIGNED_UPDATES.md](SIGNED_UPDATES.md) for key custody and qualification gates.
 - **Civitai lookups (`src-tauri/src/civitai.rs`)**: By-hash model lookups are
   cached in the `civitai_cache` table (schema v18) and previews are downloaded

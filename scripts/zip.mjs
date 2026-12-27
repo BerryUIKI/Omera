@@ -37,6 +37,11 @@ export function writeZip(target, entries, { modified = new Date() } = {}) {
     const raw = Buffer.isBuffer(entry.data) ? entry.data : readFileSync(entry.data);
     const compressed = deflateRawSync(raw, { level: 9 });
     const checksum = crc32(raw) >>> 0;
+    // A Unix mode (for example 0o755 for an executable) switches the entry to
+    // Unix "made by" and stores the mode in the external attributes, so unzip
+    // on macOS/Linux restores the executable bit instead of writing 0644.
+    const unix = entry.mode !== undefined;
+    const externalAttributes = unix ? (((0o100000 | (entry.mode & 0o7777)) << 16) >>> 0) : 0;
 
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
@@ -54,7 +59,7 @@ export function writeZip(target, entries, { modified = new Date() } = {}) {
 
     const header = Buffer.alloc(46);
     header.writeUInt32LE(0x02014b50, 0);
-    header.writeUInt16LE(20, 4); // version made by
+    header.writeUInt16LE(unix ? (3 << 8) | 20 : 20, 4); // version made by
     header.writeUInt16LE(20, 6); // version needed
     header.writeUInt16LE(0x0800, 8);
     header.writeUInt16LE(8, 10);
@@ -64,7 +69,8 @@ export function writeZip(target, entries, { modified = new Date() } = {}) {
     header.writeUInt32LE(compressed.length, 20);
     header.writeUInt32LE(raw.length, 24);
     header.writeUInt16LE(name.length, 28);
-    // Extra, comment, disk number, internal and external attributes: all zero.
+    // Extra, comment, disk number and internal attributes are zero.
+    header.writeUInt32LE(externalAttributes, 38);
     header.writeUInt32LE(offset, 42);
     central.push(header, name);
 
@@ -104,15 +110,23 @@ export function readZip(path) {
     const nameLength = buffer.readUInt16LE(cursor + 28);
     const extraLength = buffer.readUInt16LE(cursor + 30);
     const commentLength = buffer.readUInt16LE(cursor + 32);
+    const madeBy = buffer.readUInt16LE(cursor + 4);
+    const externalAttributes = buffer.readUInt32LE(cursor + 38);
     const localOffset = buffer.readUInt32LE(cursor + 42);
     const name = buffer
       .subarray(cursor + 46, cursor + 46 + nameLength)
       .toString("utf8");
-    entries.push({ name, method, compressedSize, localOffset });
+    const mode = madeBy >> 8 === 3 ? (externalAttributes >>> 16) & 0o7777 : null;
+    entries.push({ name, method, compressedSize, localOffset, mode });
     cursor += 46 + nameLength + extraLength + commentLength;
   }
   return {
     names: entries.map((entry) => entry.name),
+    mode(name) {
+      const entry = entries.find((candidate) => candidate.name === name);
+      if (!entry) throw new Error(`${name} is not in ${path}`);
+      return entry.mode;
+    },
     read(name) {
       const entry = entries.find((candidate) => candidate.name === name);
       if (!entry) throw new Error(`${name} is not in ${path}`);

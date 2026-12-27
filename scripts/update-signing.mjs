@@ -52,8 +52,18 @@ export function verifyAssets(assets, keyFile = publicKeyFile, env = process.env)
 }
 
 export function signAssets(assets, env = process.env, keyFile = publicKeyFile) {
+  return signReleaseFiles(assets, env, keyFile, installerPattern, 'No supported installers found', 'Expected a regular installer file');
+}
+
+/**
+ * Sign arbitrary release artifacts (for example the `omera-cli` archives) with
+ * the same pinned update key and streaming verifier as the installers.
+ * `signAssets` stays restricted to the installer extensions; callers that
+ * package a different file type must name its pattern explicitly.
+ */
+export function signReleaseFiles(assets, env = process.env, keyFile = publicKeyFile, pattern = installerPattern, emptyMessage = 'No release files to sign', fileMessage = 'Expected a regular release file') {
   validateInputs(env, readFileSync(keyFile, 'utf8').trim());
-  if (!assets.length) throw new Error('No supported installers found');
+  if (!assets.length) throw new Error(emptyMessage);
   const require = createRequire(import.meta.url);
   const cli = require.resolve('@tauri-apps/cli/tauri.js');
   const signerEnv = { ...env, TAURI_SIGNING_PRIVATE_KEY: env.OMERA_UPDATE_SIGNING_KEY,
@@ -63,7 +73,7 @@ export function signAssets(assets, env = process.env, keyFile = publicKeyFile) {
   delete signerEnv.TAURI_PRIVATE_KEY_PATH;
   delete signerEnv.TAURI_PRIVATE_KEY_PASSWORD;
   for (const asset of assets) {
-    if (!installerPattern.test(asset) || !lstatSync(asset).isFile()) throw new Error('Expected a regular installer file');
+    if (!pattern.test(asset) || !lstatSync(asset).isFile()) throw new Error(fileMessage);
     run(process.execPath, [cli, 'signer', 'sign', asset], signerEnv);
     const encoded = readFileSync(`${asset}.sig`, 'utf8').trim();
     if (!/^[A-Za-z0-9+/]+=*$/.test(encoded)) throw new Error('Invalid encoded signer result');

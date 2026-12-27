@@ -10,6 +10,12 @@ before release; the app does not send notes to a translation service.
 
 1. Add the version and its seven translations alongside the version bump and
    `CHANGELOG.md` entry. Do not reuse an older version's text for a new release.
+   Releases that ship the CLI archives must list
+   `omera-cli-<version>-windows-x64.zip`, `omera-cli-<version>-macos-aarch64.zip`
+   and `omera-cli-<version>-linux-x64.zip` in every language; the release
+   workflow blocks publication when the generated body omits any of them.
+   Releases that change the desktop installer, signing trust or schema must
+   still state the compatibility limits as before.
 2. Run `node scripts/generate-release-notes.mjs --check`. CI and release preflight
    both reject missing versions, empty translations, and malformed boundaries.
 3. Preview the exact GitHub body with

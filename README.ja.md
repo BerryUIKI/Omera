@@ -191,8 +191,11 @@ Tauri 2 · Rust（2021）· Vue 3.5 · TypeScript 5.6 · Vite 6 · SQLite（WAL�
 | **Linux** | x86_64 | Debian | `Omera_<version>_amd64.deb` |
 | **Linux** | x86_64 | RPM | `Omera-<version>-1.x86_64.rpm` |
 | **ブラウザ** | Chrome / Edge | 拡張機能 | `omera-capture-<version>.zip` |
+| **Windows** | x86_64 | CLI | `omera-cli-<version>-windows-x64.zip` |
+| **macOS** | Apple Silicon (arm64) | CLI | `omera-cli-<version>-macos-aarch64.zip` |
+| **Linux** | x86_64 | CLI | `omera-cli-<version>-linux-x64.zip` |
 
-現在のマトリクスは Windows x64、macOS Apple Silicon、Linux x64 です。Intel Mac 版とポータブル ZIP は配布していません。キャプチャ拡張はインストーラとは別にパッケージされ、独自の manifest バージョンを持ちます。
+現在のマトリクスは Windows x64、macOS Apple Silicon、Linux x64 です。Intel Mac 版とポータブル ZIP は配布していません。キャプチャ拡張はインストーラとは別にパッケージされ、独自の manifest バージョンを持ちます。`omera-cli` のアーカイブは CLI バイナリと `LICENSE` を含み、インストーラと同じ `.minisig` キーで署名されます。デスクトップインストーラには同梱されません。プラットフォームごとの MCP 設定パスは [docs/CLI.md](docs/CLI.md#release-archives) を参照してください。
 
 ---
 
