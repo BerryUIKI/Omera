@@ -121,6 +121,10 @@ pub struct ThumbnailRequest<'a> {
 }
 
 /// Compute canonical destination path for a thumbnail.
+///
+/// `cache_dir` is the library-scoped cache root (see
+/// `omera_storage::library_location::cache_root_for_database`); thumbnails live
+/// in its `thumbnails/` subdirectory.
 pub fn get_thumbnail_path(
     cache_dir: &Path,
     file_id: i64,
@@ -436,7 +440,7 @@ pub fn get_thumbnail_cache_stats(
     })
 }
 
-/// Clear all cached thumbnail files from disk.
+/// Clear all cached thumbnail files from disk for one library cache root.
 pub fn clear_thumbnail_cache(cache_dir: &Path, db_path: &Path) -> Result<usize, String> {
     if let Some(recent_touches) = RECENT_TOUCHES.get() {
         if let Ok(mut recent_touches) = recent_touches.lock() {

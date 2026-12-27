@@ -46,14 +46,6 @@ pub fn database_path(data_dir: &Path) -> Result<PathBuf, String> {
 /// keeps two registered libraries from reading, evicting or clearing each
 /// other's thumbnails. The default/legacy library (no id or `"default"`)
 /// keeps the historical `<app-data>` root so existing caches stay valid.
-pub fn cache_root(data_dir: &Path, library_id: Option<&str>) -> PathBuf {
-    match library_id.map(str::trim).filter(|id| !id.is_empty()) {
-        Some(id) if id != "default" && id != "0" => {
-            data_dir.join("libraries").join(sanitize_library_id(id))
-        }
-        _ => data_dir.to_path_buf(),
-    }
-}
 
 /// Filesystem-safe directory name for a library id. Library ids are UUIDs in
 /// practice; anything unusual is reduced to `[A-Za-z0-9_-]` so a crafted id
@@ -76,7 +68,7 @@ pub fn sanitize_library_id(library_id: &str) -> String {
     }
 }
 
-/// Cache root for the library stored at `database`.
+/// Per-library state root for the library stored at `database`.
 ///
 /// The default library (`<app-data>/omera.db`) keeps the historical
 /// `<app-data>` root so existing single-library installs keep their cache.
@@ -84,7 +76,7 @@ pub fn sanitize_library_id(library_id: &str) -> String {
 /// cannot collide, be evicted, or be cleared across libraries. A non-default
 /// database without a usable `library_id` falls back to its canonical-path
 /// identity hash.
-pub fn cache_root_for_database(data_dir: &Path, database: &Path) -> PathBuf {
+pub fn library_state_root(data_dir: &Path, database: &Path) -> PathBuf {
     let default = data_dir.join("omera.db");
     let same_as_default = match (database.canonicalize(), default.canonicalize()) {
         (Ok(left), Ok(right)) => left == right,
@@ -235,28 +227,13 @@ mod tests {
     }
 
     #[test]
-    fn cache_root_scopes_registered_libraries_and_keeps_default() {
-        let data = Path::new("/data");
-        assert_eq!(cache_root(data, None), Path::new("/data"));
-        assert_eq!(cache_root(data, Some("default")), Path::new("/data"));
-        assert_eq!(
-            cache_root(data, Some("lib-1")),
-            Path::new("/data/libraries/lib-1")
-        );
-        assert_eq!(
-            cache_root(data, Some("../../escape")),
-            Path::new("/data/libraries/______escape")
-        );
-    }
-
-    #[test]
-    fn cache_root_for_database_keeps_default_and_isolates_other_libraries() {
+    fn library_state_root_keeps_default_and_isolates_other_libraries() {
         let data = tempfile::tempdir().unwrap();
         let default_db = data.path().join("omera.db");
         let default = crate::Database::connect(&default_db).unwrap();
         drop(default);
         assert_eq!(
-            cache_root_for_database(data.path(), &default_db),
+            library_state_root(data.path(), &default_db),
             data.path()
         );
 
@@ -266,7 +243,7 @@ mod tests {
         let id = other.meta_get("library_id").unwrap().unwrap();
         drop(other);
         assert_eq!(
-            cache_root_for_database(data.path(), &other_db),
+            library_state_root(data.path(), &other_db),
             data.path().join("libraries").join(&id)
         );
 
@@ -277,7 +254,7 @@ mod tests {
         let copy_db = copy_dir.path().join("omera.db");
         std::fs::copy(&other_db, &copy_db).unwrap();
         assert_eq!(
-            cache_root_for_database(data.path(), &copy_db),
+            library_state_root(data.path(), &copy_db),
             data.path().join("libraries").join(&id)
         );
     }
