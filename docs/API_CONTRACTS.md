@@ -159,6 +159,36 @@ discovery and source/location decisions belong to the welcome flow.
 `has_completed_omera_setup` defaults to false in old configuration; the older
 `has_completed_onboarding` flag does not bypass first-Omera setup.
 
+### Multiple libraries (desktop)
+
+The desktop and `omera-cli` share the device-local files in app data:
+`libraries.json` (registry) and `library-location.json` (active library).
+
+- `list_libraries()` returns `{ libraries, active_database_path }`. The active
+  library comes first, followed by registered libraries and the default
+  `<app-data>/omera.db` when it is not active or registered. Each entry carries
+  `name`, `library_id`, `database_path`, `active`, `exists`, `registered` and
+  `is_default`.
+- `create_library({ name, directory })` creates a new empty `omera.db` in an
+  existing empty directory with its own `library_id` and registers it. Nothing
+  is copied and an existing database is never overwritten.
+- `register_library({ name, path })` validates an existing `omera.db` (file or
+  containing directory) read-only and registers it without modifying it.
+- `switch_library({ selector })` accepts `default`/`active` for the default
+  library or a registered name/id. The stored `library_id` must match the
+  registration; the selection is written atomically and the app restarts.
+- `remove_library({ selector })` removes only the registry entry. The active
+  library's registration cannot be removed, and no database or media is deleted.
+- `get_app_info()` also reports `library_id` and the active library's registry
+  `library_name` (empty when unregistered).
+
+Per-library state lives under `<app-data>/libraries/<library_id>/` for
+non-default libraries (thumbnails cache, `library-config.json` overlay for
+`root_mappings` and `cloud_backup`, automatic backup state, cloud sync
+namespace manifests). The default library keeps the historical `<app-data>`
+root. Global preferences (theme, locale, thumbnail budget, updates) stay in the
+shared `config.json`.
+
 ## Civitai model lookups
 
 `lookup_civitai_model({ hash, refresh })` contacts the public Civitai API on a
