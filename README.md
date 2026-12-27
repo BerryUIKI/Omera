@@ -229,14 +229,16 @@ The site under `site/` is plain HTML and CSS on the same token layer as the appl
 
 ## Roadmap
 
-<a href="docs/screenshots/roadmap_status_dark.svg#gh-dark-mode-only"><img alt="Omera roadmap at 1.0.0: eighteen milestones complete, two in progress. Milestone 23 shipped the 1.0 identity; reference to generation was deferred past 1.0.0." src="docs/screenshots/roadmap_status_dark.svg" width="100%"></a>
-<a href="docs/screenshots/roadmap_status_light.svg#gh-light-mode-only"><img alt="Omera roadmap at 1.0.0: eighteen milestones complete, two in progress. Milestone 23 shipped the 1.0 identity; reference to generation was deferred past 1.0.0." src="docs/screenshots/roadmap_status_light.svg" width="100%"></a>
+<a href="docs/screenshots/roadmap_status_dark.svg#gh-dark-mode-only"><img alt="Omera roadmap after 1.1.1: twenty milestones complete, two in progress. Milestone 25 added desktop multi-library switching on main; reference to generation was deferred past 1.0.0." src="docs/screenshots/roadmap_status_dark.svg" width="100%"></a>
+<a href="docs/screenshots/roadmap_status_light.svg#gh-light-mode-only"><img alt="Omera roadmap after 1.1.1: twenty milestones complete, two in progress. Milestone 25 added desktop multi-library switching on main; reference to generation was deferred past 1.0.0." src="docs/screenshots/roadmap_status_light.svg" width="100%"></a>
 
-**Shipped.** 1.1.0 on 2026-12-25 (CLI and MCP access, Milestone 24). 1.0.0 shipped on 2026-12-13; eighteen milestones are complete and Milestone 24 adds the CLI/MCP surface.
+**Shipped.** 1.1.1 on 2026-12-26 (native macOS window chrome). 1.1.0 shipped on 2026-12-25 with CLI and MCP access (Milestone 24), and 1.0.0 shipped on 2026-12-13.
+
+**On `main`, unreleased.** Milestone 25, desktop multi-library switching: list, create, register, switch and remove libraries, with per-library thumbnail, backup and cloud state.
 
 **Open.** Milestone 15 (video) is code complete and waits on real-media validation. Milestone 17 (ComfyUI studio) has pipeline depth left.
 
-**Next.** Milestones 25–27 plan team workflows: desktop multi-library switching, the single-writer team workflow, and long-term team studio collaboration with accounts and permissions. Milestones 18 and 19 — the LAN web companion and colour analytics — and *reference to generation* follow; see [TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md](docs/TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md).
+**Next.** Milestone 26 is the single-writer team workflow (remote roots, read-only linked folders, `omera-cli` release assets, curation in portable manifests); Milestone 27 is long-term team studio collaboration with accounts and permissions. Milestones 18 and 19 — the LAN web companion and colour analytics — and *reference to generation* follow; see [TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md](docs/TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md).
 
 [Full checklist →](docs/ROADMAP.md)
 

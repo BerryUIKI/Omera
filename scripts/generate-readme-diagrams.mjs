@@ -229,8 +229,9 @@ ${parts.join("\n")}
 /* ---------------------------------------------------------------------- roadmap */
 
 function roadmap(c) {
+  const height = 982;
   const parts = [
-    box(0, 0, 1200, 800, { fill: c.frame, radius: 0 }),
+    box(0, 0, 1200, height, { fill: c.frame, radius: 0 }),
     text(40, 52, "Omera roadmap", { size: 22, weight: 600, fill: c.primary, tracking: "-0.5" }),
     text(40, 78, "Status at 1.1.1 · December 2026", { size: 11, family: MONO, fill: c.muted }),
     text(1160, 52, "v1.1.1 published 2026-12-26", { size: 11, family: MONO, fill: c.value, anchor: "end" }),
@@ -240,9 +241,9 @@ function roadmap(c) {
 
   /* Headline numbers, one per fact, no decoration. */
   const numbers = [
-    ["19", "milestones complete"],
+    ["20", "milestones complete"],
     ["2", "in progress"],
-    ["5", "planned"],
+    ["4", "planned"],
   ];
   numbers.forEach(([value, label], index) => {
     const x = 40 + index * 200;
@@ -343,12 +344,23 @@ function roadmap(c) {
       ],
     },
     {
-      title: "Team libraries", range: "Milestones 25–27", state: "planned",
+      title: "Desktop multi-library", range: "Milestone 25 · unreleased", state: "complete",
       items: [
-        "Desktop multi-library switching — next",
-        "Per-library cache and config isolation",
-        "One writer per team library — NAS",
+        "List, create, register and switch libraries",
+        "Remove a registration without deleting data",
+        "Per-library thumbnails, backup and cloud state",
+        "Per-library root mappings and backup config",
+        "Onboarding: open existing or create new",
+        "Shared libraries.json with omera-cli",
+      ],
+    },
+    {
+      title: "Team libraries", range: "Milestones 26–27", state: "planned",
+      items: [
+        "Single writer per team library — NAS",
         "Remote roots, read-only links, manifests",
+        "Ship omera-cli as a signed release asset",
+        "Curation fields in portable manifests",
         "Team studio: accounts and permissions",
         "Concurrent editing — long-term",
       ],
@@ -366,8 +378,8 @@ function roadmap(c) {
     },
   ];
 
-  /* Three columns, three rows. Card height stays 156 so the hairline dividers
-     line up across a row. */
+  /* Three columns, up to four rows. Card height stays 156 so the hairline
+     dividers line up across a row. */
   const columnWidth = 366;
   groups.forEach((group, index) => {
     const column = index % 3;
@@ -392,14 +404,15 @@ function roadmap(c) {
     });
   });
 
-  parts.push(rule(40, 760, 1160, 760, c.rule));
-  parts.push(text(40, 784, "Every row above is a checklist item in docs/ROADMAP.md. A milestone is complete when its own validation gate is recorded, not when its code lands.", {
+  const footerRule = height - 40;
+  parts.push(rule(40, footerRule, 1160, footerRule, c.rule));
+  parts.push(text(40, footerRule + 24, "Every row above is a checklist item in docs/ROADMAP.md. A milestone is complete when its own validation gate is recorded, not when its code lands.", {
     size: 11, family: MONO, fill: c.muted,
   }));
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800" role="img" aria-labelledby="title desc">
-<title id="title">Omera roadmap status at 1.1.1</title>
-<desc id="desc">Nineteen milestones are complete, two are in progress and five are planned. Milestone 23 shipped the 1.0 identity as v1.0.0 on 2026-12-13, Milestone 24 shipped the CLI and MCP surface as v1.1.0 on 2026-12-25, and v1.1.1 shipped the native macOS window chrome on 2026-12-26. Milestones 25–27 plan team libraries and collaboration; reference to generation was deferred past 1.0.0, and Milestones 18 and 19 follow.</desc>
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 ${height}" width="1200" height="${height}" role="img" aria-labelledby="title desc">
+<title id="title">Omera roadmap status after 1.1.1</title>
+<desc id="desc">Twenty milestones are complete, two are in progress and four are planned. Milestone 23 shipped the 1.0 identity as v1.0.0 on 2026-12-13, Milestone 24 shipped the CLI and MCP surface as v1.1.0 on 2026-12-25, and v1.1.1 shipped the native macOS window chrome on 2026-12-26. Milestone 25 added desktop multi-library switching on main on 2026-12-27 and is unreleased; Milestones 26–27 plan the team single-writer workflow and collaboration; reference to generation was deferred past 1.0.0, and Milestones 18 and 19 follow.</desc>
 ${BANNER}
 ${parts.join("\n")}
 </svg>
