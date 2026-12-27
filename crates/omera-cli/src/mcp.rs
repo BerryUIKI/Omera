@@ -3037,12 +3037,8 @@ fn tool_get_thumbnail(
     let db = state.open_pinned_db()?;
     let file = preview::require_file(&db, file_id)?;
     preview::ensure_preview_nsfw_allowed(std::slice::from_ref(&file), include_nsfw)?;
-    let rendered = preview::render_thumbnail(
-        &state.state_root(),
-        &file,
-        max_edge,
-        PreviewFormat::Png,
-    )?;
+    let rendered =
+        preview::render_thumbnail(&state.state_root(), &file, max_edge, PreviewFormat::Png)?;
     let mime_type = rendered.mime_type();
     let width = rendered.width;
     let height = rendered.height;

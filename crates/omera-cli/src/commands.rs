@@ -819,8 +819,7 @@ fn preview_thumbnail(global: &GlobalOptions, args: &ThumbnailArgs) -> Result<Val
     let file = preview::require_file(&db, args.file_id)?;
     preview::ensure_preview_nsfw_allowed(std::slice::from_ref(&file), args.include_nsfw)?;
     let format = PreviewFormat::from_path(&args.out)?;
-    let rendered =
-        preview::render_thumbnail(&resolved.state_root(), &file, args.max_edge, format)?;
+    let rendered = preview::render_thumbnail(&resolved.state_root(), &file, args.max_edge, format)?;
     let source_path = Path::new(&file.path);
     let out = preview::write_preview_output(
         &args.out,

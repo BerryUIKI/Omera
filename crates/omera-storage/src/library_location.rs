@@ -115,9 +115,11 @@ pub fn read_library_id(database: &Path) -> Result<Option<String>, String> {
     if !has_meta {
         return Ok(None);
     }
-    conn.query_row("SELECT value FROM meta WHERE key = 'library_id'", [], |row| {
-        row.get::<_, String>(0)
-    })
+    conn.query_row(
+        "SELECT value FROM meta WHERE key = 'library_id'",
+        [],
+        |row| row.get::<_, String>(0),
+    )
     .map(Some)
     .or_else(|error| match error {
         rusqlite::Error::QueryReturnedNoRows => Ok(None),
@@ -162,8 +164,7 @@ pub fn create_library_in(directory: &Path) -> Result<PathBuf, String> {
     let target = destination_in(directory)?;
     if target.exists() {
         return Err(
-            "A library database already exists in this directory; choose an empty directory"
-                .into(),
+            "A library database already exists in this directory; choose an empty directory".into(),
         );
     }
     crate::Database::connect(&target).map_err(|e| e.to_string())?;
@@ -232,10 +233,7 @@ mod tests {
         let default_db = data.path().join("omera.db");
         let default = crate::Database::connect(&default_db).unwrap();
         drop(default);
-        assert_eq!(
-            library_state_root(data.path(), &default_db),
-            data.path()
-        );
+        assert_eq!(library_state_root(data.path(), &default_db), data.path());
 
         let other_dir = tempfile::tempdir().unwrap();
         let other_db = other_dir.path().join("omera.db");

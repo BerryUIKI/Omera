@@ -135,10 +135,7 @@ pub struct AppInfo {
 }
 
 #[tauri::command]
-pub fn get_app_info(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<AppInfo, String> {
+pub fn get_app_info(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo, String> {
     let db = db(&state)?;
     let schema_version = db.user_version().map_err(|e| e.to_string())?;
     let database_path = db
@@ -1663,7 +1660,10 @@ pub async fn set_library_directory(
 
 /// List the active, registered and default libraries.
 #[tauri::command]
-pub fn list_libraries(app: AppHandle, state: State<'_, AppState>) -> Result<crate::library_switching::LibrariesView, String> {
+pub fn list_libraries(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::library_switching::LibrariesView, String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let active = db(&state)?
         .path()
@@ -1723,7 +1723,8 @@ pub async fn switch_library(
     let coordinator = state.migration_coordinator.clone();
     let changed = tauri::async_runtime::spawn_blocking(move || {
         let _operation = coordinator.lock().map_err(|e| e.to_string())?;
-        let target = crate::library_switching::resolve_switch_target(&data_dir, &selector, &active)?;
+        let target =
+            crate::library_switching::resolve_switch_target(&data_dir, &selector, &active)?;
         if crate::library_switching::same_path(&target, &active) {
             return Ok::<_, String>(false);
         }
@@ -3822,9 +3823,9 @@ pub fn get_app_config(app: AppHandle) -> Result<AppConfig, String> {
 #[tauri::command]
 pub fn save_app_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, String> {
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let overlay_path = active_database_path(&data_dir).ok().map(|database| {
-        crate::config_store::library_config_path(&data_dir, &database)
-    });
+    let overlay_path = active_database_path(&data_dir)
+        .ok()
+        .map(|database| crate::config_store::library_config_path(&data_dir, &database));
     let per_library = overlay_path
         .as_ref()
         .filter(|path| **path != data_dir.join("config.json"));
@@ -4948,9 +4949,7 @@ pub async fn cloud_sync_preview_namespace(
             let guard = db(&state)?;
             let state_root = guard
                 .path()
-                .map(|path| {
-                    omera_storage::library_location::library_state_root(&data_dir, path)
-                })
+                .map(|path| omera_storage::library_location::library_state_root(&data_dir, path))
                 .unwrap_or_else(|| data_dir.clone());
             let manifest = omera_scan::cloud_sync::build_namespace_manifest(&guard, &options)?;
             (manifest, state_root)

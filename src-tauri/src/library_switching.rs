@@ -146,8 +146,7 @@ pub fn create_library(
     let target = library_location::create_library_in(directory)?;
     let library_id = library_location::read_library_id(&target)?
         .ok_or("The new library did not receive a library identity")?;
-    library_registry::add(data_dir, &name, &library_id, &target)
-        .map_err(|error| error.to_string())
+    library_registry::add(data_dir, &name, &library_id, &target).map_err(|error| error.to_string())
 }
 
 /// Register an existing `omera.db` (file or containing directory). The
@@ -157,8 +156,7 @@ pub fn register_library(
     name: &str,
     path: &Path,
 ) -> Result<LibraryRegistration, String> {
-    library_registry::register_existing(data_dir, name, path)
-        .map_err(|error| error.to_string())
+    library_registry::register_existing(data_dir, name, path).map_err(|error| error.to_string())
 }
 
 /// Ensure the database at `database` has a registry entry and return it.
@@ -199,7 +197,9 @@ pub fn resolve_switch_target(
     if selector.is_empty() {
         return Err("library selector must not be empty".into());
     }
-    let target = if selector.eq_ignore_ascii_case("default") || selector.eq_ignore_ascii_case("active") {
+    let target = if selector.eq_ignore_ascii_case("default")
+        || selector.eq_ignore_ascii_case("active")
+    {
         data_dir.join("omera.db")
     } else {
         let entry = library_registry::find(data_dir, selector)
@@ -228,10 +228,7 @@ pub fn resolve_switch_target(
         return Ok(active.to_path_buf());
     }
     if !target.is_file() {
-        return Err(format!(
-            "library database is missing: {}",
-            target.display()
-        ));
+        return Err(format!("library database is missing: {}", target.display()));
     }
     Ok(target)
 }
@@ -358,7 +355,9 @@ mod tests {
         let removed = remove_registration(data.path(), "Studio", &active).unwrap();
         assert_eq!(removed.library_id, studio.library_id);
         assert!(studio.database_path.is_file());
-        assert!(library_registry::find(data.path(), "Studio").unwrap().is_none());
+        assert!(library_registry::find(data.path(), "Studio")
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -368,7 +367,13 @@ mod tests {
         assert_eq!(first.name, "Personal");
         let again = ensure_registered(data.path(), Some("Renamed"), &active).unwrap();
         assert_eq!(again.name, "Personal");
-        assert_eq!(list_entries(data.path(), &active).unwrap().libraries[0].name, "Personal");
-        assert_eq!(registered_name(data.path(), &active).as_deref(), Some("Personal"));
+        assert_eq!(
+            list_entries(data.path(), &active).unwrap().libraries[0].name,
+            "Personal"
+        );
+        assert_eq!(
+            registered_name(data.path(), &active).as_deref(),
+            Some("Personal")
+        );
     }
 }

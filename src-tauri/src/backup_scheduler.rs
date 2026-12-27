@@ -199,8 +199,11 @@ impl BackupWorker {
                         *state = value;
                     }
                 };
-                let mut engine =
-                    match BackupEngine::open_with_config(state_dir.clone(), config_path.clone(), now()) {
+                let mut engine = match BackupEngine::open_with_config(
+                    state_dir.clone(),
+                    config_path.clone(),
+                    now(),
+                ) {
                     Ok(engine) => engine,
                     Err(error) => {
                         publish(AutomaticBackupStatus {

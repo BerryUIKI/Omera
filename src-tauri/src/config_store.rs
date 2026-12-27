@@ -139,7 +139,10 @@ pub(crate) fn library_config_path(data_dir: &Path, database: &Path) -> std::path
 /// Persist the per-library overlay without touching global preferences or
 /// optimistic-concurrency revisions. Secrets are stored in the credential
 /// store like every other configuration value.
-pub(crate) fn save_library_overlay(path: &Path, mut overlay: AppConfig) -> Result<AppConfig, String> {
+pub(crate) fn save_library_overlay(
+    path: &Path,
+    mut overlay: AppConfig,
+) -> Result<AppConfig, String> {
     let _guard = CONFIG_LOCK.lock().map_err(|e| e.to_string())?;
     secrets(&mut overlay, protect)?;
     let secured = serde_json::to_vec_pretty(&overlay).map_err(|e| e.to_string())?;
@@ -149,10 +152,7 @@ pub(crate) fn save_library_overlay(path: &Path, mut overlay: AppConfig) -> Resul
 }
 
 /// Merge a library's per-library fields into the effective configuration.
-pub(crate) fn apply_library_overlay(
-    config: &mut AppConfig,
-    overlay: Option<&AppConfig>,
-) {
+pub(crate) fn apply_library_overlay(config: &mut AppConfig, overlay: Option<&AppConfig>) {
     if let Some(overlay) = overlay {
         config.root_mappings = overlay.root_mappings.clone();
         config.cloud_backup = overlay.cloud_backup.clone();
