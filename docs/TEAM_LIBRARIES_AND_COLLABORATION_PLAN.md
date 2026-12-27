@@ -1,8 +1,9 @@
 # Team libraries and collaboration plan
 
-Status: direction agreed 2026-12-27. **Not scheduled and not implemented.** This
-document records the agreed model for multiple teams and for future multi-user
-collaboration so that smaller changes do not work against it.
+Status: direction agreed 2026-12-27. **Phase A (Milestone 25) is implemented**
+on the `feature/desktop-multi-library` branch; Phases B and C are planned and not
+implemented. This document records the agreed model for multiple teams and for
+future multi-user collaboration so that smaller changes do not work against it.
 
 Related: [ROADMAP.md](ROADMAP.md) Milestones 25–27, [CLI.md](CLI.md) multi-library
 section, [MULTI_DATABASE_COLLABORATION_RFC.md](MULTI_DATABASE_COLLABORATION_RFC.md)

@@ -209,6 +209,38 @@ pub fn add(
     Ok(registration)
 }
 
+/// Validate an existing `omera.db` (file or containing directory) and register
+/// it under `name`. The database itself is never modified.
+pub fn register_existing(
+    data_dir: &Path,
+    name: &str,
+    database: &Path,
+) -> Result<LibraryRegistration, RegistryError> {
+    let mut path = if database.is_dir() {
+        database.join("omera.db")
+    } else {
+        database.to_path_buf()
+    };
+    if !path.is_file() {
+        return Err(RegistryError::NotFound(format!(
+            "library database not found at {}",
+            path.display()
+        )));
+    }
+    if path.file_name().is_none_or(|file| file != "omera.db") {
+        return Err(RegistryError::Invalid(
+            "the library database must be named omera.db".into(),
+        ));
+    }
+    path = path.canonicalize().unwrap_or(path);
+    crate::legacy_migration::validate_source_database(&path)
+        .map_err(|error| RegistryError::Invalid(error.to_string()))?;
+    let library_id = crate::library_location::read_library_id(&path)
+        .map_err(RegistryError::Invalid)?
+        .unwrap_or_else(|| "default".to_string());
+    add(data_dir, name, &library_id, &path)
+}
+
 /// Remove a registration by name or library id. No database or media file is
 /// deleted.
 pub fn remove(data_dir: &Path, selector: &str) -> Result<LibraryRegistration, RegistryError> {

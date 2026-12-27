@@ -25,6 +25,8 @@ const showLegacyMigrationModal = ref(false);
 
 const locale = ref<LocaleSetting>(currentLocaleSetting.value);
 const directory = ref("");
+const libraryMode = ref<"new" | "open">("new");
+const libraryName = ref("");
 const checkingLegacy = ref(true);
 const legacyCheckFailed = ref(false);
 let pipelineCreated = false;
@@ -93,6 +95,13 @@ async function finishSetup(withPipeline = true) {
   error.value = "";
   submitting.value = true;
   try {
+    if (libraryMode.value === "open") {
+      // Opening an existing library: register it and make it active on restart.
+      const name = libraryName.value.trim() || t.value.setup.newLibraryDefaultName;
+      await invoke("register_library", { name, path: directory.value });
+      await invoke("switch_library", { selector: name });
+      return;
+    }
     // If user configured a pipeline
     if (withPipeline && !pipelineCreated && selectedDetected.value && vaultPath.value) {
       await invoke<Folder>("add_folder_with_options", {
@@ -138,10 +147,24 @@ function skip() { if (!submitting.value && !showLegacyMigrationModal.value) void
           <label class="setup-field">{{ t.setup.language }}
             <select v-model="locale" :disabled="submitting" @change="changeLanguage"><option v-for="option in SUPPORTED_LOCALES" :key="option.key" :value="option.key">{{ option.label }}</option></select>
           </label>
-          <label class="setup-field">{{ t.setup.databaseDirectory }}
+          <fieldset class="library-mode-group">
+            <legend class="setup-field">{{ t.setup.libraryMode }}</legend>
+            <label class="library-mode-option" :class="{ active: libraryMode === 'new' }">
+              <input type="radio" value="new" v-model="libraryMode" :disabled="submitting" />
+              <span>{{ t.setup.newLibrary }}</span>
+            </label>
+            <label class="library-mode-option" :class="{ active: libraryMode === 'open' }">
+              <input type="radio" value="open" v-model="libraryMode" :disabled="submitting" />
+              <span>{{ t.setup.openExistingLibrary }}</span>
+            </label>
+          </fieldset>
+          <label v-if="libraryMode === 'open'" class="setup-field">{{ t.setup.libraryName }}
+            <input v-model="libraryName" type="text" :placeholder="t.libraries.namePlaceholder" :disabled="submitting" />
+          </label>
+          <label class="setup-field">{{ libraryMode === 'open' ? t.setup.existingLibraryPath : t.setup.databaseDirectory }}
             <div class="path-group"><input v-model="directory" :disabled="submitting" /><button class="btn-browse" :disabled="submitting" @click="pickDatabaseDirectory">{{ t.setup.chooseDirectory }}</button></div>
           </label>
-          <p class="hint">{{ t.setup.locationHint }}</p>
+          <p class="hint">{{ libraryMode === 'open' ? t.setup.openLibraryHint : t.setup.locationHint }}</p>
           <p v-if="checkingLegacy" role="status">{{ t.setup.checkingLegacy }}</p>
           <div v-else-if="legacyCheckFailed" role="alert"><p>{{ t.setup.detectionFailed }}</p><button class="btn-browse" @click="checkLegacyMigration">{{ t.review.retry }}</button></div>
           <p v-else-if="!legacyDiscoveredSourcesCount">{{ t.setup.noSources }}</p>
@@ -315,6 +338,37 @@ function skip() { if (!submitting.value && !showLegacyMigrationModal.value) void
   overflow: hidden;
   position: relative;
   animation: omera-dialog-enter var(--om-dur-overlay) var(--om-ease-enter);
+}
+
+.library-mode-group {
+  border: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.library-mode-group legend {
+  width: 100%;
+  margin-bottom: 4px;
+}
+
+.library-mode-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--om-radius-sm);
+  border: 1px solid var(--om-line-rule);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.library-mode-option.active {
+  border-color: var(--om-signal-action);
+  color: var(--color-text-primary);
 }
 
 .btn-modal-close {

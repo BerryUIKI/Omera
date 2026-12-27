@@ -128,21 +128,40 @@ pub struct AppInfo {
     pub schema_version: i64,
     /// Absolute path of the opened database (empty for in-memory).
     pub database_path: String,
+    /// Stable library identity (`meta.library_id`).
+    pub library_id: String,
+    /// Registry name of the active library, when it is registered.
+    pub library_name: String,
 }
 
 #[tauri::command]
-pub fn get_app_info(state: State<'_, AppState>) -> Result<AppInfo, String> {
+pub fn get_app_info(app: AppHandle, state: State<'_, AppState>) -> Result<AppInfo, String> {
     let db = db(&state)?;
     let schema_version = db.user_version().map_err(|e| e.to_string())?;
     let database_path = db
         .path()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
+    let library_id = db
+        .meta_get("library_id")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| "default".to_string());
+    let library_name = db
+        .path()
+        .and_then(|path| {
+            app.path()
+                .app_data_dir()
+                .ok()
+                .and_then(|data_dir| crate::library_switching::registered_name(&data_dir, path))
+        })
+        .unwrap_or_default();
 
     Ok(AppInfo {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         schema_version,
         database_path,
+        library_id,
+        library_name,
     })
 }
 
@@ -1639,6 +1658,117 @@ pub async fn set_library_directory(
     Ok(())
 }
 
+/// List the active, registered and default libraries.
+#[tauri::command]
+pub fn list_libraries(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::library_switching::LibrariesView, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let active = db(&state)?
+        .path()
+        .ok_or("Active library path is unavailable")?
+        .to_path_buf();
+    crate::library_switching::list_entries(&data_dir, &active)
+}
+
+/// Create a new empty library in `directory` and register it under `name`.
+#[tauri::command]
+pub async fn create_library(
+    name: String,
+    directory: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<omera_storage::library_registry::LibraryRegistration, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let coordinator = state.migration_coordinator.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = coordinator.lock().map_err(|e| e.to_string())?;
+        crate::library_switching::create_library(&data_dir, &name, Path::new(&directory))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Register an existing `omera.db` (file or containing directory).
+#[tauri::command]
+pub async fn register_library(
+    name: String,
+    path: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<omera_storage::library_registry::LibraryRegistration, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let coordinator = state.migration_coordinator.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = coordinator.lock().map_err(|e| e.to_string())?;
+        crate::library_switching::register_library(&data_dir, &name, Path::new(&path))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Switch the active library and restart the app to reopen it.
+#[tauri::command]
+pub async fn switch_library(
+    selector: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let active = db(&state)?
+        .path()
+        .ok_or("Active library path is unavailable")?
+        .to_path_buf();
+    let coordinator = state.migration_coordinator.clone();
+    let changed = tauri::async_runtime::spawn_blocking(move || {
+        let _operation = coordinator.lock().map_err(|e| e.to_string())?;
+        let target =
+            crate::library_switching::resolve_switch_target(&data_dir, &selector, &active)?;
+        if crate::library_switching::same_path(&target, &active) {
+            return Ok::<_, String>(false);
+        }
+        let library =
+            omera_storage::locks::library_identity_hash(&target).map_err(|e| e.to_string())?;
+        let _lock = omera_storage::locks::try_acquire(
+            &target,
+            omera_storage::locks::LockClass::SchemaRecovery,
+            "library-switch",
+            &library,
+        )
+        .map_err(|e| e.to_string())?;
+        omera_storage::library_location::select_database(&data_dir, &target)?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if changed {
+        app.restart();
+    }
+    Ok(())
+}
+
+/// Remove a library registration. Never deletes the database or media.
+#[tauri::command]
+pub async fn remove_library(
+    selector: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<omera_storage::library_registry::LibraryRegistration, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let active = db(&state)?
+        .path()
+        .ok_or("Active library path is unavailable")?
+        .to_path_buf();
+    let coordinator = state.migration_coordinator.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = coordinator.lock().map_err(|e| e.to_string())?;
+        crate::library_switching::remove_registration(&data_dir, &selector, &active)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Restore database from a backup file, verifying integrity and reloading connection.
 #[tauri::command]
 pub async fn restore_database(source_path: String, app_handle: AppHandle) -> Result<(), String> {
@@ -2001,6 +2131,7 @@ pub async fn get_or_create_thumbnail(
         .map_err(|e| format!("Failed to get app data dir: {e}"))?;
     let max_edge = request.max_edge.unwrap_or(384);
     let db_path = active_database_path(&data_dir)?;
+    let cache_root = omera_storage::library_location::library_state_root(&data_dir, &db_path);
     let budget_bytes = thumbnail_budget_bytes(request.cache_budget_mb);
     let generation = request.generation;
     let file_id = request.file_id;
@@ -2013,7 +2144,7 @@ pub async fn get_or_create_thumbnail(
     tauri::async_runtime::spawn_blocking(move || {
         let worker_generation_tracker = generation_tracker.clone();
         omera_scan::ensure_thumbnail(
-            &data_dir,
+            &cache_root,
             &db_path,
             omera_scan::ThumbnailRequest {
                 file_id,
@@ -2048,8 +2179,9 @@ pub async fn save_video_thumbnail(
         .app_data_dir()
         .map_err(|e| format!("Failed to get app data dir: {e}"))?;
     let db_path = active_database_path(&data_dir)?;
+    let cache_root = omera_storage::library_location::library_state_root(&data_dir, &db_path);
     tauri::async_runtime::spawn_blocking(move || {
-        let thumb_dir = data_dir.join("thumbnails");
+        let thumb_dir = cache_root.join("thumbnails");
         let _ = std::fs::create_dir_all(&thumb_dir);
         let dst_path = thumb_dir.join(format!("{file_id}_{modified_at}_{max_edge}.webp"));
 
@@ -2170,6 +2302,7 @@ pub async fn batch_generate_thumbnails(
         .map_err(|e| format!("Failed to get app data dir: {e}"))?;
     let max_edge = max_edge.unwrap_or(384);
     let db_path = active_database_path(&data_dir)?;
+    let cache_root = omera_storage::library_location::library_state_root(&data_dir, &db_path);
     let budget_bytes = thumbnail_budget_bytes(cache_budget_mb);
     let generation_tracker = state.thumbnail_generation.clone();
     let generation = generation.unwrap_or_else(|| generation_tracker.load(Ordering::Acquire));
@@ -2184,7 +2317,7 @@ pub async fn batch_generate_thumbnails(
     let worker_generation_tracker = generation_tracker.clone();
     let count = tauri::async_runtime::spawn_blocking(move || {
         omera_scan::batch_generate_thumbnails(
-            &data_dir,
+            &cache_root,
             &db_path,
             tuples,
             max_edge,
@@ -2269,9 +2402,10 @@ pub async fn get_thumbnail_cache_stats(
         .app_data_dir()
         .map_err(|e| format!("Failed to get app data dir: {e}"))?;
     let db_path = active_database_path(&data_dir)?;
+    let cache_root = omera_storage::library_location::library_state_root(&data_dir, &db_path);
     let budget_bytes = thumbnail_budget_bytes(cache_budget_mb);
     tauri::async_runtime::spawn_blocking(move || {
-        omera_scan::get_thumbnail_cache_stats(&data_dir, &db_path, budget_bytes)
+        omera_scan::get_thumbnail_cache_stats(&cache_root, &db_path, budget_bytes)
     })
     .await
     .map_err(|error| format!("Thumbnail cache statistics task failed: {error}"))?
@@ -2285,8 +2419,9 @@ pub async fn clear_thumbnail_cache(app_handle: AppHandle) -> Result<usize, Strin
         .app_data_dir()
         .map_err(|e| format!("Failed to get app data dir: {e}"))?;
     let db_path = active_database_path(&data_dir)?;
+    let cache_root = omera_storage::library_location::library_state_root(&data_dir, &db_path);
     tauri::async_runtime::spawn_blocking(move || {
-        omera_scan::clear_thumbnail_cache(&data_dir, &db_path)
+        omera_scan::clear_thumbnail_cache(&cache_root, &db_path)
     })
     .await
     .map_err(|error| format!("Thumbnail cache clearing task failed: {error}"))?
@@ -3663,26 +3798,47 @@ pub struct StoragePaths {
 }
 
 /// Retrieve the persisted application configuration from config.json.
+///
+/// For a registered non-default library, its per-library overlay
+/// (`root_mappings`, `cloud_backup`) is merged over the global preferences.
 #[tauri::command]
 pub fn get_app_config(app: AppHandle) -> Result<AppConfig, String> {
-    crate::config_store::load(
-        &app.path()
-            .app_data_dir()
-            .map_err(|e| e.to_string())?
-            .join("config.json"),
-    )
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let mut config = crate::config_store::load(&data_dir.join("config.json"))?;
+    if let Ok(database) = active_database_path(&data_dir) {
+        let overlay_path = crate::config_store::library_config_path(&data_dir, &database);
+        if overlay_path != data_dir.join("config.json") && overlay_path.is_file() {
+            let overlay = crate::config_store::library_overlay(&overlay_path)?;
+            crate::config_store::apply_library_overlay(&mut config, Some(&overlay));
+        }
+    }
+    Ok(config)
 }
 
 /// Save the application configuration to config.json in the app data directory.
+///
+/// Global preferences always go to the shared `config.json`. For a registered
+/// non-default library, `root_mappings` and `cloud_backup` are also written to
+/// the library's overlay so another library's settings cannot leak in.
 #[tauri::command]
 pub fn save_app_config(app: AppHandle, config: AppConfig) -> Result<AppConfig, String> {
-    crate::config_store::save(
-        &app.path()
-            .app_data_dir()
-            .map_err(|e| e.to_string())?
-            .join("config.json"),
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let overlay_path = active_database_path(&data_dir)
+        .ok()
+        .map(|database| crate::config_store::library_config_path(&data_dir, &database));
+    let per_library = overlay_path
+        .as_ref()
+        .filter(|path| **path != data_dir.join("config.json"));
+    let overlay = per_library.map(|_| crate::config_store::overlay_from_config(&config));
+    let saved = crate::config_store::save_with_overlay(
+        &data_dir.join("config.json"),
         config,
-    )
+        overlay.as_ref(),
+    )?;
+    if let (Some(path), Some(overlay)) = (per_library, overlay) {
+        crate::config_store::save_library_overlay(path, overlay)?;
+    }
+    Ok(saved)
 }
 
 /// Retrieve all standard storage and cache paths.
@@ -3694,13 +3850,13 @@ pub fn get_storage_paths(app: AppHandle) -> Result<StoragePaths, String> {
     let _ = std::fs::create_dir_all(data_dir.join("models"));
     let _ = std::fs::create_dir_all(data_dir.join("updates"));
 
+    let database = active_database_path(&data_dir)?;
+    let state_root = omera_storage::library_location::library_state_root(&data_dir, &database);
     Ok(StoragePaths {
         data_dir: data_dir.to_string_lossy().to_string(),
         config_file: data_dir.join("config.json").to_string_lossy().to_string(),
-        database_file: active_database_path(&data_dir)?
-            .to_string_lossy()
-            .to_string(),
-        thumbnails_dir: data_dir.join("thumbnails").to_string_lossy().to_string(),
+        database_file: database.to_string_lossy().to_string(),
+        thumbnails_dir: state_root.join("thumbnails").to_string_lossy().to_string(),
         models_dir: data_dir.join("models").to_string_lossy().to_string(),
         updates_dir: data_dir.join("updates").to_string_lossy().to_string(),
     })
@@ -3714,7 +3870,11 @@ pub fn open_storage_dir(app: AppHandle, target: String) -> Result<(), String> {
     let path_to_open = match target.as_str() {
         "config" => data_dir.join("config.json"),
         "database" => active_database_path(&data_dir)?,
-        "thumbnails" => data_dir.join("thumbnails"),
+        "thumbnails" => {
+            let database = active_database_path(&data_dir)?;
+            omera_storage::library_location::library_state_root(&data_dir, &database)
+                .join("thumbnails")
+        }
         "models" => data_dir.join("models"),
         "updates" => data_dir.join("updates"),
         _ => data_dir.clone(),
@@ -4784,12 +4944,17 @@ pub async fn cloud_sync_preview_namespace(
             .path()
             .app_data_dir()
             .map_err(|e| e.to_string())?;
-        let manifest = {
-            let state = app_handle.state::<AppState>();
+        let state = app_handle.state::<AppState>();
+        let (manifest, state_root) = {
             let guard = db(&state)?;
-            omera_scan::cloud_sync::build_namespace_manifest(&guard, &options)?
+            let state_root = guard
+                .path()
+                .map(|path| omera_storage::library_location::library_state_root(&data_dir, path))
+                .unwrap_or_else(|| data_dir.clone());
+            let manifest = omera_scan::cloud_sync::build_namespace_manifest(&guard, &options)?;
+            (manifest, state_root)
         };
-        omera_scan::cloud_sync::save_namespace_manifest(&data_dir, manifest)
+        omera_scan::cloud_sync::save_namespace_manifest(&state_root, manifest)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -4812,7 +4977,15 @@ pub async fn cloud_sync_start(
             .path()
             .app_data_dir()
             .map_err(|e| e.to_string())?;
-        omera_scan::cloud_sync::save_namespace_manifest(&data_dir, plan.manifest)?;
+        let database_path = {
+            let guard = db(&state)?;
+            guard.path().map(Path::to_path_buf)
+        };
+        let state_root = match database_path {
+            Some(path) => omera_storage::library_location::library_state_root(&data_dir, &path),
+            None => data_dir.clone(),
+        };
+        omera_scan::cloud_sync::save_namespace_manifest(&state_root, plan.manifest)?;
         // The runner checks/sets busy atomically after preflight, before transfer.
         crate::cloud_sync::start_cloud_sync(
             app_handle,

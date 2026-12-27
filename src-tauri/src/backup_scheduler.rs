@@ -80,12 +80,24 @@ pub fn create_snapshot(
 
 pub struct BackupEngine {
     data_dir: PathBuf,
+    config_path: PathBuf,
     schedule: BackupSchedule,
     needs_persist: bool,
 }
 
 impl BackupEngine {
     pub fn open(data_dir: PathBuf, timestamp: u64) -> Result<Self, String> {
+        let config_path = data_dir.join("config.json");
+        Self::open_with_config(data_dir, config_path, timestamp)
+    }
+
+    /// Open the engine with an explicit preferences file (the active library's
+    /// overlay for non-default libraries).
+    pub fn open_with_config(
+        data_dir: PathBuf,
+        config_path: PathBuf,
+        timestamp: u64,
+    ) -> Result<Self, String> {
         let path = data_dir.join(STATE_FILE);
         if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 65_536) {
             return Err(format!("Automatic backup state exceeds its size limit; original preserved. Repair {STATE_FILE} and restart."));
@@ -100,6 +112,7 @@ impl BackupEngine {
         schedule.recover_interrupted(timestamp);
         let mut engine = Self {
             data_dir,
+            config_path,
             schedule,
             needs_persist: interrupted,
         };
@@ -130,7 +143,7 @@ impl BackupEngine {
         perform: impl FnOnce(CloudBackupConfig) -> Result<String, String>,
         completed_at: impl FnOnce() -> u64,
     ) -> Result<(), String> {
-        let config = crate::config_store::backup_preferences(&self.data_dir.join("config.json"))?;
+        let config = crate::config_store::backup_preferences(&self.config_path)?;
         let previous = self.schedule.clone();
         self.schedule.configure(
             timestamp,
@@ -172,6 +185,12 @@ impl BackupWorker {
         };
         let status = worker.status.clone();
         let stop = worker.stop.clone();
+        // Per-library backup state and preferences: the default library keeps
+        // the historical app-data root; other libraries use their state root.
+        let state_dir =
+            omera_storage::library_location::library_state_root(&data_dir, &database_path);
+        let config_path = crate::config_store::library_config_path(&data_dir, &database_path);
+        let _ = std::fs::create_dir_all(&state_dir);
         let spawned = std::thread::Builder::new()
             .name("omera-automatic-backup".into())
             .spawn(move || {
@@ -180,7 +199,11 @@ impl BackupWorker {
                         *state = value;
                     }
                 };
-                let mut engine = match BackupEngine::open(data_dir.clone(), now()) {
+                let mut engine = match BackupEngine::open_with_config(
+                    state_dir.clone(),
+                    config_path.clone(),
+                    now(),
+                ) {
                     Ok(engine) => engine,
                     Err(error) => {
                         publish(AutomaticBackupStatus {

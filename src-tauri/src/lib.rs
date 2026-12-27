@@ -10,6 +10,7 @@ mod commands;
 mod config_store;
 pub mod legacy_migration;
 mod library_continuity;
+pub mod library_switching;
 mod net;
 #[cfg(any(target_os = "windows", test))]
 mod update_installation;
@@ -128,6 +129,12 @@ pub fn run() {
                 app.asset_protocol_scope()
                     .allow_directory(&folder.path, true)?;
             }
+            let state_root =
+                omera_storage::library_location::library_state_root(&data_dir, &database_path);
+            let _ = std::fs::create_dir_all(state_root.join("thumbnails"));
+            let _ = app
+                .asset_protocol_scope()
+                .allow_directory(state_root.join("thumbnails"), true);
             let _ = app
                 .asset_protocol_scope()
                 .allow_directory(data_dir.join("thumbnails"), true);
@@ -186,7 +193,7 @@ pub fn run() {
                     }
                 }
             });
-            let thumbnail_data_dir = data_dir.clone();
+            let thumbnail_data_dir = state_root.clone();
             let thumbnail_database_path = database_path.clone();
             let thumbnail_budget_mb = std::fs::read_to_string(data_dir.join("config.json"))
                 .ok()
@@ -343,6 +350,11 @@ pub fn run() {
             commands::save_app_config,
             commands::get_storage_paths,
             commands::set_library_directory,
+            commands::list_libraries,
+            commands::create_library,
+            commands::register_library,
+            commands::switch_library,
+            commands::remove_library,
             commands::open_storage_dir,
             commands::fetch_update_metadata,
             commands::download_update,
