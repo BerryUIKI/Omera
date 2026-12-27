@@ -17,6 +17,7 @@ node_modules/
 dist/
 build/
 dist-extension/
+dist-cli/
 *.local
 .pnpm-store/
 

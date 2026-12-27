@@ -499,6 +499,32 @@ without a release ID or tag, it skips release creation/uploads. Keep that guard
 and the workflow's publication conditions intact. Passing this gate still does
 not establish installed-to-next-version acceptance or approve distribution.
 
+## omera-cli release archives — prepared 2026-12-27
+
+`omera-cli` is not an installer and is not bundled by the desktop installer.
+From the next release it ships as three archives beside the installers:
+`omera-cli-<version>-windows-x64.zip`, `omera-cli-<version>-macos-aarch64.zip`
+and `omera-cli-<version>-linux-x64.zip`. Each holds the binary (the executable
+bit is set on Unix) and `LICENSE`.
+
+- **Signing.** Each platform build job builds the CLI for its target, runs
+  `node scripts/package-cli.mjs --upload --target <triple>`, and the archive is
+  signed with the same pinned update key through `signReleaseFiles`. The
+  `.minisig` is uploaded beside the archive to the draft release. Archives are
+  never passed to `release-update-assets.mjs`; the publication gate downloads
+  the draft and runs `package-cli.mjs --verify`, which requires all three
+  archives and their signatures and verifies them with `verify-update`.
+- **Version.** Packaging runs `omera-cli --json --version` and refuses a binary
+  that does not report the workspace version.
+- **Qualification.** A `qualification_only` macOS dispatch builds the CLI and
+  runs `package-cli.mjs --check` without release credentials; it does not sign
+  or upload. CI builds the workspace CLI and runs the packaging check on all
+  three platforms.
+- **Trust.** The archives use the existing update key; no trust rotation or
+  new signing input is introduced. The release notes must list the three
+  archive names; the publication job rejects a generated body that omits any
+  of them.
+
 ## Signing and publication
 
 Before any publication build or release mutation, require the requested tag to match all three

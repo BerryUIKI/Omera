@@ -191,8 +191,11 @@ Tauri 2 · Rust（2021）· Vue 3.5 · TypeScript 5.6 · Vite 6 · SQLite（WAL�
 | **Linux** | x86_64 | Debian | `Omera_<version>_amd64.deb` |
 | **Linux** | x86_64 | RPM | `Omera-<version>-1.x86_64.rpm` |
 | **瀏覽器** | Chrome / Edge | 擴充功能 | `omera-capture-<version>.zip` |
+| **Windows** | x86_64 | CLI | `omera-cli-<version>-windows-x64.zip` |
+| **macOS** | Apple Silicon (arm64) | CLI | `omera-cli-<version>-macos-aarch64.zip` |
+| **Linux** | x86_64 | CLI | `omera-cli-<version>-linux-x64.zip` |
 
-目前矩陣涵蓋 Windows x64、macOS Apple Silicon 與 Linux x64。不提供 Intel macOS 版本與可攜 ZIP。擷取擴充功能與安裝包分開打包，並保留自己的 manifest 版本號。
+目前矩陣涵蓋 Windows x64、macOS Apple Silicon 與 Linux x64。不提供 Intel macOS 版本與可攜 ZIP。擷取擴充功能與安裝包分開打包，並保留自己的 manifest 版本號。`omera-cli` 壓縮檔包含 CLI 二進位與 `LICENSE`，使用與安裝包相同的 `.minisig` 金鑰簽章，桌面安裝程式不隨附它；各平台的 MCP 設定路徑見 [docs/CLI.md](docs/CLI.md#release-archives)。
 
 ---
 

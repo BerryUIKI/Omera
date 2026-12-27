@@ -191,8 +191,11 @@ Get them from **[GitHub Releases](https://github.com/BerryUIKI/Omera/releases/la
 | **Linux** | x86_64 | Debian | `Omera_<version>_amd64.deb` |
 | **Linux** | x86_64 | RPM | `Omera-<version>-1.x86_64.rpm` |
 | **Browser** | Chrome / Edge | Extension | `omera-capture-<version>.zip` |
+| **Windows** | x86_64 | CLI | `omera-cli-<version>-windows-x64.zip` |
+| **macOS** | Apple Silicon (arm64) | CLI | `omera-cli-<version>-macos-aarch64.zip` |
+| **Linux** | x86_64 | CLI | `omera-cli-<version>-linux-x64.zip` |
 
-The matrix covers Windows x64, macOS Apple Silicon and Linux x64. Intel macOS and a portable ZIP are not published. The capture extension is packaged separately from the installer and keeps its own manifest version.
+The matrix covers Windows x64, macOS Apple Silicon and Linux x64. Intel macOS and a portable ZIP are not published. The capture extension is packaged separately from the installer and keeps its own manifest version. The `omera-cli` archives carry the CLI binary and `LICENSE`, are signed with the same `.minisig` key as the installers, and are not bundled by the desktop installer; see [docs/CLI.md](docs/CLI.md#release-archives) for the MCP configuration path on each platform.
 
 ---
 

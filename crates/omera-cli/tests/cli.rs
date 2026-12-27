@@ -326,3 +326,27 @@ fn usage_errors_use_exit_code_two_and_json_envelope() {
     let (code, error) = run_error(&fx, &["show", "abc"]);
     assert_eq!((code, error.as_str()), (2, "usage_error"));
 }
+
+#[test]
+fn version_reports_the_workspace_version_in_text_and_json() {
+    let output = Command::new(env!("CARGO_BIN_EXE_omera-cli"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        text.trim(),
+        format!("omera-cli {}", env!("CARGO_PKG_VERSION"))
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_omera-cli"))
+        .args(["--json", "--version"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["data"]["cli_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(value["data"]["app_version"], env!("CARGO_PKG_VERSION"));
+}

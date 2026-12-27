@@ -14,6 +14,7 @@ The 1.0 scope ships as three tags, not one. [SIGNED_UPDATES.md](SIGNED_UPDATES.m
 
 - **Never mark 0.8.0 or 0.9.0 as a GitHub prerelease.** The updater resolves `releases/latest`, which excludes prereleases, so a prerelease flag silently removes the release from every installed client and makes the installed-update acceptance path untestable. Describe them as alpha or beta in the release notes instead.
 - **The extension zip is not an installer.** `scripts/update-signing.mjs` signs only `.exe/.msi/.dmg/.AppImage/.deb/.rpm`, and `scripts/release-update-assets.mjs` asserts exactly the three platform installers. Upload `omera-capture.zip`, `omera-capture-<version>.zip` and their SHA-256 sums in a separate `Publish release` step.
+- **The `omera-cli` archives are not installers either.** `scripts/package-cli.mjs` builds `omera-cli-<version>-windows-x64.zip`, `omera-cli-<version>-macos-aarch64.zip` and `omera-cli-<version>-linux-x64.zip` from the same workspace, signs each with the pinned update key through `signReleaseFiles`, and uploads the archive with its `.minisig` beside it from the platform build job. They never pass through `release-update-assets.mjs`; the publication gate verifies them with `package-cli.mjs --verify`.
 - **Installed-update acceptance is per release.** Record 0.7.1 → 0.8.0, 0.8.0 → 0.9.0, 0.9.0 → 1.0.0 and a skipped-version transition on Windows x64, macOS aarch64 and Linux x64 before the next tag, not once before 1.0.0.
 
 This guide describes the release process, versioning conventions, and build artifact management for **Omera**.
@@ -68,11 +69,18 @@ $$\text{<AppName>}\_\text{<OS>}\_\text{<Architecture>}.\text{<extension>}$$
 | **Linux** | x86_64 (64-bit) | `x86_64-unknown-linux-gnu` | `Omera_<version>_amd64.AppImage` |
 | **Linux** | x86_64 (64-bit) | `x86_64-unknown-linux-gnu` | `Omera_<version>_amd64.deb` |
 | **Linux** | x86_64 (64-bit) | `x86_64-unknown-linux-gnu` | `Omera-<version>-1.x86_64.rpm` |
+| **Windows** | x86_64 (64-bit) | `x86_64-pc-windows-msvc` | `omera-cli-<version>-windows-x64.zip` |
+| **macOS** | Apple Silicon (ARM64) | `aarch64-apple-darwin` | `omera-cli-<version>-macos-aarch64.zip` |
+| **Linux** | x86_64 (64-bit) | `x86_64-unknown-linux-gnu` | `omera-cli-<version>-linux-x64.zip` |
 
-Each installer has an adjacent `.minisig` signature. macOS also publishes the
-versioned DMG and an application archive. The current release matrix builds
-Windows x64, macOS Apple Silicon and Linux x64; Intel macOS and a Windows portable
-ZIP are not current release outputs. Use the actual assets listed on the release.
+Each installer and each `omera-cli` archive has an adjacent `.minisig` signature.
+macOS also publishes the versioned DMG and an application archive. The current
+release matrix builds Windows x64, macOS Apple Silicon and Linux x64; Intel macOS
+and a Windows portable ZIP are not current release outputs. Use the actual assets
+listed on the release. The `omera-cli` archives are not bundled by the desktop
+installer and are not added to `PATH`; `omera-cli --version` must match the
+release tag, and `docs/CLI.md` documents the absolute-path MCP configuration for
+each platform.
 
 ---
 
@@ -112,9 +120,10 @@ git push origin v1.1.1
 
 The workflow checks synchronized versions and requires the tag to be integrated
 into `main`. It builds Windows, macOS and Linux packages into a draft, signs the
-final installer bytes, and verifies every installer before publication. macOS
-must pass Developer ID signing, notarization and Gatekeeper checks. Only after
-every build and signature check passes does the workflow publish the draft with
-the matching changelog section. Do not manually publish an incomplete draft or
-overwrite assets from an existing published release. Confirm the published assets
-and GitHub Pages deployment before handing off.
+final installer bytes and the `omera-cli` archives, and verifies every installer
+and CLI archive before publication. macOS must pass Developer ID signing,
+notarization and Gatekeeper checks. Only after every build and signature check
+passes does the workflow publish the draft with the matching changelog section.
+Do not manually publish an incomplete draft or overwrite assets from an existing
+published release. Confirm the published assets and GitHub Pages deployment
+before handing off.
