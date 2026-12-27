@@ -229,14 +229,16 @@ node scripts/generate-og-card.mjs         # site/assets/og/omera-link-card.png
 
 ## ロードマップ
 
-<a href="docs/screenshots/roadmap_status_dark.svg#gh-dark-mode-only"><img alt="1.0.0 時点の Omera ロードマップ：18 個のマイルストーンが完了し 2 個が進行中。マイルストーン 23 が 1.0 のアイデンティティを出荷し、reference to generation は 1.0 後に延期された。" src="docs/screenshots/roadmap_status_dark.svg" width="100%"></a>
-<a href="docs/screenshots/roadmap_status_light.svg#gh-light-mode-only"><img alt="1.0.0 時点の Omera ロードマップ：18 個のマイルストーンが完了し 2 個が進行中。マイルストーン 23 が 1.0 のアイデンティティを出荷し、reference to generation は 1.0 後に延期された。" src="docs/screenshots/roadmap_status_light.svg" width="100%"></a>
+<a href="docs/screenshots/roadmap_status_dark.svg#gh-dark-mode-only"><img alt="1.1.1 以降の Omera ロードマップ：20 個のマイルストーンが完了し 2 個が進行中。マイルストーン 25 が main にデスクトップの複数ライブラリ切り替えを追加し、reference to generation は 1.0 後に延期された。" src="docs/screenshots/roadmap_status_dark.svg" width="100%"></a>
+<a href="docs/screenshots/roadmap_status_light.svg#gh-light-mode-only"><img alt="1.1.1 以降の Omera ロードマップ：20 個のマイルストーンが完了し 2 個が進行中。マイルストーン 25 が main にデスクトップの複数ライブラリ切り替えを追加し、reference to generation は 1.0 後に延期された。" src="docs/screenshots/roadmap_status_light.svg" width="100%"></a>
 
-**出荷済み。** 2026-12-25 に 1.1.0（CLI と MCP アクセス、マイルストーン 24）。1.0.0 は 2026-12-13 に出荷されました。18 個のマイルストーンが完了し、マイルストーン 24 が CLI/MCP 機能を追加しました。
+**出荷済み。** 2026-12-26 に 1.1.1（macOS のネイティブウィンドウ枠）。2026-12-25 に 1.1.0（CLI と MCP アクセス、マイルストーン 24）、2026-12-13 に 1.0.0 が出荷されました。
+
+**`main` 上で未リリース。** マイルストーン 25、デスクトップの複数ライブラリ切り替え：ライブラリの一覧・作成・登録・切り替え・削除と、ライブラリごとのサムネイル・バックアップ・クラウド状態。
 
 **進行中。** マイルストーン 15（動画）はコードが完成し、実メディアでの検証を待っています。マイルストーン 17（ComfyUI スタジオ）にはパイプラインの深さが残っています。
 
-**次。** マイルストーン 25–27 はチームワークフローを計画します：デスクトップの複数ライブラリ切り替え、単一書き手のチームワークフロー、長期的なチームスタジオのアカウントと権限。マイルストーン 18 と 19（LAN Web コンパニオン、カラー分析）と *reference to generation* はその後に続きます。詳細は [TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md](docs/TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md)。
+**次。** マイルストーン 26 は単一書き手のチームワークフロー（リモートルート、読み取り専用リンクフォルダ、`omera-cli` のリリースアセット、ポータブルマニフェストのキュレーション項目）、マイルストーン 27 は長期的なチームスタジオのアカウントと権限です。マイルストーン 18 と 19（LAN Web コンパニオン、カラー分析）と *reference to generation* はその後に続きます。詳細は [TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md](docs/TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md)。
 
 [完全なチェックリスト →](docs/ROADMAP.md)
 

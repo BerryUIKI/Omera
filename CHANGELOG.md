@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop multi-library switching** ([#556](https://github.com/BerryUIKI/Omera/pull/556),
+  Milestone 25). The desktop app can list, create, register, switch and remove
+  libraries and shares `libraries.json` and `library-location.json` with
+  `omera-cli`. New IPC commands `list_libraries`, `create_library`,
+  `register_library`, `switch_library` and `remove_library` reuse the existing
+  registry and location files; `get_app_info` reports the active `library_id`
+  and registry `library_name`. Switching validates the stored library identity,
+  writes the selection atomically and restarts the app. Removing a registration
+  never deletes a database or media.
+- **Per-library state isolation.** Non-default libraries use
+  `<app-data>/libraries/<library_id>/` for their thumbnail cache,
+  `library-config.json` overlay (`root_mappings`, `cloud_backup`), automatic
+  backup state and cloud sync namespace manifests, so `file_id` collisions,
+  cache clearing and LRU eviction cannot affect another library. The default
+  `<app-data>/omera.db` library keeps the historical app-data root. Global
+  preferences (theme, locale, thumbnail budget, updates) stay in the shared
+  `config.json`.
+- **Library UI.** The Database & Storage modal lists libraries with
+  active/default/missing/unregistered badges and Switch/Remove actions and
+  offers create-new and register-existing forms. Onboarding now distinguishes
+  "Create a new library" from "Open an existing library" (register and switch,
+  no database copy), and the status bar shows the active library name.
+
+### Changed
+
+- `omera-cli` preview caches resolve to the same per-library state root as the
+  desktop app.
+
 ## [1.1.1] - 2026-12-27
 
 A patch release with one desktop fix: macOS uses the native window frame again.

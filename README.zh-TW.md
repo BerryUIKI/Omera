@@ -229,14 +229,16 @@ node scripts/generate-og-card.mjs         # site/assets/og/omera-link-card.png
 
 ## 開發路線圖
 
-<a href="docs/screenshots/roadmap_status_dark.svg#gh-dark-mode-only"><img alt="1.0.0 時的 Omera 路線圖：十八個里程碑已完成，兩個進行中。里程碑 23 交付了 1.0 視覺規範；reference to generation 順延到 1.0 之後。" src="docs/screenshots/roadmap_status_dark.svg" width="100%"></a>
-<a href="docs/screenshots/roadmap_status_light.svg#gh-light-mode-only"><img alt="1.0.0 時的 Omera 路線圖：十八個里程碑已完成，兩個進行中。里程碑 23 交付了 1.0 視覺規範；reference to generation 順延到 1.0 之後。" src="docs/screenshots/roadmap_status_light.svg" width="100%"></a>
+<a href="docs/screenshots/roadmap_status_dark.svg#gh-dark-mode-only"><img alt="1.1.1 之後的 Omera 路線圖：二十個里程碑已完成，兩個進行中。里程碑 25 在 main 上加入桌面端多庫切換；reference to generation 順延到 1.0 之後。" src="docs/screenshots/roadmap_status_dark.svg" width="100%"></a>
+<a href="docs/screenshots/roadmap_status_light.svg#gh-light-mode-only"><img alt="1.1.1 之後的 Omera 路線圖：二十個里程碑已完成，兩個進行中。里程碑 25 在 main 上加入桌面端多庫切換；reference to generation 順延到 1.0 之後。" src="docs/screenshots/roadmap_status_light.svg" width="100%"></a>
 
-**已發布。** 1.1.0，2026-12-25（CLI 與 MCP 存取，里程碑 24）。1.0.0 發佈於 2026-12-13；十八個里程碑已完成，里程碑 24 增加 CLI/MCP 能力。
+**已發布。** 1.1.1，2026-12-26（macOS 原生視窗邊框）。1.1.0 於 2026-12-25 發佈（CLI 與 MCP 存取，里程碑 24），1.0.0 於 2026-12-13 發佈。
+
+**已在 `main`，尚未發佈。** 里程碑 25，桌面端多庫切換：列出、建立、註冊、切換與移除圖庫，並依圖庫隔離縮圖、備份與雲端狀態。
 
 **仍在進行。** 里程碑 15（影片）程式碼已完成，等待真實素材驗證；里程碑 17（ComfyUI 工作室）還有管線深度待補。
 
-**接下來。** 里程碑 25–27 規劃團隊工作流：桌面端多庫切換、單寫者團隊工作流，以及遠期的團隊協作與帳號權限；里程碑 18 與 19（區域網路 Web 夥伴、色彩分析）與 *reference to generation* 在其後。詳見 [TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md](docs/TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md)。
+**接下來。** 里程碑 26 是單寫者團隊工作流（遠端根目錄、唯讀連結資料夾、`omera-cli` 發佈資產、可攜清單中的整理欄位）；里程碑 27 是遠期的團隊工作室帳號與權限。里程碑 18 與 19（區域網路 Web 夥伴、色彩分析）與 *reference to generation* 在其後。詳見 [TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md](docs/TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md)。
 
 [完整清單 →](docs/ROADMAP.md)
 

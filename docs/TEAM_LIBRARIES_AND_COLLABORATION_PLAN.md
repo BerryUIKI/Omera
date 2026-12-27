@@ -1,9 +1,10 @@
 # Team libraries and collaboration plan
 
 Status: direction agreed 2026-12-27. **Phase A (Milestone 25) is implemented**
-on the `feature/desktop-multi-library` branch; Phases B and C are planned and not
-implemented. This document records the agreed model for multiple teams and for
-future multi-user collaboration so that smaller changes do not work against it.
+and merged to `main` in [#556](https://github.com/BerryUIKI/Omera/pull/556)
+(unreleased); Phases B and C are planned and not implemented. This document
+records the agreed model for multiple teams and for future multi-user
+collaboration so that smaller changes do not work against it.
 
 Related: [ROADMAP.md](ROADMAP.md) Milestones 25–27, [CLI.md](CLI.md) multi-library
 section, [MULTI_DATABASE_COLLABORATION_RFC.md](MULTI_DATABASE_COLLABORATION_RFC.md)
@@ -33,14 +34,14 @@ section, [MULTI_DATABASE_COLLABORATION_RFC.md](MULTI_DATABASE_COLLABORATION_RFC.
 | --- | --- |
 | Library identity | `meta.library_id` (UUID) is written on creation (`crates/omera-storage/src/migrations.rs`). |
 | Active library | `library-location.json` in app data selects one `omera.db` (`crates/omera-storage/src/library_location.rs`). |
-| Library registry | `libraries.json` in app data: `libraries add/list/switch/remove`, `--library <name\|id>`, MCP `--allow-libraries` (`crates/omera-cli/src/library_ops.rs`, `library_registry.rs`). **CLI/MCP only.** |
-| Desktop switching | Only the onboarding `set_library_directory` command copies the current database to a chosen directory and restarts (`src-tauri/src/commands.rs`). There is no list, register, open-existing or switch UI, and the desktop does not read `libraries.json`. |
-| Shared state that is not per library | Thumbnail cache under `<app-data>/thumbnails/` keyed by `file_id` (`{file_id}_{modified_at}_{max_edge}.webp`); `clear_thumbnail_cache` clears the whole directory; cloud sync namespace manifest and `config.json` (`root_mappings`, backup settings) live in the app-data root. |
+| Library registry | `libraries.json` in app data: desktop `list_libraries` / `create_library` / `register_library` / `switch_library` / `remove_library` (`src-tauri/src/library_switching.rs`) and CLI `libraries add/list/switch/remove`, `--library <name\|id>`, MCP `--allow-libraries` (`crates/omera-cli/src/library_ops.rs`, `library_registry.rs`). **Shared by desktop and CLI/MCP.** |
+| Desktop switching | Database & Storage modal lists libraries with active/default/missing/unregistered badges and Switch/Remove actions, and creates or registers libraries; onboarding offers "Create a new library" or "Open an existing library" (register + switch, no database copy); the status bar shows the active library name. Switching writes `library-location.json` atomically and restarts. Removing a registration never deletes a database or media. |
+| Per-library state | Non-default libraries use `<app-data>/libraries/<library_id>/` as their state root: thumbnail cache, `library-config.json` (`root_mappings`, `cloud_backup`), automatic backup state and cloud sync namespace manifests. The default `<app-data>/omera.db` library keeps the historical `<app-data>` root. Global preferences (theme, locale, thumbnail budget, updates) stay in the shared `config.json`. |
 | Single-writer assumption | SQLite is the authoritative store on local storage; media may live on a NAS. SMB/NFS are not supported for concurrent writes to one `omera.db`. |
 
 ## Phased plan
 
-### Phase A — Desktop multi-library switching (Milestone 25, next)
+### Phase A — Desktop multi-library switching (Milestone 25, implemented in #556, unreleased)
 
 Goal: a user with several teams can keep one library per team plus a personal
 library and switch between them in the desktop app.
