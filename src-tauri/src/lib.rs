@@ -10,6 +10,7 @@ mod commands;
 mod config_store;
 pub mod legacy_migration;
 mod library_continuity;
+pub mod library_switching;
 mod net;
 #[cfg(any(target_os = "windows", test))]
 mod update_installation;
