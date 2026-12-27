@@ -112,6 +112,62 @@ pub(crate) fn backup_preferences(path: &Path) -> Result<omera_domain::CloudBacku
     Ok(read(path)?.cloud_backup)
 }
 
+/// Read the per-library overlay stored beside a non-default library's caches.
+///
+/// Only fields that belong to one library live here (`root_mappings` and the
+/// cloud backup configuration). Global preferences (theme, locale, thumbnail
+/// budget, update settings) stay in the app-data `config.json`.
+pub(crate) fn library_overlay(path: &Path) -> Result<AppConfig, String> {
+    let _guard = CONFIG_LOCK.lock().map_err(|e| e.to_string())?;
+    let mut config = read(path)?;
+    secrets(&mut config, resolve)?;
+    Ok(config)
+}
+
+/// Configuration file holding a library's per-library fields. The default
+/// library keeps using the shared app-data `config.json`; every other library
+/// uses its state-root overlay.
+pub(crate) fn library_config_path(data_dir: &Path, database: &Path) -> std::path::PathBuf {
+    let state_root = omera_storage::library_location::library_state_root(data_dir, database);
+    if state_root == data_dir {
+        data_dir.join("config.json")
+    } else {
+        state_root.join("library-config.json")
+    }
+}
+
+/// Persist the per-library overlay without touching global preferences or
+/// optimistic-concurrency revisions. Secrets are stored in the credential
+/// store like every other configuration value.
+pub(crate) fn save_library_overlay(path: &Path, mut overlay: AppConfig) -> Result<AppConfig, String> {
+    let _guard = CONFIG_LOCK.lock().map_err(|e| e.to_string())?;
+    secrets(&mut overlay, protect)?;
+    let secured = serde_json::to_vec_pretty(&overlay).map_err(|e| e.to_string())?;
+    atomic_write(path, &secured)?;
+    secrets(&mut overlay, resolve)?;
+    Ok(overlay)
+}
+
+/// Merge a library's per-library fields into the effective configuration.
+pub(crate) fn apply_library_overlay(
+    config: &mut AppConfig,
+    overlay: Option<&AppConfig>,
+) {
+    if let Some(overlay) = overlay {
+        config.root_mappings = overlay.root_mappings.clone();
+        config.cloud_backup = overlay.cloud_backup.clone();
+    }
+}
+
+/// Capture the per-library fields of a configuration into an overlay.
+pub(crate) fn overlay_from_config(config: &AppConfig) -> AppConfig {
+    AppConfig {
+        root_mappings: config.root_mappings.clone(),
+        cloud_backup: config.cloud_backup.clone(),
+        ..AppConfig::default()
+    }
+}
+
 /// Resolve only backup credentials, and fail closed if any entry is unavailable.
 pub(crate) fn resolve_backup_credentials(
     mut config: omera_domain::CloudBackupConfig,
@@ -155,7 +211,18 @@ pub(crate) fn forget_secret(reference: &str) {
     }
 }
 
-pub fn save(path: &Path, mut config: AppConfig) -> Result<AppConfig, String> {
+pub fn save(path: &Path, config: AppConfig) -> Result<AppConfig, String> {
+    save_with_overlay(path, config, None)
+}
+
+/// Save global preferences, optionally preserving a non-default library's
+/// per-library overlay (`root_mappings`, `cloud_backup`) on disk so that
+/// another library's settings cannot leak into it.
+pub fn save_with_overlay(
+    path: &Path,
+    mut config: AppConfig,
+    overlay: Option<&AppConfig>,
+) -> Result<AppConfig, String> {
     let _guard = CONFIG_LOCK.lock().map_err(|e| e.to_string())?;
     let current = read(path)?;
     if current.config_revision != config.config_revision {
@@ -164,6 +231,13 @@ pub fn save(path: &Path, mut config: AppConfig) -> Result<AppConfig, String> {
     config.config_revision += 1;
     config.storage_backend = "sqlite".into();
     let result = config.clone();
+    if overlay.is_some() {
+        // Saving while a non-default library is active: the shared config.json
+        // keeps the default library's per-library fields untouched; the active
+        // library's values are written to its own overlay file.
+        config.root_mappings = current.root_mappings.clone();
+        config.cloud_backup = current.cloud_backup.clone();
+    }
     secrets(&mut config, protect)?;
     // Backup only a parsed, secured configuration, never a corrupt or plaintext file.
     let mut backup = current;
