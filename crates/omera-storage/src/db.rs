@@ -3319,6 +3319,88 @@ impl Database {
         self.create_tag(trimmed, color)
     }
 
+    /// Set or clear a tag's color without renaming it.
+    pub fn set_tag_color(&self, id: i64, color: Option<&str>) -> Result<(), DatabaseError> {
+        let affected = self.conn.execute(
+            "UPDATE tags SET color = ?1 WHERE id = ?2",
+            params![color, id],
+        )?;
+        if affected == 0 {
+            return Err(DatabaseError::TagNotFound(id));
+        }
+        Ok(())
+    }
+
+    /// Set an album's description without renaming it.
+    pub fn set_album_description(
+        &self,
+        id: i64,
+        description: Option<&str>,
+    ) -> Result<(), DatabaseError> {
+        let album = self
+            .get_album(id)?
+            .ok_or(DatabaseError::AlbumNotFound(id))?;
+        if album.system_kind.is_some() {
+            return Err(DatabaseError::SystemAlbumReadOnly(id));
+        }
+        self.conn.execute(
+            "UPDATE albums SET description = ?1 WHERE id = ?2",
+            params![description, id],
+        )?;
+        Ok(())
+    }
+
+    /// Album ids that contain each given file, ordered by album id. The
+    /// reserved system albums are excluded.
+    pub fn album_ids_for_files(
+        &self,
+        file_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<i64>>, DatabaseError> {
+        let mut memberships: HashMap<i64, Vec<i64>> = HashMap::new();
+        for chunk in file_ids.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT af.file_id, af.album_id FROM album_files af
+                 JOIN albums a ON a.id = af.album_id
+                 WHERE a.system_kind IS NULL AND af.file_id IN ({placeholders})
+                 ORDER BY af.file_id, af.album_id"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for row in rows {
+                let (file_id, album_id) = row?;
+                memberships.entry(file_id).or_default().push(album_id);
+            }
+        }
+        Ok(memberships)
+    }
+
+    /// Tag ids attached directly to each given file, ordered by tag id.
+    pub fn tag_ids_for_files(
+        &self,
+        file_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<i64>>, DatabaseError> {
+        let mut memberships: HashMap<i64, Vec<i64>> = HashMap::new();
+        for chunk in file_ids.chunks(500) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT file_id, tag_id FROM file_tags WHERE file_id IN ({placeholders})
+                 ORDER BY file_id, tag_id"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for row in rows {
+                let (file_id, tag_id) = row?;
+                memberships.entry(file_id).or_default().push(tag_id);
+            }
+        }
+        Ok(memberships)
+    }
+
     /// List all tags ordered by name.
     pub fn list_tags(&self) -> Result<Vec<Tag>, DatabaseError> {
         let mut stmt = self
@@ -3448,6 +3530,18 @@ impl Database {
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<HashMap<_, _>, _>>()?;
         Ok(counts)
+    }
+
+    /// Set free-form notes for a single file. `None` clears the notes.
+    pub fn set_file_notes(&self, file_id: i64, notes: Option<&str>) -> Result<(), DatabaseError> {
+        let affected = self.conn.execute(
+            "UPDATE files SET notes = ?1 WHERE id = ?2",
+            params![notes, file_id],
+        )?;
+        if affected == 0 {
+            return Err(DatabaseError::FileNotFound(file_id));
+        }
+        Ok(())
     }
 
     // --- Favorites and NSFW ---
@@ -9420,5 +9514,113 @@ mod open_mode_tests {
         let db = Database::open_read_write(&old_path).unwrap();
         assert_eq!(db.user_version().unwrap(), LATEST_VERSION);
         assert!(db.meta_get("library_id").unwrap().is_some());
+    }
+
+    #[test]
+    fn curation_setters_and_membership_queries_work() {
+        let db = Database::connect_in_memory().unwrap();
+        let folder = db.add_folder("/lib").unwrap();
+        let first = db
+            .upsert_file(&ImageFile {
+                id: None,
+                folder_id: Some(folder.id),
+                path: "/lib/a.png".to_string(),
+                size_bytes: 1,
+                modified_at: 1,
+                container: Container::Png,
+                metadata: None,
+                rating: None,
+                aesthetic_score: None,
+                motion_score: None,
+                is_favorite: false,
+                is_nsfw: false,
+                stack_id: None,
+                stack_order: 0,
+                notes: None,
+                source_url: None,
+                content_hash: None,
+                source_title: None,
+                captured_at: None,
+                capture_channel: None,
+                missing_at: None,
+            })
+            .unwrap();
+        let second = db
+            .upsert_file(&ImageFile {
+                id: None,
+                folder_id: Some(folder.id),
+                path: "/lib/b.png".to_string(),
+                size_bytes: 1,
+                modified_at: 1,
+                container: Container::Png,
+                metadata: None,
+                rating: None,
+                aesthetic_score: None,
+                motion_score: None,
+                is_favorite: false,
+                is_nsfw: false,
+                stack_id: None,
+                stack_order: 0,
+                notes: None,
+                source_url: None,
+                content_hash: None,
+                source_title: None,
+                captured_at: None,
+                capture_channel: None,
+                missing_at: None,
+            })
+            .unwrap();
+        db.set_file_notes(first, Some("remember this")).unwrap();
+        assert_eq!(
+            db.get_file_by_id(first).unwrap().unwrap().notes.as_deref(),
+            Some("remember this")
+        );
+        db.set_file_notes(first, None).unwrap();
+        assert!(db.get_file_by_id(first).unwrap().unwrap().notes.is_none());
+        assert!(matches!(
+            db.set_file_notes(9999, Some("x")).unwrap_err(),
+            DatabaseError::FileNotFound(9999)
+        ));
+
+        let tag = db.create_tag("portrait", None).unwrap();
+        db.set_tag_color(tag.id, Some("#3b82f6")).unwrap();
+        assert_eq!(
+            db.get_tag(tag.id).unwrap().unwrap().color.as_deref(),
+            Some("#3b82f6")
+        );
+        assert!(matches!(
+            db.set_tag_color(9999, Some("#fff")).unwrap_err(),
+            DatabaseError::TagNotFound(9999)
+        ));
+
+        let album = db.create_album("Refs", None).unwrap();
+        db.set_album_description(album.id, Some("reference set"))
+            .unwrap();
+        assert_eq!(
+            db.get_album(album.id)
+                .unwrap()
+                .unwrap()
+                .description
+                .as_deref(),
+            Some("reference set")
+        );
+        let missing_album = db.ensure_system_album(SYSTEM_ALBUM_MISSING).unwrap();
+        assert!(matches!(
+            db.set_album_description(missing_album.id, Some("x"))
+                .unwrap_err(),
+            DatabaseError::SystemAlbumReadOnly(_)
+        ));
+
+        db.tag_file(first, tag.id).unwrap();
+        db.add_file_to_album(album.id, first).unwrap();
+        db.add_file_to_album(missing_album.id, first).unwrap_err();
+        assert_eq!(
+            db.tag_ids_for_files(&[first, second]).unwrap(),
+            HashMap::from([(first, vec![tag.id])])
+        );
+        assert_eq!(
+            db.album_ids_for_files(&[first, second]).unwrap(),
+            HashMap::from([(first, vec![album.id])])
+        );
     }
 }

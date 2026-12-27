@@ -785,6 +785,288 @@ fn portable_manifest_resolves_assets_across_devices_and_disambiguates_roots() {
     }
 }
 
+#[test]
+fn portable_manifest_carries_curation_and_restores_it_idempotently() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_a = temp.path().join("device-a");
+    let data_a_app = data_a.join("appdata");
+    let db_a_path = create_library(&data_a_app);
+    let root_a = data_a.join("library");
+    let one_path = root_a.join("one.png");
+    let two_path = root_a.join("two.png");
+    png_file(&one_path);
+    png_file(&two_path);
+    let (root_id, one_asset, two_asset);
+    {
+        let db = Database::connect(&db_a_path).unwrap();
+        let folder = db.add_folder(&root_a.to_string_lossy()).unwrap();
+        let one_id = insert_file(&db, folder.id, &one_path.to_string_lossy(), "one");
+        let two_id = insert_file(&db, folder.id, &two_path.to_string_lossy(), "two");
+        let tag = db.create_tag("portrait", Some("#3b82f6")).unwrap();
+        let second_tag = db.create_tag("wip", None).unwrap();
+        db.tag_file(one_id, tag.id).unwrap();
+        db.tag_file(one_id, second_tag.id).unwrap();
+        db.tag_file(two_id, second_tag.id).unwrap();
+        let album = db.create_album("Refs", Some("reference set")).unwrap();
+        db.add_file_to_album(album.id, one_id).unwrap();
+        db.set_file_rating(one_id, Some(8)).unwrap();
+        db.set_file_favorite(one_id, true).unwrap();
+        db.set_file_nsfw(two_id, true).unwrap();
+        db.set_file_notes(one_id, Some("line one\nline two"))
+            .unwrap();
+        db.stack_images(&[one_id, two_id], Some("stack-1")).unwrap();
+        db.add_folder_tag(folder.id, tag.id).unwrap();
+        db.set_folder_inherit_tags(folder.id, true).unwrap();
+        let identities = db.file_asset_identities(&[one_id, two_id]).unwrap();
+        root_id = identities[&one_id].root_id.clone().unwrap();
+        one_asset = identities[&one_id].asset_id.clone().unwrap();
+        two_asset = identities[&two_id].asset_id.clone().unwrap();
+    }
+
+    let manifest_path = data_a.join("curation-manifest.json");
+    let exported = run_ok(
+        &data_a_app,
+        &[],
+        &[
+            "libraries",
+            "export-manifest",
+            "--out",
+            &manifest_path.to_string_lossy(),
+        ],
+    );
+    assert_eq!(exported["tag_count"], 2);
+    assert_eq!(exported["album_count"], 1);
+    assert_eq!(exported["curation_count"], 2);
+    assert_eq!(exported["folder_tag_count"], 1);
+    let manifest_json: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    let tags = manifest_json["tags"].as_array().unwrap();
+    assert!(tags
+        .iter()
+        .any(|tag| tag["name"] == "portrait" && tag["color"] == "#3b82f6"));
+    assert!(tags
+        .iter()
+        .any(|tag| tag["name"] == "wip" && tag["color"].is_null()));
+    assert_eq!(manifest_json["albums"][0]["name"], "Refs");
+    assert_eq!(manifest_json["albums"][0]["description"], "reference set");
+    let curation = manifest_json["curation"].as_array().unwrap();
+    let one_row = curation
+        .iter()
+        .find(|row| row["asset_id"] == one_asset)
+        .unwrap();
+    assert_eq!(one_row["rating"], 8);
+    assert_eq!(one_row["favorite"], true);
+    assert_eq!(one_row["nsfw"], false);
+    assert_eq!(one_row["notes"], "line one\nline two");
+    assert_eq!(one_row["stack_id"], "stack-1");
+    assert_eq!(one_row["stack_order"], 0);
+    let one_tags: Vec<&str> = one_row["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tag| tag.as_str().unwrap())
+        .collect();
+    assert_eq!(one_tags, vec!["portrait", "wip"]);
+    assert_eq!(one_row["albums"][0], "Refs");
+    let two_row = curation
+        .iter()
+        .find(|row| row["asset_id"] == two_asset)
+        .unwrap();
+    assert_eq!(two_row["nsfw"], true);
+    assert_eq!(two_row["favorite"], false);
+    assert_eq!(two_row["stack_order"], 1);
+    assert_eq!(manifest_json["folder_tags"][0]["root_id"], root_id);
+    assert_eq!(manifest_json["folder_tags"][0]["inherit_tags"], true);
+    assert_eq!(manifest_json["folder_tags"][0]["tags"][0], "portrait");
+
+    // A fresh device rebuilds the same assets from mapped roots, then restores
+    // curation keyed by asset_id.
+    let data_b = temp.path().join("device-b");
+    let data_b_app = data_b.join("appdata");
+    let db_b_path = create_library(&data_b_app);
+    let root_b = data_b.join("library");
+    png_file(&root_b.join("one.png"));
+    png_file(&root_b.join("two.png"));
+    let manifest_arg = manifest_path.to_string_lossy().to_string();
+    let mapping = format!("{}={}", root_id, root_b.to_string_lossy());
+
+    let dry = run_ok(
+        &data_b_app,
+        &[],
+        &[
+            "libraries",
+            "import-manifest",
+            &manifest_arg,
+            "--map",
+            &mapping,
+            "--adopt-library-id",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(dry["would_index"], 2);
+    assert_eq!(dry["tags_created"], 2);
+    assert_eq!(dry["albums_created"], 1);
+    assert_eq!(dry["curation_imported"], 2);
+    assert_eq!(dry["folder_tags_imported"], 1);
+    assert_eq!(dry["stacks_imported"], 1);
+    {
+        let db = Database::open_read_only(&db_b_path).unwrap();
+        assert!(db.list_tags().unwrap().is_empty());
+        assert!(db.list_albums().unwrap().is_empty());
+    }
+
+    let applied = run_ok(
+        &data_b_app,
+        &[],
+        &[
+            "libraries",
+            "import-manifest",
+            &manifest_arg,
+            "--map",
+            &mapping,
+            "--adopt-library-id",
+        ],
+    );
+    assert_eq!(applied["indexed"], 2);
+    assert_eq!(applied["tags_created"], 2);
+    assert_eq!(applied["albums_created"], 1);
+    assert_eq!(applied["curation_imported"], 2);
+    assert_eq!(applied["curation_skipped"], 0);
+    assert_eq!(applied["folder_tags_imported"], 1);
+    assert_eq!(applied["stacks_imported"], 1);
+    {
+        let db = Database::open_read_only(&db_b_path).unwrap();
+        let tags = db.list_tags().unwrap();
+        assert_eq!(tags.len(), 2);
+        assert_eq!(
+            tags.iter()
+                .find(|tag| tag.name == "portrait")
+                .unwrap()
+                .color
+                .as_deref(),
+            Some("#3b82f6")
+        );
+        let albums = db.list_albums().unwrap();
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].description.as_deref(), Some("reference set"));
+        let one = db.get_file_by_asset_id(&one_asset).unwrap().unwrap();
+        let two = db.get_file_by_asset_id(&two_asset).unwrap().unwrap();
+        assert_eq!(one.rating, Some(8));
+        assert!(one.is_favorite);
+        assert!(!one.is_nsfw);
+        assert_eq!(one.notes.as_deref(), Some("line one\nline two"));
+        assert_eq!(one.stack_id.as_deref(), Some("stack-1"));
+        assert_eq!(one.stack_order, 0);
+        assert_eq!(two.stack_id.as_deref(), Some("stack-1"));
+        assert_eq!(two.stack_order, 1);
+        assert!(two.is_nsfw);
+        let one_tag_names: Vec<String> = db
+            .get_file_tags(one.id.unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|tag| tag.name)
+            .collect();
+        assert_eq!(
+            one_tag_names,
+            vec!["portrait".to_string(), "wip".to_string()]
+        );
+        let album_files = db.list_album_files(albums[0].id).unwrap();
+        assert_eq!(album_files.len(), 1);
+        assert_eq!(album_files[0].id, one.id);
+        let folder = db.list_folders().unwrap().into_iter().next().unwrap();
+        assert!(folder.inherit_tags);
+        assert_eq!(db.list_folder_tags(folder.id).unwrap().len(), 1);
+    }
+
+    // Re-importing the same manifest never duplicates tags, albums or members.
+    let again = run_ok(
+        &data_b_app,
+        &[],
+        &["libraries", "import-manifest", &manifest_arg],
+    );
+    assert_eq!(again["matched"], 2);
+    assert_eq!(again["tags_created"], 0);
+    assert_eq!(again["tags_existing"], 2);
+    assert_eq!(again["albums_created"], 0);
+    assert_eq!(again["albums_existing"], 1);
+    {
+        let db = Database::open_read_only(&db_b_path).unwrap();
+        assert_eq!(db.list_tags().unwrap().len(), 2);
+        assert_eq!(db.list_albums().unwrap().len(), 1);
+        let one = db.get_file_by_asset_id(&one_asset).unwrap().unwrap();
+        assert_eq!(db.get_file_tags(one.id.unwrap()).unwrap().len(), 2);
+        let album = db.list_albums().unwrap().into_iter().next().unwrap();
+        assert_eq!(db.list_album_files(album.id).unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn a_pre_curation_manifest_still_imports() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("appdata");
+    let db_path = create_library(&data_dir);
+    let root = temp.path().join("library");
+    png_file(&root.join("legacy.png"));
+    let root_id;
+    let asset_id;
+    {
+        let db = Database::connect(&db_path).unwrap();
+        let folder = db.add_folder(&root.to_string_lossy()).unwrap();
+        let id = insert_file(
+            &db,
+            folder.id,
+            &root.join("legacy.png").to_string_lossy(),
+            "legacy",
+        );
+        let identity = db
+            .file_asset_identities(&[id])
+            .unwrap()
+            .remove(&id)
+            .unwrap();
+        root_id = identity.root_id.unwrap();
+        asset_id = identity.asset_id.unwrap();
+    }
+    // A manifest written before curation fields existed: no tags, albums,
+    // curation or folder_tags keys.
+    let library_id = {
+        let db = Database::open_read_only(&db_path).unwrap();
+        db.meta_get("library_id").unwrap().unwrap()
+    };
+    let legacy = json!({
+        "manifest_version": 1,
+        "kind": "omera.library.manifest",
+        "library_id": library_id,
+        "roots": [{ "root_id": root_id, "name": "library", "local_path": root.to_string_lossy() }],
+        "assets": [{
+            "asset_id": asset_id,
+            "library_id": library_id,
+            "root_id": root_id,
+            "relative_path": "legacy.png",
+            "container": "png",
+            "availability": "local",
+            "storage_backend": "local"
+        }]
+    });
+    let manifest_path = temp.path().join("legacy-manifest.json");
+    fs::write(&manifest_path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+    let imported = run_ok(
+        &data_dir,
+        &[],
+        &[
+            "libraries",
+            "import-manifest",
+            &manifest_path.to_string_lossy(),
+        ],
+    );
+    assert_eq!(imported["matched"], 1);
+    assert_eq!(imported["tags_created"], 0);
+    assert_eq!(imported["albums_created"], 0);
+    assert_eq!(imported["curation_imported"], 0);
+    assert_eq!(imported["folder_tags_imported"], 0);
+    assert_eq!(imported["stacks_imported"], 0);
+    let db = Database::open_read_only(&db_path).unwrap();
+    assert!(db.get_file_by_asset_id(&asset_id).unwrap().is_some());
+}
+
 fn request_line(id: u64, method: &str, params: Value) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
 }

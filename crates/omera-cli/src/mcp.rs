@@ -4119,7 +4119,7 @@ static TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "export_manifest",
-        description: "Write a JSON or CSV manifest of asset identity fields (file_id, asset_id, library_id, root_id, relative_path, content_sha256, availability, storage_backend) for 1 to 100 files.",
+        description: "Write a JSON or CSV manifest of asset identity fields (file_id, asset_id, library_id, root_id, relative_path, content_sha256, availability, storage_backend) and per-asset curation (tags, albums, rating, favorite, nsfw, notes, stack) for 1 to 100 files. Portable library manifests with full curation export and import are available through `omera-cli libraries export-manifest|import-manifest`.",
         base_permissions: &[Permission::Export],
         conditional_permissions: None,
         read_only: false,
