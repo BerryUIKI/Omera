@@ -39,14 +39,6 @@ pub fn database_path(data_dir: &Path) -> Result<PathBuf, String> {
     Ok(location.database_path)
 }
 
-/// Per-library cache root derived from the library's stable `library_id`.
-///
-/// Thumbnail caches are keyed by database `file_id`, which is only unique
-/// inside one library. Scoping every cache directory by the library identity
-/// keeps two registered libraries from reading, evicting or clearing each
-/// other's thumbnails. The default/legacy library (no id or `"default"`)
-/// keeps the historical `<app-data>` root so existing caches stay valid.
-
 /// Filesystem-safe directory name for a library id. Library ids are UUIDs in
 /// practice; anything unusual is reduced to `[A-Za-z0-9_-]` so a crafted id
 /// cannot escape the `libraries/` directory.

@@ -279,31 +279,31 @@ mod tests {
         let studio_dir = tempfile::tempdir().unwrap();
         let studio = create_library(data.path(), "Studio", studio_dir.path()).unwrap();
         let view = list_entries(data.path(), &active).unwrap();
-        assert_eq!(view.libraries[0].active, true);
-        assert_eq!(view.libraries[0].registered, false);
-        assert_eq!(view.libraries[0].is_default, true);
+        assert!(view.libraries[0].active);
+        assert!(!view.libraries[0].registered);
+        assert!(view.libraries[0].is_default);
         let entry = view
             .libraries
             .iter()
             .find(|entry| entry.name == "Studio")
             .unwrap();
         assert_eq!(entry.library_id, studio.library_id);
-        assert_eq!(entry.active, false);
-        assert_eq!(entry.exists, true);
-        assert_eq!(entry.registered, true);
+        assert!(!entry.active);
+        assert!(entry.exists);
+        assert!(entry.registered);
 
         // After switching, the default library is listed so the user can return.
         library_location::select_database(data.path(), &studio.database_path).unwrap();
         let view = list_entries(data.path(), &studio.database_path).unwrap();
         assert_eq!(view.libraries[0].name, "Studio");
-        assert_eq!(view.libraries[0].active, true);
+        assert!(view.libraries[0].active);
         let default_entry = view
             .libraries
             .iter()
             .find(|entry| entry.is_default)
             .unwrap();
-        assert_eq!(default_entry.active, false);
-        assert_eq!(default_entry.registered, false);
+        assert!(!default_entry.active);
+        assert!(!default_entry.registered);
     }
 
     #[test]
