@@ -49,6 +49,7 @@ pub enum Command {
     Models,
     Stats(StatsArgs),
     LibrariesList,
+    LibrariesCreate(LibraryAddArgs),
     LibrariesAdd(LibraryAddArgs),
     LibrariesRemove(LibrarySelectorArgs),
     LibrariesSwitch(LibrarySelectorArgs),
@@ -1389,6 +1390,17 @@ fn parse_libraries(args: &[String]) -> Result<Command, CliError> {
             expect_no_args("libraries list", rest)?;
             Ok(Command::LibrariesList)
         }
+        "create" => match rest {
+            [name, path] if !name.starts_with("--") && !path.starts_with("--") => {
+                Ok(Command::LibrariesCreate(LibraryAddArgs {
+                    name: name.clone(),
+                    path: path.clone(),
+                }))
+            }
+            _ => Err(CliError::usage(
+                "usage: omera-cli libraries create <NAME> <DIRECTORY>",
+            )),
+        },
         "add" => match rest {
             [name, path] if !name.starts_with("--") && !path.starts_with("--") => {
                 Ok(Command::LibrariesAdd(LibraryAddArgs {
@@ -1491,7 +1503,7 @@ fn parse_libraries(args: &[String]) -> Result<Command, CliError> {
             ))
         }
         other => Err(CliError::usage(format!(
-            "unknown libraries subcommand '{other}'; usage: omera-cli libraries [list | add <NAME> <PATH> | remove <NAME|ID> | switch <NAME|ID> | export-manifest --out <FILE> [--overwrite] | import-manifest <FILE> [--map <ROOT_ID>=<PATH>]... [--dry-run] [--adopt-library-id]]"
+            "unknown libraries subcommand '{other}'; usage: omera-cli libraries [list | create <NAME> <DIRECTORY> | add <NAME> <PATH> | remove <NAME|ID> | switch <NAME|ID> | export-manifest --out <FILE> [--overwrite] | import-manifest <FILE> [--map <ROOT_ID>=<PATH>]... [--dry-run] [--adopt-library-id]]"
         ))),
     }
 }
@@ -3628,6 +3640,8 @@ COMMANDS:
     models                  List checkpoint models and installed inference models
     stats [--limit N]       Library counts and prompt insights
     libraries list          List registered and active libraries
+    libraries create <NAME> <DIRECTORY>
+                            Create a new empty library (<slug>.omera.db) and register it
     libraries add <NAME> <PATH>
                             Register an existing library database (additive)
     libraries remove <NAME|ID>

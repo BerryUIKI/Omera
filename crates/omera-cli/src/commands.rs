@@ -260,6 +260,7 @@ pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliEr
             let db = resolved.open_read_only()?;
             to_value(libraries(&resolved, &db)?)
         }
+        Command::LibrariesCreate(args) => crate::library_ops::libraries_create(global, args),
         Command::LibrariesAdd(args) => crate::library_ops::libraries_add(global, args),
         Command::LibrariesRemove(args) => crate::library_ops::libraries_remove(global, args),
         Command::LibrariesSwitch(args) => crate::library_ops::libraries_switch(global, args),

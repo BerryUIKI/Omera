@@ -128,8 +128,9 @@ pub fn folder_name(directory: &Path) -> String {
 }
 
 /// Create a new empty library in `directory` and register it under `name`.
-/// The new database receives its own `library_id`; nothing is copied and no
-/// existing file is overwritten.
+/// The new database is `<slug>.omera.db` and receives its own `library_id`;
+/// nothing is copied, the folder must not already hold a library database, and
+/// no existing file is overwritten.
 pub fn create_library(
     data_dir: &Path,
     name: &str,
@@ -143,14 +144,15 @@ pub fn create_library(
     {
         return Err(format!("library name '{name}' is already registered"));
     }
-    let target = library_location::create_library_in(directory)?;
+    let target = library_location::create_library_in(directory, &name)?;
     let library_id = library_location::read_library_id(&target)?
         .ok_or("The new library did not receive a library identity")?;
     library_registry::add(data_dir, &name, &library_id, &target).map_err(|error| error.to_string())
 }
 
-/// Register an existing `omera.db` (file or containing directory). The
-/// database is validated read-only and never modified.
+/// Register an existing library database (`<name>.omera.db` or legacy
+/// `omera.db`; file or containing directory). The database is validated
+/// read-only and never modified.
 pub fn register_library(
     data_dir: &Path,
     name: &str,
@@ -311,11 +313,63 @@ mod tests {
         let (data, _active) = setup();
         let one = tempfile::tempdir().unwrap();
         let two = tempfile::tempdir().unwrap();
-        create_library(data.path(), "Studio", one.path()).unwrap();
+        let created = create_library(data.path(), "Studio", one.path()).unwrap();
+        assert_eq!(
+            created
+                .database_path
+                .file_name()
+                .and_then(|name| name.to_str()),
+            Some("studio.omera.db")
+        );
         assert!(create_library(data.path(), "studio", two.path()).is_err());
         assert!(create_library(data.path(), "Other", one.path()).is_err());
         // The failed duplicate did not create a database in the second folder.
-        assert!(!two.path().join("omera.db").exists());
+        assert!(!two.path().join("other.omera.db").exists());
+
+        // A folder holding a legacy omera.db is also refused.
+        let legacy = tempfile::tempdir().unwrap();
+        Database::connect(&legacy.path().join("omera.db")).unwrap();
+        assert!(create_library(data.path(), "Legacy", legacy.path()).is_err());
+        assert!(!legacy.path().join("legacy.omera.db").exists());
+    }
+
+    #[test]
+    fn register_library_accepts_slug_and_legacy_names_and_validates_identity() {
+        let (data, _active) = setup();
+        let studio_dir = tempfile::tempdir().unwrap();
+        let studio = create_library(data.path(), "Studio", studio_dir.path()).unwrap();
+        assert_eq!(
+            studio
+                .database_path
+                .file_name()
+                .and_then(|name| name.to_str()),
+            Some("studio.omera.db")
+        );
+        // The same folder cannot be registered twice under another name.
+        assert!(register_library(data.path(), "StudioCopy", studio_dir.path()).is_err());
+        // A legacy `omera.db` is still accepted by file path.
+        let legacy_dir = tempfile::tempdir().unwrap();
+        let legacy = legacy_dir.path().join("omera.db");
+        Database::connect(&legacy).unwrap();
+        let registered = register_library(data.path(), "Legacy", &legacy).unwrap();
+        assert_eq!(
+            registered
+                .database_path
+                .file_name()
+                .and_then(|name| name.to_str()),
+            Some("omera.db")
+        );
+        assert!(register_library(
+            data.path(),
+            "Missing",
+            &legacy_dir.path().join("missing.omera.db")
+        )
+        .is_err());
+        // Files with an unrelated name are refused.
+        let wrong_dir = tempfile::tempdir().unwrap();
+        let wrong = wrong_dir.path().join("studio.db");
+        Database::connect(&wrong).unwrap();
+        assert!(register_library(data.path(), "Wrong", &wrong).is_err());
     }
 
     #[test]
