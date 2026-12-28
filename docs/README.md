@@ -39,6 +39,7 @@ statements about shipped behavior.
 - [Image transformation plan](IMAGE_TRANSFORM_PLAN.md) — export, import and batch transform phases
 - [Multi-database collaboration RFC](MULTI_DATABASE_COLLABORATION_RFC.md) — deferred remote database direction
 - [Team libraries and collaboration plan](TEAM_LIBRARIES_AND_COLLABORATION_PLAN.md) — agreed model for one library per team, personal libraries and long-term accounts/permissions
+- [Media sources and device alignment](MEDIA_SOURCES_AND_DEVICE_ALIGNMENT.md) — multi-source, mirrored and offline media, per-device root binding and availability states
 
 ## User wiki
 
