@@ -174,7 +174,13 @@ impl MigrationCoordinator {
                 .push("[PLAN_EXPIRED] A restart is required to finish the pending restore".into());
         }
         if destination_db.exists() && !storage_migration::is_database_empty(&destination_db) {
-            conflicts.push("[DESTINATION_EXISTS] Target database omera.db already exists. Choose another directory.".into());
+            let file_name = destination_db
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("omera.db");
+            conflicts.push(format!(
+                "[DESTINATION_EXISTS] Target database {file_name} already exists. Choose another directory."
+            ));
         }
         if source.is_locked {
             conflicts.push("[SOURCE_BUSY] Close the legacy application before importing.".into());

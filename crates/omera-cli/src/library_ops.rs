@@ -137,20 +137,30 @@ fn canonicalize_existing_dir(raw: &str) -> Result<PathBuf, CliError> {
 }
 
 fn canonicalize_library_database(raw: &str) -> Result<PathBuf, CliError> {
-    let mut path = absolute_path(raw)?;
-    if path.is_dir() {
-        path = path.join("omera.db");
-    }
+    let path = absolute_path(raw)?;
+    let path = if path.is_dir() {
+        library_location::resolve_library_database_in(&path).map_err(|message| {
+            if message.starts_with("No library database") {
+                CliError::refused("library_not_found", message)
+            } else {
+                CliError::domain("invalid_path", message)
+            }
+        })?
+    } else {
+        path
+    };
     if !path.is_file() {
         return Err(CliError::refused(
             "library_not_found",
             format!("library database not found at {}", path.display()),
         ));
     }
-    if path.file_name().is_none_or(|name| name != "omera.db") {
+    if !library_location::is_library_database_file_name(
+        path.file_name().and_then(|name| name.to_str()),
+    ) {
         return Err(CliError::domain(
             "invalid_path",
-            "the library database must be named omera.db",
+            "the library database must be named omera.db or <name>.omera.db",
         ));
     }
     Ok(strip_verbatim(fs::canonicalize(&path).unwrap_or(path)))
@@ -159,6 +169,34 @@ fn canonicalize_library_database(raw: &str) -> Result<PathBuf, CliError> {
 fn paths_equal(left: &str, right: &str) -> bool {
     let normalize = |value: &str| value.replace('\\', "/").trim_end_matches('/').to_string();
     normalize(left).eq_ignore_ascii_case(&normalize(right))
+}
+
+/// Create a new empty library in an existing directory and register it under
+/// `name`. The database is `<slug>.omera.db`, nothing is copied and an existing
+/// library database in the directory is never overwritten.
+pub fn libraries_create(global: &GlobalOptions, args: &LibraryAddArgs) -> Result<Value, CliError> {
+    if global.read_only {
+        return Err(CliError::refused(
+            "read_only",
+            "libraries create is refused with --read-only",
+        ));
+    }
+    let data_dir = resolve_data_dir(global)?;
+    let name = library_registry::validate_name(&args.name).map_err(registry_error)?;
+    let directory = canonicalize_existing_dir(&args.path)?;
+    let target = library_location::create_library_in(&directory, &name)
+        .map_err(|message| CliError::conflict("library_exists", message))?;
+    let identifier = library_location::read_library_id(&target)
+        .map_err(|message| CliError::domain("invalid_library", message))?
+        .ok_or_else(|| {
+            CliError::domain(
+                "invalid_library",
+                "the new library did not receive a library identity",
+            )
+        })?;
+    let registration =
+        library_registry::add(&data_dir, &name, &identifier, &target).map_err(registry_error)?;
+    Ok(json!({ "created": true, "library": registration }))
 }
 
 pub fn libraries_add(global: &GlobalOptions, args: &LibraryAddArgs) -> Result<Value, CliError> {
@@ -170,11 +208,7 @@ pub fn libraries_add(global: &GlobalOptions, args: &LibraryAddArgs) -> Result<Va
     }
     let data_dir = resolve_data_dir(global)?;
     let db_path = canonicalize_library_database(&args.path)?;
-    let db = Database::open_read_only(&db_path)?;
-    let identifier = db
-        .meta_get("library_id")?
-        .unwrap_or_else(|| "default".to_string());
-    let registration = library_registry::add(&data_dir, &args.name, &identifier, &db_path)
+    let registration = library_registry::register_existing(&data_dir, &args.name, &db_path)
         .map_err(registry_error)?;
     Ok(json!({ "added": true, "library": registration }))
 }

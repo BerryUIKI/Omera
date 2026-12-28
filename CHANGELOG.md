@@ -58,6 +58,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `omera-cli` preview caches resolve to the same per-library state root as the
   desktop app.
+- **Local library file names and identity validation** ([#560](https://github.com/BerryUIKI/Omera/issues/560)).
+  New libraries created from the desktop app or `omera-cli libraries create`
+  are named `<slug>.omera.db` (for example `studio.omera.db`) instead of
+  `omera.db`. Registration accepts `<name>.omera.db` and the legacy `omera.db`,
+  resolves a folder only when it holds exactly one library database, and
+  requires integrity, a supported schema version and a non-empty
+  `meta.library_id`. Creating a library refuses a folder that already contains
+  any `omera.db` or `*.omera.db` and never overwrites files. The default
+  `<app-data>/omera.db` and existing installs are unchanged; no schema
+  migration.
 
 ## [1.1.1] - 2026-12-27
 

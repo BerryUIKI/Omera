@@ -64,7 +64,7 @@ draft.
 
 The CLI resolves the library the same way as the desktop app:
 
-1. `--db <path>` — explicit `omera.db` path.
+1. `--db <path>` — explicit library database path (`omera.db` or `<name>.omera.db`).
 2. `--data-dir <dir>` — override the app-data directory (for example a
    portable or test profile).
 3. The OS app-data directory joined with `com.berryuiki.omera`: `omera.db`, or
@@ -130,7 +130,8 @@ pending migrations under the exclusive schema/recovery lock.
 | `models [list\|download]` | Checkpoint model statistics, installed embedding/WD14 models, downloadable manifests, or an explicit model download. |
 | `stats [--limit N]` | Library counts, missing-media count and prompt insights. |
 | `libraries list` | Active library plus every registered library (`name`, `library_id`, `database_path`, `active`, `exists`, `registered`). |
-| `libraries add <NAME> <PATH>` | Additively register an existing `omera.db` (file or containing directory); refuses duplicates and reserved names. |
+| `libraries create <NAME> <DIRECTORY>` | Create a new empty library `<slug>.omera.db` in an existing directory and register it; refuses a directory that already holds a library database. |
+| `libraries add <NAME> <PATH>` | Additively register an existing library database (`<name>.omera.db` or legacy `omera.db`; file, or directory containing exactly one); validates integrity, schema and `meta.library_id`, refuses duplicates and reserved names. |
 | `libraries remove <NAME\|ID>` | Unregister a library; the database and media stay untouched (`data_deleted: false`). |
 | `libraries switch <NAME\|ID>` | Select the active library by updating `library-location.json` after identity validation. |
 | `libraries export-manifest --out <FILE> [--overwrite]` | Export a portable cross-device manifest of all roots, asset identity fields, and curation (tags, albums, ratings, favorites, notes, NSFW, stacks, folder tags). |
@@ -470,6 +471,7 @@ omera-cli models download <id> [--mirror auto|modelscope|hf-mirror|huggingface]
 ### Library registry
 
 ```bash
+omera-cli libraries create Studio /mnt/nas/studio
 omera-cli libraries add Studio /mnt/nas/studio
 omera-cli libraries list
 omera-cli libraries switch Studio
@@ -478,12 +480,17 @@ omera-cli libraries remove Studio
 ```
 
 - The registry is additive and lives beside `library-location.json` in the
-  app-data directory. `add` validates that the path is an existing `omera.db`
-  and reads its stored `library_id`; `remove` edits only the registry entry
-  (`data_deleted: false`) and never deletes data.
+  app-data directory. `create` makes a new `<slug>.omera.db` (for example
+  `studio.omera.db`) with a fresh `library_id`; it refuses a directory that
+  already contains any `omera.db` or `*.omera.db` and never overwrites files.
+  `add` validates that the path is an existing `<name>.omera.db` or legacy
+  `omera.db` (a file, or a directory containing exactly one) with a supported
+  schema and a stored `meta.library_id`; `remove` edits only the registry
+  entry (`data_deleted: false`) and never deletes data.
 - Duplicate names, ids or database paths return `library_exists` (exit 4);
   reserved selectors (`active`, `default`) and malformed input return
-  `invalid_library` (exit 1). Switching validates the database identity and
+  `invalid_library` (exit 1); unrelated database file names return
+  `invalid_path` (exit 1). Switching validates the database identity and
   updates the active selection (`library_identity_mismatch` on drift).
 - Commands accept `--library <name|id>` and resolve the selected database
   handle before opening it; read-only commands remain read-only.

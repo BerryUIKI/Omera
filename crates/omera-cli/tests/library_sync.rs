@@ -255,6 +255,129 @@ fn libraries_registry_add_list_switch_remove_and_resolution() {
 }
 
 #[test]
+fn libraries_create_add_validate_slug_names_and_refuse_overwrites() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("appdata");
+    create_library(&data_dir);
+
+    // Create a new library: the file is `<slug>.omera.db` and registered.
+    let team_dir = temp.path().join("team-space");
+    fs::create_dir_all(&team_dir).unwrap();
+    let team_arg = team_dir.to_string_lossy().to_string();
+    let created = run_ok(
+        &data_dir,
+        &[],
+        &["libraries", "create", "My Team!", &team_arg],
+    );
+    assert_eq!(created["created"], true);
+    assert_eq!(created["library"]["name"], "My Team!");
+    let team_db = team_dir.join("my-team.omera.db");
+    assert!(team_db.is_file());
+    assert!(same_canonical(
+        Path::new(created["library"]["database_path"].as_str().unwrap()),
+        &team_db
+    ));
+    let team_id = created["library"]["library_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // The created library is directly usable and switchable.
+    let info = run_ok(&data_dir, &["--library", "My Team!"], &["info"]);
+    assert_eq!(info["library_id"], team_id);
+    let switched = run_ok(&data_dir, &[], &["libraries", "switch", "My Team!"]);
+    assert_eq!(switched["active"]["library_id"], team_id);
+
+    // Creating again in the same folder never overwrites the existing file.
+    let (code, error) = run_error(&data_dir, &[], &["libraries", "create", "Other", &team_arg]);
+    assert_eq!((code, error.as_str()), (4, "library_exists"));
+    assert!(!team_dir.join("other.omera.db").exists());
+    let (code, error) = run_error(
+        &data_dir,
+        &[],
+        &["libraries", "create", "active", &team_arg],
+    );
+    assert_eq!((code, error.as_str()), (1, "invalid_library"));
+
+    // A legacy `omera.db` folder refuses a new library too.
+    let legacy_dir = temp.path().join("legacy");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let legacy_db = legacy_dir.join("omera.db");
+    Database::connect(&legacy_db).unwrap();
+    let legacy_arg = legacy_dir.to_string_lossy().to_string();
+    let (code, error) = run_error(
+        &data_dir,
+        &[],
+        &["libraries", "create", "Legacy", &legacy_arg],
+    );
+    assert_eq!((code, error.as_str()), (4, "library_exists"));
+
+    // `add` accepts the directory containing `<slug>.omera.db` and legacy omera.db.
+    let added = run_ok(&data_dir, &[], &["libraries", "add", "Legacy", &legacy_arg]);
+    assert_eq!(added["library"]["name"], "Legacy");
+    // The same database (same library id) cannot be registered under a second name.
+    let (code, error) = run_error(&data_dir, &[], &["libraries", "add", "Team2", &team_arg]);
+    assert_eq!((code, error.as_str()), (4, "library_exists"));
+    // A separate slug-named database registers by directory.
+    let other_dir = temp.path().join("other-team");
+    fs::create_dir_all(&other_dir).unwrap();
+    Database::connect(&other_dir.join("other-team.omera.db")).unwrap();
+    let other_arg = other_dir.to_string_lossy().to_string();
+    let added_by_dir = run_ok(
+        &data_dir,
+        &[],
+        &["libraries", "add", "OtherTeam", &other_arg],
+    );
+    assert!(added_by_dir["library"]["database_path"]
+        .as_str()
+        .unwrap()
+        .ends_with("other-team.omera.db"));
+
+    // Wrong file names and non-Omera SQLite files are refused.
+    let foreign_dir = temp.path().join("foreign");
+    fs::create_dir_all(&foreign_dir).unwrap();
+    let foreign = foreign_dir.join("omera.db");
+    omera_storage::rusqlite::Connection::open(&foreign)
+        .unwrap()
+        .execute_batch("CREATE TABLE notes (id INTEGER PRIMARY KEY);")
+        .unwrap();
+    let foreign_arg = foreign.to_string_lossy().to_string();
+    let (code, error) = run_error(
+        &data_dir,
+        &[],
+        &["libraries", "add", "Foreign", &foreign_arg],
+    );
+    assert_eq!((code, error.as_str()), (1, "invalid_library"));
+    let wrong_dir = temp.path().join("wrong");
+    fs::create_dir_all(&wrong_dir).unwrap();
+    let wrong = wrong_dir.join("studio.db");
+    Database::connect(&wrong).unwrap();
+    let wrong_arg = wrong.to_string_lossy().to_string();
+    let (code, error) = run_error(&data_dir, &[], &["libraries", "add", "Wrong", &wrong_arg]);
+    assert_eq!((code, error.as_str()), (1, "invalid_path"));
+
+    // An empty directory is reported as missing, not created.
+    let empty_dir = temp.path().join("empty");
+    fs::create_dir_all(&empty_dir).unwrap();
+    let empty_arg = empty_dir.to_string_lossy().to_string();
+    let (code, error) = run_error(&data_dir, &[], &["libraries", "add", "Empty", &empty_arg]);
+    assert_eq!((code, error.as_str()), (5, "library_not_found"));
+    assert!(fs::read_dir(&empty_dir).unwrap().next().is_none());
+
+    // Read-only refuses creation before touching the filesystem.
+    let ro_dir = temp.path().join("readonly-create");
+    fs::create_dir_all(&ro_dir).unwrap();
+    let ro_arg = ro_dir.to_string_lossy().to_string();
+    let (code, error) = run_error(
+        &data_dir,
+        &["--read-only"],
+        &["libraries", "create", "Ro", &ro_arg],
+    );
+    assert_eq!((code, error.as_str()), (5, "read_only"));
+    assert!(fs::read_dir(&ro_dir).unwrap().next().is_none());
+}
+
+#[test]
 fn git_lfs_pointers_scan_as_remote_only_fetch_locally_and_import_rejects_pointers() {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path().join("appdata");

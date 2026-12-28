@@ -3,7 +3,8 @@
 //! The registry lives in the app-data directory (`libraries.json`) next to
 //! `library-location.json` and never stores or moves media. Registering,
 //! removing or switching libraries only edits this small index; every library
-//! keeps its own `omera.db` and original data untouched.
+//! keeps its own database (`<slug>.omera.db`, or the legacy `omera.db`) and
+//! original data untouched.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ pub struct LibraryRegistration {
     pub name: String,
     /// Stable library identity stored inside the database (`meta.library_id`).
     pub library_id: String,
-    /// Absolute path to this device's `omera.db`.
+    /// Absolute path to this device's library database.
     pub database_path: PathBuf,
     /// Registration timestamp in unix seconds.
     #[serde(default)]
@@ -209,15 +210,25 @@ pub fn add(
     Ok(registration)
 }
 
-/// Validate an existing `omera.db` (file or containing directory) and register
-/// it under `name`. The database itself is never modified.
+/// Validate an existing library database (`<name>.omera.db` or legacy
+/// `omera.db`; file or containing directory) and register it under `name`.
+///
+/// A directory must contain exactly one library database. The database itself
+/// is never modified; it must pass integrity checks, have a supported schema
+/// version and carry its own `meta.library_id`.
 pub fn register_existing(
     data_dir: &Path,
     name: &str,
     database: &Path,
 ) -> Result<LibraryRegistration, RegistryError> {
     let mut path = if database.is_dir() {
-        database.join("omera.db")
+        match crate::library_location::resolve_library_database_in(database) {
+            Ok(path) => path,
+            Err(message) if message.starts_with("No library database") => {
+                return Err(RegistryError::NotFound(message));
+            }
+            Err(message) => return Err(RegistryError::Invalid(message)),
+        }
     } else {
         database.to_path_buf()
     };
@@ -227,9 +238,11 @@ pub fn register_existing(
             path.display()
         )));
     }
-    if path.file_name().is_none_or(|file| file != "omera.db") {
+    if !crate::library_location::is_library_database_file_name(
+        path.file_name().and_then(|file| file.to_str()),
+    ) {
         return Err(RegistryError::Invalid(
-            "the library database must be named omera.db".into(),
+            "the library database must be named omera.db or <name>.omera.db".into(),
         ));
     }
     path = path.canonicalize().unwrap_or(path);
@@ -237,7 +250,13 @@ pub fn register_existing(
         .map_err(|error| RegistryError::Invalid(error.to_string()))?;
     let library_id = crate::library_location::read_library_id(&path)
         .map_err(RegistryError::Invalid)?
-        .unwrap_or_else(|| "default".to_string());
+        .filter(|id| !id.trim().is_empty())
+        .ok_or_else(|| {
+            RegistryError::Invalid(
+                "the database has no Omera library identity (meta.library_id); open it once in Omera or choose another database"
+                    .into(),
+            )
+        })?;
     add(data_dir, name, &library_id, &path)
 }
 
@@ -320,5 +339,73 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(REGISTRY_FILE), b"not-json").unwrap();
         assert!(matches!(list(dir.path()), Err(RegistryError::Invalid(_))));
+    }
+
+    #[test]
+    fn register_existing_accepts_slug_names_and_validates_identity() {
+        let data = tempfile::tempdir().unwrap();
+        let studio_dir = tempfile::tempdir().unwrap();
+        let studio =
+            crate::library_location::create_library_in(studio_dir.path(), "Studio").unwrap();
+        let studio_id = crate::library_location::read_library_id(&studio)
+            .unwrap()
+            .unwrap();
+        // Directory form resolves the single `<slug>.omera.db`.
+        let registered = register_existing(data.path(), "Studio", studio_dir.path()).unwrap();
+        assert_eq!(registered.library_id, studio_id);
+        assert_eq!(registered.database_path, studio.canonicalize().unwrap());
+        // File form accepts a legacy `omera.db` name too.
+        let legacy_dir = tempfile::tempdir().unwrap();
+        let legacy = legacy_dir.path().join("omera.db");
+        crate::Database::connect(&legacy).unwrap();
+        let legacy_id = crate::library_location::read_library_id(&legacy)
+            .unwrap()
+            .unwrap();
+        let registered_legacy = register_existing(data.path(), "Legacy", &legacy).unwrap();
+        assert_eq!(registered_legacy.library_id, legacy_id);
+        // Wrong name, empty folder and multiple databases are refused.
+        let wrong = studio_dir.path().join("studio.db");
+        crate::Database::connect(&wrong).unwrap();
+        assert!(matches!(
+            register_existing(data.path(), "Wrong", &wrong),
+            Err(RegistryError::Invalid(_))
+        ));
+        let empty = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            register_existing(data.path(), "Empty", empty.path()),
+            Err(RegistryError::NotFound(_))
+        ));
+        crate::Database::connect(&studio_dir.path().join("omera.db")).unwrap();
+        assert!(matches!(
+            register_existing(data.path(), "Ambiguous", studio_dir.path()),
+            Err(RegistryError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn register_existing_refuses_databases_without_library_identity_or_valid_schema() {
+        let data = tempfile::tempdir().unwrap();
+        // A SQLite file that is not an Omera library (schema version 0).
+        let foreign_dir = tempfile::tempdir().unwrap();
+        let foreign = foreign_dir.path().join("omera.db");
+        rusqlite::Connection::open(&foreign)
+            .unwrap()
+            .execute_batch("CREATE TABLE notes (id INTEGER PRIMARY KEY);")
+            .unwrap();
+        assert!(matches!(
+            register_existing(data.path(), "Foreign", &foreign),
+            Err(RegistryError::Invalid(_))
+        ));
+        // A supported-schema database with no meta.library_id row.
+        let identity_dir = tempfile::tempdir().unwrap();
+        let identity = identity_dir.path().join("studio.omera.db");
+        let db = crate::Database::connect(&identity).unwrap();
+        db.connection()
+            .execute("DELETE FROM meta WHERE key = 'library_id'", [])
+            .unwrap();
+        drop(db);
+        let error = register_existing(data.path(), "NoIdentity", &identity).unwrap_err();
+        assert!(error.to_string().contains("library identity"), "{error}");
+        assert!(list(data.path()).unwrap().is_empty());
     }
 }

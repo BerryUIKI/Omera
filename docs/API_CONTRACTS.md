@@ -169,11 +169,18 @@ The desktop and `omera-cli` share the device-local files in app data:
   `<app-data>/omera.db` when it is not active or registered. Each entry carries
   `name`, `library_id`, `database_path`, `active`, `exists`, `registered` and
   `is_default`.
-- `create_library({ name, directory })` creates a new empty `omera.db` in an
-  existing empty directory with its own `library_id` and registers it. Nothing
-  is copied and an existing database is never overwritten.
-- `register_library({ name, path })` validates an existing `omera.db` (file or
-  containing directory) read-only and registers it without modifying it.
+- `create_library({ name, directory })` creates a new empty
+  `<slug>.omera.db` in an existing directory with its own `library_id` and
+  registers it. The slug is derived from the library name (lowercase ASCII
+  letters/digits, other runs become `-`; names without ASCII alphanumerics
+  fall back to `library`). Nothing is copied; a directory that already holds
+  any library database (`omera.db` or `*.omera.db`) is refused and an existing
+  database is never overwritten.
+- `register_library({ name, path })` validates an existing library database
+  (`<name>.omera.db` or legacy `omera.db`; a file, or a directory containing
+  exactly one library database) read-only and registers it without modifying
+  it. Integrity, supported schema version and a non-empty `meta.library_id`
+  are required; duplicate names, library ids or paths are refused.
 - `switch_library({ selector })` accepts `default`/`active` for the default
   library or a registered name/id. The stored `library_id` must match the
   registration; the selection is written atomically and the app restarts.
@@ -188,6 +195,12 @@ non-default libraries (thumbnails cache, `library-config.json` overlay for
 namespace manifests). The default library keeps the historical `<app-data>`
 root. Global preferences (theme, locale, thumbnail budget, updates) stay in the
 shared `config.json`.
+
+Library database file names are shared by the desktop and CLI:
+`<slug>.omera.db` for new libraries, and the legacy `<app-data>/omera.db` for
+the default library and existing installs. Name matching is ASCII
+case-insensitive; unrelated names are refused. `library-location.json` keeps
+version 1 and accepts either name.
 
 ## Civitai model lookups
 

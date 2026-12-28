@@ -1690,7 +1690,7 @@ pub async fn create_library(
     .map_err(|e| e.to_string())?
 }
 
-/// Register an existing `omera.db` (file or containing directory).
+/// Register an existing library database (`<name>.omera.db` or `omera.db`; file or containing directory).
 #[tauri::command]
 pub async fn register_library(
     name: String,
