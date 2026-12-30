@@ -65,10 +65,34 @@ draft.
 The CLI resolves the library the same way as the desktop app:
 
 1. `--db <path>` — explicit library database path (`omera.db` or `<name>.omera.db`).
+   This always wins and never auto-switches the app-data directory.
 2. `--data-dir <dir>` — override the app-data directory (for example a
-   portable or test profile).
-3. The OS app-data directory joined with `com.berryuiki.omera`: `omera.db`, or
-   the database selected in `library-location.json`.
+   portable or test profile). This always wins and suppresses default-path
+   detection and warnings.
+3. The default app-data directory joined with `com.berryuiki.omera`: `omera.db`,
+   or the database selected in `library-location.json`.
+
+On macOS the sandboxed desktop stores its app-data directory inside the app
+container:
+
+- Desktop: `~/Library/Containers/com.berryuiki.omera/Data/Library/Application Support/com.berryuiki.omera`
+- Unsandboxed standard location: `~/Library/Application Support/com.berryuiki.omera`
+
+When neither `--db` nor `--data-dir` is given, the CLI inspects both locations
+without modifying either database:
+
+- Container library only: the container directory is used so the CLI reaches
+  the desktop library.
+- Standard library only: the standard directory is used.
+- Both present: the container (desktop) library is used, and a
+  `warning[library_resolution]` is written to stderr naming both paths and
+  explaining how to choose explicitly. The JSON `info` and `libraries list`
+  outputs include `data_dir`, `data_dir_source`, and `warnings`. Neither
+  database is merged, migrated, or overwritten.
+- Container present but inaccessible: if a standard library exists, the CLI
+  uses it and emits a warning that the desktop library may be different;
+  otherwise the command fails with `library_access_unavailable` (exit 5) and
+  asks the caller to grant access or pass `--data-dir`/`--db`.
 
 `--library <name>` accepts `active` / `default`, a registered library name, its
 stored `library_id`, or the active database's `library_id`. Named libraries are
@@ -1141,7 +1165,8 @@ Exit codes: `0` success, `1` domain error (`preview_failed`,
 `destination_exists`), `5` refused (`library_not_found`,
 `schema_upgrade_required`, `schema_too_new`, `nsfw_opt_in_required`,
 `preview_output_conflict`, `read_only`, `permission_denied`,
-`system_album_read_only`, `library_not_allowed`, `model_not_installed`).
+`system_album_read_only`, `library_not_allowed`, `library_access_unavailable`,
+`model_not_installed`).
 
 Batch calls accept at most 10,000 items (`show` in M1); `search` limits are 50
 by default and 200 maximum. Over-limit requests return `payload_too_large`.
