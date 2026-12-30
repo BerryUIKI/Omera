@@ -8,6 +8,7 @@ pub mod cloud_sync;
 pub mod coherence;
 mod commands;
 mod config_store;
+pub mod folder_access;
 pub mod legacy_migration;
 mod library_continuity;
 pub mod library_switching;
@@ -20,6 +21,7 @@ pub mod update_verification;
 mod watcher;
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 
@@ -126,6 +128,14 @@ pub fn run() {
             omera_storage::legacy_activation::finalize_startup(&data_dir, &database_path)
                 .map_err(std::io::Error::other)?;
             for folder in &folders {
+                let access = folder_access::restore_folder_access(&data_dir, Path::new(&folder.path));
+                if access.state == folder_access::FolderAccessState::NeedsReauthorization {
+                    eprintln!(
+                        "folder access for {} needs reauthorization: {}",
+                        folder.path,
+                        access.detail.as_deref().unwrap_or("access grant expired")
+                    );
+                }
                 app.asset_protocol_scope()
                     .allow_directory(&folder.path, true)?;
             }
@@ -219,6 +229,8 @@ pub fn run() {
             commands::get_app_info,
             commands::add_folder,
             commands::list_folders,
+            commands::list_folder_access,
+            commands::reauthorize_folder,
             commands::list_subdirectories,
             commands::remove_folder,
             commands::list_files,

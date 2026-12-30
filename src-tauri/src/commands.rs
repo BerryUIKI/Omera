@@ -203,6 +203,14 @@ pub fn add_folder_with_options(
         .asset_protocol_scope()
         .allow_directory(&canonical, true)
         .map_err(|e| e.to_string())?;
+    if let Ok(data_dir) = app_handle.path().app_data_dir() {
+        if let Err(error) = crate::folder_access::persist_bookmark_from_selected_path(
+            &data_dir,
+            Path::new(&canonical),
+        ) {
+            eprintln!("could not persist sandbox access for {canonical}: {error}");
+        }
+    }
     if db
         .find_folder_by_path(&canonical)
         .map_err(|e| e.to_string())?
@@ -370,7 +378,11 @@ pub async fn list_subdirectories(
 
 /// Remove a folder and its indexed files.
 #[tauri::command]
-pub fn remove_folder(folder_id: i64, state: State<'_, AppState>) -> Result<(), String> {
+pub fn remove_folder(
+    folder_id: i64,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let database = db(&state)?;
     let _mutation_lock = omera_storage::mutation::begin_file_mutation(&database, "remove-folder")
         .map_err(|error| error.to_string())?;
@@ -384,6 +396,9 @@ pub fn remove_folder(folder_id: i64, state: State<'_, AppState>) -> Result<(), S
         .remove_folder(folder_id)
         .map_err(|e| e.to_string())?;
     drop(database);
+    if let Ok(data_dir) = app_handle.path().app_data_dir() {
+        crate::folder_access::remove_bookmark(&data_dir, Path::new(&folder.path));
+    }
     if let Ok(mut watcher) = state.watcher.lock() {
         if let Some(watcher) = watcher.as_mut() {
             if let Err(error) = watcher.unwatch_folder(&folder) {
@@ -395,6 +410,82 @@ pub fn remove_folder(folder_id: i64, state: State<'_, AppState>) -> Result<(), S
         }
     }
     Ok(())
+}
+
+/// Access state of every registered folder root. A sandboxed macOS app whose
+/// security-scoped grant expired after relaunch reports
+/// `needs_reauthorization` here so the UI can offer a native reauthorize
+/// action without registering the folder again.
+#[tauri::command]
+pub fn list_folder_access(
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::folder_access::FolderAccessStatus>, String> {
+    let data_dir = app_handle
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to get app data dir: {e}"))?;
+    let folders = db(&state)?.list_folders().map_err(|e| e.to_string())?;
+    let mut statuses = Vec::with_capacity(folders.len());
+    for folder in folders {
+        let mut status =
+            crate::folder_access::folder_access_status(&data_dir, Path::new(&folder.path));
+        status.folder_id = folder.id;
+        statuses.push(status);
+    }
+    Ok(statuses)
+}
+
+/// Reauthorize access to an existing registered folder root by choosing that
+/// same folder in the native picker. No duplicate folder is registered and
+/// the database rows are untouched.
+#[tauri::command]
+pub async fn reauthorize_folder(
+    folder_id: i64,
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::folder_access::FolderReauthorization, String> {
+    let data_dir = app_handle
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to get app data dir: {e}"))?;
+    let folder = db(&state)?
+        .find_folder_by_id(folder_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no folder with id {folder_id}"))?;
+    let expected = PathBuf::from(&folder.path);
+    let picker_app = app_handle.clone();
+    let expected_for_picker = expected.clone();
+    let data_dir_for_task = data_dir.clone();
+    let mut result = tauri::async_runtime::spawn_blocking(move || {
+        crate::folder_access::reauthorize_folder(&data_dir_for_task, &expected, |_| {
+            crate::folder_access::pick_folder_on_main_thread(&picker_app, Some(expected_for_picker))
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    result.folder_id = folder.id;
+    if result.authorized {
+        app_handle
+            .asset_protocol_scope()
+            .allow_directory(&folder.path, true)
+            .map_err(|e| e.to_string())?;
+        if let Ok(mut watcher) = state.watcher.lock() {
+            if let Some(watcher) = watcher.as_mut() {
+                if let Err(error) = watcher.watch_folder(&folder) {
+                    eprintln!(
+                        "could not watch reauthorized folder {}: {error}",
+                        folder.path
+                    );
+                }
+            }
+        }
+        let _ = app_handle.emit(
+            "folder-access-restored",
+            serde_json::json!({ "folder_id": folder.id, "path": folder.path }),
+        );
+    }
+    Ok(result)
 }
 
 /// Files of a folder, ordered by path.

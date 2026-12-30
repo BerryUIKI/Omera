@@ -3604,6 +3604,9 @@ dependencies = [
  "minisign-verify",
  "mockito",
  "notify",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "omera-clip",
  "omera-comfy",
  "omera-domain",
@@ -3722,6 +3725,7 @@ version = "1.1.1"
 dependencies = [
  "hex",
  "image",
+ "libc",
  "omera-domain",
  "omera-metadata",
  "omera-storage",

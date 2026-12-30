@@ -61,7 +61,7 @@ async function changeLanguage() {
   finally { submitting.value = false; }
 }
 async function pickDatabaseDirectory() {
-  try { const selected = await open({ directory: true, multiple: false }); if (typeof selected === "string") directory.value = selected; }
+  try { const selected = await open({ directory: true, multiple: false, recursive: true }); if (typeof selected === "string") directory.value = selected; }
   catch (e) { error.value = String(e); }
 }
 
@@ -81,7 +81,7 @@ async function scanLocalAi() {
 
 async function pickVaultPath() {
   try {
-    const selected = await open({ directory: true, multiple: false });
+    const selected = await open({ directory: true, multiple: false, recursive: true });
     if (typeof selected === "string" && selected) {
       vaultPath.value = selected;
     }

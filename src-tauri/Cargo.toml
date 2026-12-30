@@ -54,5 +54,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSError", "NSObject", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
+
 [dev-dependencies]
 mockito = "1.6"

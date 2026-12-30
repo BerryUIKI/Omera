@@ -54,6 +54,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `export-manifest` JSON adds a per-asset `curation` array; CSV columns are
   unchanged.
 
+### Fixed
+
+- **macOS sandbox: CLI and desktop default library** ([#570](https://github.com/BerryUIKI/Omera/issues/570)).
+  `omera-cli` default library resolution now checks the sandboxed desktop
+  container (`~/Library/Containers/com.berryuiki.omera/Data/Library/Application Support/com.berryuiki.omera`)
+  before the unsandboxed standard app-data directory. Container-only,
+  standard-only and ambiguous states are resolved without merging or modifying
+  either database; when both exist the desktop container is preferred and a
+  `warning[library_resolution]` naming both paths and `--data-dir`/`--db` is
+  printed. `info` and `libraries list` report `data_dir_source` and warnings,
+  and an inaccessible container falls back or fails with
+  `library_access_unavailable` (exit 5). Explicit `--data-dir`/`--db` skip
+  detection.
+- **macOS sandbox: linked library access recovery** ([#571](https://github.com/BerryUIKI/Omera/issues/571)).
+  The desktop app persists a security-scoped bookmark per registered folder
+  root (`folder-access-bookmarks.json`), restores access at startup (including
+  stale-bookmark refresh) and exposes `list_folder_access` /
+  `reauthorize_folder`. Reauthorization opens the native picker for the same
+  root, never registers a duplicate folder and emits `folder-access-restored`.
+  Thumbnail failures are classified as `permission_denied`, `unavailable`,
+  `decode`, `io` or `canceled` (`thumbnail_error:<kind>: ...`), batch results
+  report failure counters, and the gallery shows distinct permission/unavailable
+  placeholders, an access recovery banner and automatic retry after access is
+  restored.
+
 ### Changed
 
 - `omera-cli` preview caches resolve to the same per-library state root as the
