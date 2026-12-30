@@ -31,10 +31,12 @@ pub use pipeline::{
 };
 pub use scanner::{ScanError, ScanProgress, ScanStats, Scanner};
 pub use thumbnail::{
-    batch_generate_thumbnails, clear_thumbnail_cache, ensure_thumbnail, get_thumbnail_cache_stats,
-    get_thumbnail_path, get_thumbnail_queue_diagnostics, reset_thumbnail_queue_diagnostics,
-    synchronize_thumbnail_manifest, ThumbnailBatchResult, ThumbnailCacheStats, ThumbnailProgress,
-    ThumbnailQueueDiagnostics, ThumbnailRequest,
+    batch_generate_thumbnails, classify_thumbnail_error, clear_thumbnail_cache, ensure_thumbnail,
+    get_thumbnail_cache_stats, get_thumbnail_path, get_thumbnail_queue_diagnostics,
+    reset_thumbnail_queue_diagnostics, synchronize_thumbnail_manifest, thumbnail_error,
+    ThumbnailBatchResult, ThumbnailCacheStats, ThumbnailErrorKind, ThumbnailProgress,
+    ThumbnailQueueDiagnostics, ThumbnailRequest, THUMBNAIL_CANCELED_MESSAGE,
+    THUMBNAIL_ERROR_PREFIX,
 };
 pub use transform::{
     execute_library_batch_transform, execute_managed_import_transform,

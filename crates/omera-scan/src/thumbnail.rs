@@ -105,11 +105,110 @@ pub struct ThumbnailProgress {
     pub done: bool,
 }
 
+/// Failure categories surfaced by thumbnail generation so the UI can tell a
+/// sandbox/volume access problem from a corrupt or unsupported image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThumbnailErrorKind {
+    PermissionDenied,
+    Unavailable,
+    Decode,
+    Io,
+    Canceled,
+}
+
+impl ThumbnailErrorKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PermissionDenied => "permission_denied",
+            Self::Unavailable => "unavailable",
+            Self::Decode => "decode",
+            Self::Io => "io",
+            Self::Canceled => "canceled",
+        }
+    }
+}
+
+/// Machine-readable prefix carried by non-canceled thumbnail errors.
+pub const THUMBNAIL_ERROR_PREFIX: &str = "thumbnail_error:";
+/// Exact cancellation message kept for compatibility with existing callers.
+pub const THUMBNAIL_CANCELED_MESSAGE: &str = "thumbnail request canceled";
+
+/// Build a classified thumbnail error string.
+pub fn thumbnail_error(kind: ThumbnailErrorKind, message: impl AsRef<str>) -> String {
+    if kind == ThumbnailErrorKind::Canceled {
+        return THUMBNAIL_CANCELED_MESSAGE.to_string();
+    }
+    format!(
+        "{THUMBNAIL_ERROR_PREFIX}{}: {}",
+        kind.as_str(),
+        message.as_ref()
+    )
+}
+
+/// Classify a thumbnail error string into a stable category.
+pub fn classify_thumbnail_error(message: &str) -> ThumbnailErrorKind {
+    if message.contains(THUMBNAIL_CANCELED_MESSAGE) {
+        return ThumbnailErrorKind::Canceled;
+    }
+    if let Some(rest) = message.strip_prefix(THUMBNAIL_ERROR_PREFIX) {
+        let kind = rest.split(':').next().unwrap_or_default().trim();
+        return match kind {
+            "permission_denied" => ThumbnailErrorKind::PermissionDenied,
+            "unavailable" => ThumbnailErrorKind::Unavailable,
+            "decode" => ThumbnailErrorKind::Decode,
+            "canceled" => ThumbnailErrorKind::Canceled,
+            _ => ThumbnailErrorKind::Io,
+        };
+    }
+    ThumbnailErrorKind::Io
+}
+
+/// Classify a source-read I/O failure. Permission errors map to sandbox/ACL
+/// denials; missing paths and network/volume errno values map to unavailable.
+fn classify_io_error(error: &std::io::Error) -> ThumbnailErrorKind {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        return ThumbnailErrorKind::PermissionDenied;
+    }
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return ThumbnailErrorKind::Unavailable;
+    }
+    #[cfg(unix)]
+    if let Some(code) = error.raw_os_error() {
+        if code == libc::EACCES || code == libc::EPERM {
+            return ThumbnailErrorKind::PermissionDenied;
+        }
+        if matches!(
+            code,
+            libc::ENOENT
+                | libc::ENXIO
+                | libc::ENODEV
+                | libc::ENOTCONN
+                | libc::EHOSTDOWN
+                | libc::ETIMEDOUT
+                | libc::ENETDOWN
+                | libc::ESTALE
+                | libc::EIO
+        ) {
+            return ThumbnailErrorKind::Unavailable;
+        }
+    }
+    ThumbnailErrorKind::Io
+}
+
 /// Outcome of one bounded thumbnail batch.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ThumbnailBatchResult {
     pub generated: usize,
     pub canceled: usize,
+    #[serde(default)]
+    pub failed: usize,
+    #[serde(default)]
+    pub permission_denied: usize,
+    #[serde(default)]
+    pub unavailable: usize,
+    #[serde(default)]
+    pub decode_failed: usize,
 }
 
 /// Source identity and requested size tier for one visible thumbnail.
@@ -137,31 +236,82 @@ pub fn get_thumbnail_path(
 
 /// Generate a downscaled thumbnail and save to `dst_path` as WebP.
 pub fn generate_thumbnail(src_path: &Path, dst_path: &Path, max_edge: u32) -> Result<(), String> {
-    if !src_path.exists() {
-        return Err(format!(
-            "Source image does not exist: {}",
-            src_path.display()
-        ));
+    match fs::metadata(src_path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => {
+            return Err(thumbnail_error(
+                ThumbnailErrorKind::Unavailable,
+                format!("Source image is not a file: {}", src_path.display()),
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(thumbnail_error(
+                ThumbnailErrorKind::Unavailable,
+                format!(
+                    "Source image is unavailable or does not exist: {}",
+                    src_path.display()
+                ),
+            ));
+        }
+        Err(error) => {
+            return Err(thumbnail_error(
+                classify_io_error(&error),
+                format!(
+                    "Failed to read image metadata {}: {error}",
+                    src_path.display()
+                ),
+            ));
+        }
     }
 
     // Ensure parent directory exists
     if let Some(parent) = dst_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create thumbnail dir: {e}"))?;
+        fs::create_dir_all(parent).map_err(|e| {
+            thumbnail_error(
+                ThumbnailErrorKind::Io,
+                format!("Failed to create thumbnail dir: {e}"),
+            )
+        })?;
     }
 
     // Open and decode source image
     let reader = ImageReader::open(src_path)
-        .map_err(|e| format!("Failed to open image {}: {e}", src_path.display()))?
+        .map_err(|e| {
+            thumbnail_error(
+                classify_io_error(&e),
+                format!("Failed to open image {}: {e}", src_path.display()),
+            )
+        })?
         .with_guessed_format()
-        .map_err(|e| format!("Failed to guess format for {}: {e}", src_path.display()))?;
+        .map_err(|e| {
+            let kind = if e.kind() == std::io::ErrorKind::InvalidData {
+                ThumbnailErrorKind::Decode
+            } else {
+                classify_io_error(&e)
+            };
+            thumbnail_error(
+                kind,
+                format!("Failed to guess format for {}: {e}", src_path.display()),
+            )
+        })?;
 
-    let img = reader
-        .decode()
-        .map_err(|e| format!("Failed to decode image {}: {e}", src_path.display()))?;
+    let img = reader.decode().map_err(|e| {
+        let kind = match &e {
+            image::ImageError::IoError(io) => classify_io_error(io),
+            _ => ThumbnailErrorKind::Decode,
+        };
+        thumbnail_error(
+            kind,
+            format!("Failed to decode image {}: {e}", src_path.display()),
+        )
+    })?;
 
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
-        return Err("Image dimensions are zero".to_string());
+        return Err(thumbnail_error(
+            ThumbnailErrorKind::Decode,
+            "Image dimensions are zero",
+        ));
     }
 
     // Calculate downscaled dimensions (respecting aspect ratio)
@@ -187,7 +337,12 @@ pub fn generate_thumbnail(src_path: &Path, dst_path: &Path, max_edge: u32) -> Re
     // Save as WebP so the manifest codec always matches the encoded file.
     thumb
         .save_with_format(dst_path, image::ImageFormat::WebP)
-        .map_err(|e| format!("Failed to encode thumbnail {}: {e}", dst_path.display()))?;
+        .map_err(|e| {
+            thumbnail_error(
+                ThumbnailErrorKind::Io,
+                format!("Failed to encode thumbnail {}: {e}", dst_path.display()),
+            )
+        })?;
 
     Ok(())
 }
@@ -207,7 +362,10 @@ where
     if !should_continue() {
         QUEUE_COUNTERS.queued.fetch_sub(1, Ordering::Relaxed);
         QUEUE_COUNTERS.canceled.fetch_add(1, Ordering::Relaxed);
-        return Err("thumbnail request canceled".to_string());
+        return Err(thumbnail_error(
+            ThumbnailErrorKind::Canceled,
+            THUMBNAIL_CANCELED_MESSAGE,
+        ));
     }
     let dst = get_thumbnail_path(
         cache_dir,
@@ -277,7 +435,10 @@ where
         if !should_continue() {
             QUEUE_COUNTERS.running.fetch_sub(1, Ordering::Relaxed);
             QUEUE_COUNTERS.canceled.fetch_add(1, Ordering::Relaxed);
-            return Err("thumbnail request canceled".to_string());
+            return Err(thumbnail_error(
+                ThumbnailErrorKind::Canceled,
+                THUMBNAIL_CANCELED_MESSAGE,
+            ));
         }
         let res = generate_thumbnail(src, &dst, request.max_edge);
         QUEUE_COUNTERS.running.fetch_sub(1, Ordering::Relaxed);
@@ -318,10 +479,7 @@ where
 {
     let total = items.len();
     if total == 0 {
-        return Ok(ThumbnailBatchResult {
-            generated: 0,
-            canceled: 0,
-        });
+        return Ok(ThumbnailBatchResult::default());
     }
 
     QUEUE_COUNTERS
@@ -329,6 +487,10 @@ where
         .fetch_add(total as u64, Ordering::Relaxed);
     let completed_counter = AtomicUsize::new(0);
     let canceled_counter = AtomicUsize::new(0);
+    let failed_counter = AtomicUsize::new(0);
+    let permission_denied_counter = AtomicUsize::new(0);
+    let unavailable_counter = AtomicUsize::new(0);
+    let decode_failed_counter = AtomicUsize::new(0);
     let pool = get_thumb_pool();
 
     let generated = pool.install(|| {
@@ -361,6 +523,23 @@ where
                         true
                     } else {
                         QUEUE_COUNTERS.failed.fetch_add(1, Ordering::Relaxed);
+                        failed_counter.fetch_add(1, Ordering::Relaxed);
+                        match res
+                            .as_ref()
+                            .err()
+                            .map(|message| classify_thumbnail_error(message))
+                        {
+                            Some(ThumbnailErrorKind::PermissionDenied) => {
+                                permission_denied_counter.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Some(ThumbnailErrorKind::Unavailable) => {
+                                unavailable_counter.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Some(ThumbnailErrorKind::Decode) => {
+                                decode_failed_counter.fetch_add(1, Ordering::Relaxed);
+                            }
+                            _ => {}
+                        }
                         false
                     }
                 };
@@ -398,6 +577,10 @@ where
             .filter(|(_, _, _, was_generated)| *was_generated)
             .count(),
         canceled: canceled_counter.load(Ordering::Relaxed),
+        failed: failed_counter.load(Ordering::Relaxed),
+        permission_denied: permission_denied_counter.load(Ordering::Relaxed),
+        unavailable: unavailable_counter.load(Ordering::Relaxed),
+        decode_failed: decode_failed_counter.load(Ordering::Relaxed),
     })
 }
 
@@ -734,6 +917,84 @@ mod tests {
         assert_eq!(result.generated, 0);
         assert_eq!(result.canceled, 1);
         assert!(!get_thumbnail_path(&dir, 1, 10, 256).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn classifies_missing_permission_and_decode_thumbnail_errors() {
+        let dir = test_dir("error-classification");
+        let missing = dir.join("missing.png");
+        let err = generate_thumbnail(&missing, &dir.join("thumbnails/m.webp"), 64).unwrap_err();
+        assert_eq!(
+            classify_thumbnail_error(&err),
+            ThumbnailErrorKind::Unavailable,
+            "{err}"
+        );
+        assert!(err.starts_with("thumbnail_error:unavailable:"));
+
+        let corrupt = dir.join("corrupt.png");
+        fs::write(&corrupt, b"not an image at all").unwrap();
+        let err = generate_thumbnail(&corrupt, &dir.join("thumbnails/c.webp"), 64).unwrap_err();
+        assert_eq!(
+            classify_thumbnail_error(&err),
+            ThumbnailErrorKind::Decode,
+            "{err}"
+        );
+        assert!(err.starts_with("thumbnail_error:decode:"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let blocked = dir.join("blocked.png");
+            fs::write(&blocked, b"data").unwrap();
+            fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+            // Root bypasses mode bits; only assert when the OS enforces them.
+            if fs::File::open(&blocked).is_err() {
+                let err =
+                    generate_thumbnail(&blocked, &dir.join("thumbnails/b.webp"), 64).unwrap_err();
+                assert_eq!(
+                    classify_thumbnail_error(&err),
+                    ThumbnailErrorKind::PermissionDenied,
+                    "{err}"
+                );
+                assert!(err.starts_with("thumbnail_error:permission_denied:"));
+            }
+            let _ = fs::set_permissions(&blocked, fs::Permissions::from_mode(0o644));
+        }
+
+        assert_eq!(
+            classify_thumbnail_error("thumbnail request canceled"),
+            ThumbnailErrorKind::Canceled
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn batch_reports_failure_categories() {
+        let dir = test_dir("batch-failures");
+        let db_path = dir.join("omera.db");
+        Database::connect(&db_path).unwrap();
+        let corrupt = dir.join("corrupt.png");
+        fs::write(&corrupt, b"broken").unwrap();
+        let result = batch_generate_thumbnails(
+            &dir,
+            &db_path,
+            vec![
+                (1, dir.join("missing.png").to_string_lossy().to_string(), 10),
+                (2, corrupt.to_string_lossy().to_string(), 20),
+            ],
+            256,
+            1024 * 1024,
+            None::<fn(usize, usize)>,
+            || true,
+        )
+        .unwrap();
+        assert_eq!(result.generated, 0);
+        assert_eq!(result.canceled, 0);
+        assert_eq!(result.failed, 2);
+        assert_eq!(result.unavailable, 1);
+        assert_eq!(result.decode_failed, 1);
+        assert_eq!(result.permission_denied, 0);
         fs::remove_dir_all(dir).unwrap();
     }
 
