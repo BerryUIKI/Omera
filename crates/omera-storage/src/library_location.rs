@@ -147,8 +147,27 @@ pub fn is_library_database_file_name(name: Option<&str>) -> bool {
     }
 }
 
+/// Legacy product database file name (pre-rename Berry installs).
+pub const LEGACY_DATABASE_FILE_NAME: &str = "berry.db";
+
+/// Whether a file at `path` looks like an Omera/Berry library database that
+/// must never be overwritten by a backup. Covers the accepted library names
+/// (`omera.db`, `<slug>.omera.db`) and the legacy `berry.db` name, and also
+/// any SQLite file whose schema carries the Omera `meta.library_id` identity
+/// even under an unrelated file name.
+pub fn is_library_database_path(path: &Path) -> bool {
+    let file_name = path.file_name().and_then(|name| name.to_str());
+    if is_library_database_file_name(file_name)
+        || file_name
+            .map(|name| name.eq_ignore_ascii_case(LEGACY_DATABASE_FILE_NAME))
+            .unwrap_or(false)
+    {
+        return true;
+    }
+    read_library_id(path).ok().flatten().is_some()
+}
+
 /// Readable filesystem slug for a library name.
-///
 /// Lowercase ASCII letters/digits are kept, other runs collapse to `-`, and
 /// names without ASCII alphanumerics fall back to `library`. The registry
 /// name remains the user-facing label; the slug only names the file.

@@ -2,6 +2,11 @@
 use rusqlite::{backup::Backup, Connection, OpenFlags};
 use std::{path::Path, time::Duration};
 
+/// Stable error code for a restore source that belongs to another library.
+pub const LIBRARY_MISMATCH_CODE: &str = "LIBRARY_MISMATCH";
+/// Stable error code for a legacy restore source without a library identity.
+pub const RESTORE_UNVERIFIED_CODE: &str = "RESTORE_UNVERIFIED";
+
 fn validated_source(path: &Path) -> Result<Connection, String> {
     let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| e.to_string())?;
@@ -29,6 +34,72 @@ fn validated_source(path: &Path) -> Result<Connection, String> {
         return Err("Backup contains broken foreign-key relationships".into());
     }
     Ok(source)
+}
+
+/// Library identity (`meta.library_id`) stored in an open database, if any.
+fn connection_library_id(conn: &Connection) -> Result<Option<String>, String> {
+    let has_meta: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !has_meta {
+        return Ok(None);
+    }
+    conn.query_row(
+        "SELECT value FROM meta WHERE key = 'library_id'",
+        [],
+        |row| row.get::<_, String>(0),
+    )
+    .map(Some)
+    .or_else(|error| match error {
+        rusqlite::Error::QueryReturnedNoRows => Ok(None),
+        other => Err(other.to_string()),
+    })
+    .map(|id| id.filter(|value| !value.trim().is_empty()))
+}
+
+fn file_library_id(path: &Path) -> Result<Option<String>, String> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+    connection_library_id(&conn)
+}
+
+/// Compare a validated restore source's library identity with the active
+/// library. A source that carries a different `library_id` is always refused;
+/// a legacy source (or a legacy active library) without an identity proceeds
+/// only when `allow_unverified` is set (explicit user confirmation).
+fn verify_restore_identity(
+    source: &Connection,
+    active: &Path,
+    allow_unverified: bool,
+) -> Result<(), String> {
+    let source_id = connection_library_id(source)?;
+    let active_id = file_library_id(active)?;
+    if let (Some(source_id), Some(active_id)) = (source_id.as_deref(), active_id.as_deref()) {
+        if source_id.eq_ignore_ascii_case(active_id) {
+            return Ok(());
+        }
+        return Err(format!(
+            "[{LIBRARY_MISMATCH_CODE}] This backup belongs to library {source_id}, but the active library is {active_id}. Restore was refused and no data was changed."
+        ));
+    }
+    if allow_unverified {
+        return Ok(());
+    }
+    let detail = match (source_id.as_deref(), active_id.as_deref()) {
+        (None, _) => "This backup does not record a library identity (it may have been created by an older version).",
+        (Some(_), None) => "The active library has no library identity to compare against.",
+        _ => unreachable!("both identities are Some and were handled above"),
+    };
+    Err(format!(
+        "[{RESTORE_UNVERIFIED_CODE}] {detail} Confirm the restore explicitly to continue."
+    ))
 }
 
 /// Copy and upgrade a legacy library without changing the source or replacing
@@ -83,9 +154,11 @@ fn copy_database(source: &Connection, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn stage_restore(source: &Path, active: &Path) -> Result<(), String> {
-    // Staging a restore is whole-library recovery work; take the exclusive
-    // schema/recovery lock before touching the pending marker.
+/// Run `stage` under the exclusive schema/recovery lock of `active`.
+fn with_stage_lock<T>(
+    active: &Path,
+    stage: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
     let library = crate::locks::library_identity_hash(active)?;
     let _lock = crate::locks::try_acquire(
         active,
@@ -94,11 +167,43 @@ pub fn stage_restore(source: &Path, active: &Path) -> Result<(), String> {
         &library,
     )
     .map_err(|error| error.to_string())?;
-    let source = validated_source(source)?;
+    stage()
+}
+
+/// Stage a validated restore of `source` over `active`.
+///
+/// Fails closed unless the source carries the same `meta.library_id` as
+/// `active`; a legacy source without any identity is accepted only when
+/// `allow_unverified` is true. A legacy active library (no `library_id`) also
+/// requires `allow_unverified`, because its identity cannot be compared.
+/// Refusals leave every database file and its WAL/SHM untouched.
+pub fn stage_restore(source: &Path, active: &Path, allow_unverified: bool) -> Result<(), String> {
+    // Staging a restore is whole-library recovery work; take the exclusive
+    // schema/recovery lock before touching the pending marker.
+    with_stage_lock(active, || {
+        let source = validated_source(source)?;
+        verify_restore_identity(&source, active, allow_unverified)?;
+        stage_validated_source(&source, active)
+    })
+}
+
+/// Stage a restore without comparing library identities.
+///
+/// Only for journaled legacy-migration activation, where the destination is
+/// verified empty and the migrated source deliberately replaces its
+/// placeholder identity. User restores must use [`stage_restore`].
+pub fn stage_restore_replacing_empty(source: &Path, active: &Path) -> Result<(), String> {
+    with_stage_lock(active, || {
+        let source = validated_source(source)?;
+        stage_validated_source(&source, active)
+    })
+}
+
+fn stage_validated_source(source: &Connection, active: &Path) -> Result<(), String> {
     let temporary =
         tempfile::NamedTempFile::new_in(active.parent().ok_or("Missing database directory")?)
             .map_err(|e| e.to_string())?;
-    copy_database(&source, temporary.path())?;
+    copy_database(source, temporary.path())?;
     temporary.as_file().sync_all().map_err(|e| e.to_string())?;
     // Never replace an already pending restore silently.
     temporary
@@ -142,6 +247,16 @@ pub fn apply_pending_restore(active: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Give a database the same library identity as `active`, as a real
+    /// backup of that library would carry.
+    fn adopt_identity(active: &Path, source: &Path) {
+        let id = file_library_id(active).unwrap().unwrap();
+        let conn = Connection::open(source).unwrap();
+        conn.execute("UPDATE meta SET value = ?1 WHERE key = 'library_id'", [&id])
+            .unwrap();
+    }
+
     #[test]
     fn stages_without_touching_live_database_and_retains_rollback() {
         let dir = tempfile::tempdir().unwrap();
@@ -153,7 +268,8 @@ mod tests {
             .connection()
             .execute("INSERT INTO tags(name) VALUES ('restored')", [])
             .unwrap();
-        stage_restore(&source, &active).unwrap();
+        adopt_identity(&active, &source);
+        stage_restore(&source, &active, false).unwrap();
         assert!(live.list_tags().unwrap().is_empty());
         drop(live);
         drop(backup);
@@ -178,8 +294,97 @@ mod tests {
         let active = dir.path().join("active.db");
         let bad = dir.path().join("bad.db");
         std::fs::write(&bad, b"invalid").unwrap();
-        assert!(stage_restore(&bad, &active).is_err());
+        assert!(stage_restore(&bad, &active, false).is_err());
         assert!(!active.exists());
+    }
+
+    #[test]
+    fn rejects_backup_from_another_library_and_leaves_active_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let active = dir.path().join("studio.omera.db");
+        let source = dir.path().join("other.omera.db");
+        let live = crate::Database::connect(&active).unwrap();
+        live.connection()
+            .execute("INSERT INTO tags(name) VALUES ('live')", [])
+            .unwrap();
+        let other = crate::Database::connect(&source).unwrap();
+        other
+            .connection()
+            .execute("INSERT INTO tags(name) VALUES ('foreign')", [])
+            .unwrap();
+        drop(other);
+        assert_ne!(
+            file_library_id(&active).unwrap(),
+            file_library_id(&source).unwrap()
+        );
+        let active_bytes = std::fs::read(&active).unwrap();
+
+        // Even with explicit confirmation, a different library is refused.
+        let error = stage_restore(&source, &active, true).unwrap_err();
+        assert!(error.contains(LIBRARY_MISMATCH_CODE), "{error}");
+        assert!(error.contains(&file_library_id(&source).unwrap().unwrap()));
+        assert!(error.contains(&file_library_id(&active).unwrap().unwrap()));
+        assert!(!active.with_extension("pending-restore.db").exists());
+        assert_eq!(std::fs::read(&active).unwrap(), active_bytes);
+        assert_eq!(live.list_tags().unwrap()[0].name, "live");
+    }
+
+    #[test]
+    fn legacy_backup_without_identity_requires_unverified_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let active = dir.path().join("active.db");
+        let source = dir.path().join("legacy.db");
+        crate::Database::connect(&active).unwrap();
+        let legacy = crate::Database::connect(&source).unwrap();
+        legacy
+            .connection()
+            .execute("DELETE FROM meta WHERE key = 'library_id'", [])
+            .unwrap();
+        legacy
+            .connection()
+            .execute("INSERT INTO tags(name) VALUES ('legacy_tag')", [])
+            .unwrap();
+        drop(legacy);
+
+        let error = stage_restore(&source, &active, false).unwrap_err();
+        assert!(error.contains(RESTORE_UNVERIFIED_CODE), "{error}");
+        assert!(!active.with_extension("pending-restore.db").exists());
+
+        stage_restore(&source, &active, true).unwrap();
+        apply_pending_restore(&active).unwrap();
+        let restored = crate::Database::connect(&active).unwrap();
+        assert_eq!(restored.list_tags().unwrap()[0].name, "legacy_tag");
+    }
+
+    #[test]
+    fn legacy_active_library_requires_confirmation_before_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let active = dir.path().join("active.db");
+        let source = dir.path().join("backup.db");
+        let live = crate::Database::connect(&active).unwrap();
+        live.connection()
+            .execute("DELETE FROM meta WHERE key = 'library_id'", [])
+            .unwrap();
+        let backup = crate::Database::connect(&source).unwrap();
+        backup
+            .connection()
+            .execute("INSERT INTO tags(name) VALUES ('restored')", [])
+            .unwrap();
+        drop(backup);
+
+        let error = stage_restore(&source, &active, false).unwrap_err();
+        assert!(error.contains(RESTORE_UNVERIFIED_CODE), "{error}");
+        stage_restore(&source, &active, true).unwrap();
+        drop(live);
+        apply_pending_restore(&active).unwrap();
+        assert_eq!(
+            crate::Database::connect(&active)
+                .unwrap()
+                .list_tags()
+                .unwrap()[0]
+                .name,
+            "restored"
+        );
     }
 
     #[test]
@@ -262,17 +467,18 @@ mod tests {
             .execute("INSERT INTO tags(name) VALUES ('live_active')", [])
             .unwrap();
 
-        // 2. Establish backup database
+        // 2. Establish backup database with the same library identity
         let backup = crate::Database::connect(&source).unwrap();
         backup
             .connection()
             .execute("INSERT INTO tags(name) VALUES ('cloud_restored')", [])
             .unwrap();
         drop(backup);
+        adopt_identity(&active, &source);
 
         // 3. Stage restore while live database has active connections and WAL pages open.
         // Under Windows mmap or active WAL, this MUST NOT fail with os error 1224 (user-mapped section open).
-        stage_restore(&source, &active).unwrap();
+        stage_restore(&source, &active, false).unwrap();
 
         // Active database remains untouched and queryable
         assert_eq!(live.list_tags().unwrap()[0].name, "live_active");

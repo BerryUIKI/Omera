@@ -26,7 +26,7 @@ pub fn stage_library(
     receipt.activated_at = None;
     legacy_migration::save_receipt(root, &receipt)?;
     if target.exists() {
-        recovery::stage_restore(staged, target)?;
+        recovery::stage_restore_replacing_empty(staged, target)?;
     } else {
         recovery::migrate_copy(staged, target)?;
         library_location::select_database(root, target)?;
