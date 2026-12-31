@@ -13,7 +13,7 @@ const error = ref("");
 
 async function pickFolder() {
   error.value = "";
-  const selected = await open({ directory: true, multiple: false });
+  const selected = await open({ directory: true, multiple: false, recursive: true });
   if (typeof selected !== "string") return; // cancelled
   adding.value = true;
   try {

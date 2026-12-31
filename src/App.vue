@@ -32,6 +32,8 @@ import type {
   ExportSummary,
   TransformJobReceipt,
   FileOperationReport,
+  FolderAccessStatus,
+  FolderReauthorization,
 } from "./types";
 import { isMissingAlbum, targetCriteria } from "./utils/context-actions";
 import {
@@ -246,6 +248,12 @@ const tagTargetFileIds = ref<number[]>([]);
 const autoTagModalOpen = ref(false);
 const autoTagTargetFile = ref<ImageFile | null>(null);
 const inspectorRef = ref<InstanceType<typeof InspectorPane> | null>(null);
+const virtualGridRef = ref<InstanceType<typeof VirtualGrid> | null>(null);
+const fileListRef = ref<InstanceType<typeof FileList> | null>(null);
+const folderAccessStatuses = ref<FolderAccessStatus[]>([]);
+const reauthorizingFolderId = ref<number | null>(null);
+const folderAccessError = ref("");
+let unlistenFolderAccess: UnlistenFn | null = null;
 const lightboxRef = ref<InstanceType<typeof LightboxModal> | null>(null);
 const addFolderModalOpen = ref(false);
 const smartFolderModalOpen = ref(false);
@@ -910,6 +918,7 @@ onMounted(async () => {
 
     await reloadFolders();
     const initialFilesPromise = loadFiles();
+    void refreshFolderAccess();
     void Promise.all([
       refreshCounts(),
       reloadFiltersMeta(),
@@ -1006,6 +1015,13 @@ onMounted(async () => {
       }
     },
   );
+  unlistenFolderAccess = await listen<{ folder_id: number; path: string }>(
+    "folder-access-restored",
+    () => {
+      void refreshFolderAccess();
+      retryVisibleThumbnails();
+    },
+  );
 });
 
 onUnmounted(() => {
@@ -1023,6 +1039,7 @@ onUnmounted(() => {
   unlistenExternalChanges?.();
   unlistenCaptureProgress?.();
   unlistenThumb?.();
+  unlistenFolderAccess?.();
 });
 
 async function reloadFolders() {
@@ -1127,6 +1144,7 @@ async function loadAlbumsAndTags() {
 
 async function onFolderAdded(folder: Folder) {
   await reloadFolders();
+  void refreshFolderAccess();
   activeTarget.value = { type: "folder", folder };
   selectedFile.value = null;
   lightboxFile.value = null;
@@ -1145,6 +1163,7 @@ async function onFolderAdded(folder: Folder) {
 
 function onFolderRemoved(folderId: number) {
   folders.value = folders.value.filter((f) => f.id !== folderId);
+  void refreshFolderAccess();
   void refreshCounts();
   void reloadFiltersMeta();
   if (activeTarget.value.type === "folder" && activeTarget.value.folder.id === folderId) {
@@ -1229,6 +1248,48 @@ watch(galleryContextKey, () => {
   // what is actually visible so keyboard commands cannot hit hidden rows.
   reconcilePrimarySelection();
 });
+
+const folderAccessIssues = computed(() =>
+  folderAccessStatuses.value.filter(
+    (status) => status.state === "needs_reauthorization" || status.state === "unavailable",
+  ),
+);
+
+async function refreshFolderAccess() {
+  try {
+    folderAccessStatuses.value = await invoke<FolderAccessStatus[]>("list_folder_access");
+  } catch (e) {
+    console.warn("Failed to list folder access status:", e);
+  }
+}
+
+async function onReauthorizeFolder(status: FolderAccessStatus) {
+  if (reauthorizingFolderId.value !== null) return;
+  folderAccessError.value = "";
+  reauthorizingFolderId.value = status.folder_id;
+  try {
+    const result = await invoke<FolderReauthorization>("reauthorize_folder", {
+      folderId: status.folder_id,
+    });
+    if (result.canceled) return;
+    await refreshFolderAccess();
+    if (result.authorized) {
+      retryVisibleThumbnails();
+      await invoke("scan_folder", { folderId: status.folder_id }).catch(() => {});
+      notification.showSuccess(t.value.folderAccess.authorized);
+    }
+  } catch (e) {
+    folderAccessError.value = String(e);
+    notification.showError(String(e));
+  } finally {
+    reauthorizingFolderId.value = null;
+  }
+}
+
+function retryVisibleThumbnails() {
+  virtualGridRef.value?.retryFailedImages?.();
+  fileListRef.value?.retryFailedImages?.();
+}
 
 const emptyGalleryMessage = computed(() => {
   if (error.value) return error.value;
@@ -1915,6 +1976,7 @@ async function onOnboardingComplete() {
   // Reload data in the background (errors here should NOT affect the modal state)
   try {
     await reloadFolders();
+    void refreshFolderAccess();
     await refreshCounts();
     await loadFiles();
   } catch (err) {
@@ -1925,6 +1987,7 @@ async function onOnboardingComplete() {
 async function onLegacyMigrated() {
   try {
     await reloadFolders();
+    void refreshFolderAccess();
     await loadAlbumsAndTags();
     await refreshCounts();
     await loadFiles();
@@ -2927,6 +2990,7 @@ async function onDropTagFiles(payload: { fileIds: number[]; tagId: number }) {
 
 async function onDatabaseChanged() {
   await reloadFolders();
+  void refreshFolderAccess();
   await refreshCounts();
   await reloadFiltersMeta();
   await loadAlbumsAndTags();
@@ -2935,9 +2999,10 @@ async function onDatabaseChanged() {
 
 async function onAddFolderFromMenu() {
   try {
-    const selected = await openFolderDialog({ directory: true, multiple: false });
+    const selected = await openFolderDialog({ directory: true, multiple: false, recursive: true });
     if (typeof selected !== "string") return;
     const folder = await invoke<Folder>("add_folder", { path: selected });
+    void refreshFolderAccess();
     onFolderAdded(folder);
   } catch (e) {
     error.value = String(e);
@@ -3394,9 +3459,44 @@ function onResetZoom() {
           </button>
         </div>
 
+        <!-- Sandbox/volume access recovery banner for registered roots -->
+        <div
+          v-if="folderAccessIssues.length > 0 && !lightboxFile"
+          class="folder-access-banner"
+          role="status"
+          aria-live="polite"
+        >
+          <div class="folder-access-list">
+            <div
+              v-for="issue in folderAccessIssues"
+              :key="issue.folder_id"
+              class="folder-access-row"
+            >
+              <AppIcon name="alert" :size="14" />
+              <span class="folder-access-path" :title="issue.path">{{ issue.path }}</span>
+              <span class="folder-access-detail">
+                {{ issue.state === "unavailable" ? t.folderAccess.unavailable : t.folderAccess.needsReauthorization }}
+              </span>
+              <button
+                v-if="issue.state === 'needs_reauthorization'"
+                type="button"
+                class="folder-access-action"
+                :disabled="reauthorizingFolderId !== null"
+                :title="t.folderAccess.reauthorize"
+                @click="onReauthorizeFolder(issue)"
+              >
+                <AppIcon name="refresh" :size="12" />
+                {{ reauthorizingFolderId === issue.folder_id ? t.folderAccess.reauthorizing : t.folderAccess.reauthorize }}
+              </button>
+            </div>
+            <span v-if="folderAccessError" class="folder-access-error">{{ folderAccessError }}</span>
+          </div>
+        </div>
+
         <!-- Main Viewport: Grid or Table -->
         <div v-if="!lightboxFile" class="gallery-viewport">
           <VirtualGrid
+            ref="virtualGridRef"
             v-if="viewMode !== 'table'"
             :files="files"
             :file-revision="galleryRevision"
@@ -3428,6 +3528,7 @@ function onResetZoom() {
           />
 
           <FileList
+            ref="fileListRef"
             v-else
             :context-key="galleryContextKey"
             :files="files"
@@ -4092,6 +4193,67 @@ function onResetZoom() {
 .toggle-btn.active {
   background: var(--om-bg-raised);
   color: var(--om-text-primary);
+}
+
+.folder-access-banner {
+  margin: 8px 16px 0;
+  padding: 10px 12px;
+  border-radius: var(--om-radius-md);
+  border: 1px solid color-mix(in srgb, var(--om-status-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--om-status-danger) 10%, transparent);
+  color: var(--om-text-primary);
+  font-size: 0.85rem;
+}
+
+.folder-access-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.folder-access-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.folder-access-path {
+  font-family: var(--om-font-mono, monospace);
+  font-size: 0.8rem;
+  color: var(--om-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 42ch;
+}
+
+.folder-access-detail {
+  flex: 1 1 240px;
+  min-width: 180px;
+}
+
+.folder-access-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--om-radius-sm);
+  border: 1px solid var(--om-signal-action);
+  background: var(--om-signal-action);
+  color: var(--om-signal-on-action);
+  cursor: pointer;
+  font: inherit;
+}
+
+.folder-access-action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.folder-access-error {
+  color: var(--om-status-danger);
+  font-size: 0.8rem;
 }
 
 .gallery-viewport {

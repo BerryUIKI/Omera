@@ -15,6 +15,7 @@ import {
   beginThumbnailRequestCycle,
   cancelThumbnailRequests,
   captureAndSaveVideoThumbnail,
+  classifyThumbnailError,
   getThumbnailTier,
   getThumbnailUrl,
   getThumbnailUrlSync,
@@ -92,6 +93,7 @@ const containerHeight = ref(0);
 
 // Image loading error tracker
 const failedImages = ref<Set<string>>(new Set());
+const imageErrorKinds = ref<Record<string, string>>({});
 const privacy = useGalleryPrivacy();
 
 function isMasked(file: ImageFile | null | undefined): boolean {
@@ -106,6 +108,19 @@ function isRevealed(path: string): boolean {
 
 function onImageError(path: string) {
   failedImages.value.add(path);
+  if (!imageErrorKinds.value[path]) imageErrorKinds.value[path] = "unknown";
+}
+
+function errorKindFor(path: string): string {
+  return imageErrorKinds.value[path] ?? "unknown";
+}
+
+function isPermissionFailure(file: ImageFile): boolean {
+  return errorKindFor(file.path) === "permission_denied";
+}
+
+function isVolumeUnavailable(file: ImageFile): boolean {
+  return errorKindFor(file.path) === "unavailable";
 }
 
 function retryImage(file: ImageFile) {
@@ -113,8 +128,33 @@ function retryImage(file: ImageFile) {
   const edge = Math.max(item?.width || itemWidth.value, item?.imageHeight || itemWidth.value);
   invalidateThumbnail(file, getThumbnailTier(edge));
   failedImages.value.delete(file.path);
+  delete imageErrorKinds.value[file.path];
   void loadThumbnailFor(file, edge, beginThumbnailRequestCycle());
 }
+
+/** Retry every failed visible thumbnail, e.g. after folder access is restored. */
+function retryFailedImages() {
+  const retryable = visibleItems.value
+    .map((item) => item.file)
+    .filter((file) => failedImages.value.has(file.path));
+  if (retryable.length === 0) return;
+  const generation = beginThumbnailRequestCycle();
+  for (const file of retryable) {
+    const item = visibleItems.value.find((entry) => entry.file.id === file.id);
+    const edge = Math.max(item?.width || itemWidth.value, item?.imageHeight || itemWidth.value);
+    invalidateThumbnail(file, getThumbnailTier(edge));
+    failedImages.value.delete(file.path);
+    delete imageErrorKinds.value[file.path];
+    void loadThumbnailFor(file, edge, generation);
+  }
+}
+
+function refreshFailedImages() {
+  // Retry failures for all visible files (used after access restoration).
+  retryFailedImages();
+}
+
+defineExpose({ retryFailedImages, refreshFailedImages });
 
 function toggleNsfwReveal(path: string) {
   emit("toggleReveal", path);
@@ -371,11 +411,14 @@ async function loadThumbnailFor(file: ImageFile, displayEdge: number, generation
     await getThumbnailUrl(file, thumbnailTier, generation);
     thumbnailRevision.value += 1;
   } catch (error) {
-    if (!String(error).includes("thumbnail request canceled") && !isVideoContainer(file.container)) {
+    const kind = classifyThumbnailError(error);
+    if (kind !== "canceled" && !isVideoContainer(file.container)) {
       failedImages.value.add(file.path);
+      imageErrorKinds.value[file.path] = kind;
     }
   }
 }
+
 
 let prefetchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -391,7 +434,12 @@ watch(
     // batch worker: that used to decode the same image twice during fast scroll.
     for (const item of items) {
       const thumbnailTier = getThumbnailTier(Math.max(item.width || itemWidth.value, item.imageHeight));
-      if (item.file.id && !item.file.missing_at && !getThumbnailUrlSync(item.file, thumbnailTier)) {
+      if (
+        item.file.id &&
+        !item.file.missing_at &&
+        !failedImages.value.has(item.file.path) &&
+        !getThumbnailUrlSync(item.file, thumbnailTier)
+      ) {
         void loadThumbnailFor(item.file, Math.max(item.width || itemWidth.value, item.imageHeight), generation);
       }
     }
@@ -827,13 +875,20 @@ function onDragStart(e: DragEvent, file: ImageFile) {
               <div
                 v-else-if="failedImages.has(file.path)"
                 class="thumbnail-fallback thumbnail-failed"
+                :class="{
+                  'thumbnail-permission': isPermissionFailure(file),
+                  'thumbnail-unavailable': isVolumeUnavailable(file),
+                }"
+                :title="isPermissionFailure(file) ? t.preview.thumbnailPermission : isVolumeUnavailable(file) ? t.preview.thumbnailUnavailable : t.preview.retryThumbnail"
               >
                 <span class="fallback-text">{{ file.container.toUpperCase() }}</span>
+                <span v-if="isPermissionFailure(file)" class="fallback-reason">{{ t.preview.thumbnailPermissionShort }}</span>
+                <span v-else-if="isVolumeUnavailable(file)" class="fallback-reason">{{ t.preview.thumbnailUnavailableShort }}</span>
                 <button
                   type="button"
                   class="retry-thumb-btn"
-                  :title="t.preview.retryThumbnail"
-                  :aria-label="t.preview.retryThumbnail"
+                  :title="isPermissionFailure(file) ? t.preview.thumbnailPermission : isVolumeUnavailable(file) ? t.preview.thumbnailUnavailable : t.preview.retryThumbnail"
+                  :aria-label="isPermissionFailure(file) ? t.preview.thumbnailPermission : isVolumeUnavailable(file) ? t.preview.thumbnailUnavailable : t.preview.retryThumbnail"
                   @click.stop="retryImage(file)"
                 >
                   <AppIcon name="refresh" :size="12" />
@@ -1297,6 +1352,24 @@ function onDragStart(e: DragEvent, file: ImageFile) {
 .thumbnail-fallback.thumbnail-failed {
   flex-direction: column;
   gap: 6px;
+}
+
+.thumbnail-fallback.thumbnail-permission {
+  border: 1px dashed color-mix(in srgb, var(--om-status-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--om-status-danger) 10%, transparent);
+}
+
+.thumbnail-fallback.thumbnail-unavailable {
+  border: 1px dashed color-mix(in srgb, var(--om-text-primary) 30%, transparent);
+  background: color-mix(in srgb, var(--om-text-primary) 6%, transparent);
+}
+
+.fallback-reason {
+  font-size: 0.62em;
+  line-height: 1.1;
+  text-align: center;
+  padding: 0 4px;
+  color: var(--om-text-muted);
 }
 
 .retry-thumb-btn {

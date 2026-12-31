@@ -173,6 +173,8 @@ struct InfoOutput {
     library_id: String,
     database_path: String,
     data_dir: String,
+    data_dir_source: &'static str,
+    warnings: Vec<String>,
     schema_version: i64,
     cli_version: &'static str,
     app_version: &'static str,
@@ -202,6 +204,9 @@ struct LibraryEntry {
 #[derive(Debug, Serialize)]
 struct LibrariesOutput {
     libraries: Vec<LibraryEntry>,
+    data_dir: String,
+    data_dir_source: &'static str,
+    warnings: Vec<String>,
 }
 
 pub fn execute(global: &GlobalOptions, command: &Command) -> Result<Value, CliError> {
@@ -404,6 +409,8 @@ fn info(resolved: &ResolvedLibrary, db: &Database) -> Result<InfoOutput, CliErro
         library_id: library_id(db),
         database_path: resolved.db_path.to_string_lossy().to_string(),
         data_dir: resolved.data_dir.to_string_lossy().to_string(),
+        data_dir_source: resolved.data_dir_source.as_str(),
+        warnings: resolved.warnings.clone(),
         schema_version: db.user_version()?,
         cli_version: env!("CARGO_PKG_VERSION"),
         app_version: env!("CARGO_PKG_VERSION"),
@@ -774,7 +781,12 @@ fn libraries(resolved: &ResolvedLibrary, db: &Database) -> Result<LibrariesOutpu
             registered: true,
         });
     }
-    Ok(LibrariesOutput { libraries: entries })
+    Ok(LibrariesOutput {
+        libraries: entries,
+        data_dir: resolved.data_dir.to_string_lossy().to_string(),
+        data_dir_source: resolved.data_dir_source.as_str(),
+        warnings: resolved.warnings.clone(),
+    })
 }
 
 fn recover(global: &GlobalOptions, args: &RecoverArgs) -> Result<Value, CliError> {

@@ -42,7 +42,7 @@ async function scanLocalAiPaths() {
 async function pickFolder(target: "folderPath" | "sourcePath") {
   error.value = "";
   try {
-    const selected = await open({ directory: true, multiple: false });
+    const selected = await open({ directory: true, multiple: false, recursive: true });
     if (typeof selected === "string" && selected) {
       if (target === "folderPath") {
         folderPath.value = selected;

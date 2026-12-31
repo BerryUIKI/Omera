@@ -341,9 +341,34 @@ Subscribe to progress before starting an operation and always dispose listeners 
 | `library-files-changed` | `{ folder_id, stats: ScanStats }` | Invalidate affected query contexts; debounce/coalesce updates |
 | `library-external-changed` | `{ source, current, previous, reconciled? }` (monitor emits `source`, `current`, `previous`, `reconnected`) | External commit observed by the desktop coherence monitor (CLI/MCP write or replaced/restored library): refresh counts, folders, filters and the active gallery without restart |
 | `thumbnail-progress` | `{ current, total, done }` | Completion is not proof that every thumbnail succeeded; inspect batch results |
+| `folder-access-restored` | `{ folder_id, path }` | Emitted after an existing root is reauthorized; the gallery retries failed visible thumbnails automatically |
 | `berry://export-progress` | `ExportProgressEvent` | Legacy name still active; rename producer and consumer together during activation |
 | `update-download-progress` | `UpdateDownloadProgress` | Progress does not authorize execution; verified command result is required |
 | `cloud-sync://progress` | `CloudSyncProgress` | Dispose on teardown and query final summary separately |
+
+### Folder access, sandbox bookmarks and thumbnail failures
+
+On macOS the desktop app is sandboxed. Selecting a folder through the native
+picker grants temporary access; Omera persists a security-scoped bookmark per
+registered root in `<app-data>/folder-access-bookmarks.json` (base64 NSData)
+and restores it at startup (`folder_access.rs`). Bookmarks are removed when a
+folder is removed and recreated when an existing root is reauthorized.
+
+- `list_folder_access()` returns one `FolderAccessStatus { folder_id, path,
+  state, detail? }` per registered root. `state` is `authorized`,
+  `not_required`, `needs_reauthorization`, or `unavailable`.
+- `reauthorize_folder({ folderId })` opens the native folder picker, requires
+  the user to choose the same existing root, persists a fresh security-scoped
+  bookmark, allows the asset-protocol scope and emits `folder-access-restored`.
+  It never registers a duplicate folder or modifies database rows; choosing a
+  different folder or cancelling is rejected/reported without side effects.
+- Thumbnail generation failures carry `thumbnail_error:<kind>: <message>` where
+  `kind` is `permission_denied`, `unavailable`, `decode`, `io`, or `canceled`
+  (`thumbnail request canceled` remains the exact cancellation message). The
+  frontend classifies these kinds, shows distinct permission/unavailable
+  placeholders, and distinguishes them from decode failures and cancellations.
+- `batch_generate_thumbnails` keeps `generated`/`canceled` and adds `failed`,
+  `permission_denied`, `unavailable`, and `decode_failed` counters.
 
 ### Coherence monitor, library locks and operation recovery
 

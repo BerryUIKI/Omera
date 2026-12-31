@@ -11,9 +11,44 @@ export interface ThumbnailCacheStats {
   budget_bytes: number;
 }
 
-interface ThumbnailBatchResult {
+export interface ThumbnailBatchResult {
   generated: number;
   canceled: number;
+  failed?: number;
+  permission_denied?: number;
+  unavailable?: number;
+  decode_failed?: number;
+}
+
+export type ThumbnailErrorKind =
+  | "permission_denied"
+  | "unavailable"
+  | "decode"
+  | "io"
+  | "canceled"
+  | "unknown";
+
+export const THUMBNAIL_ERROR_PREFIX = "thumbnail_error:";
+export const THUMBNAIL_CANCELED_MESSAGE = "thumbnail request canceled";
+
+/** Classify a thumbnail error surfaced by the backend or asset protocol. */
+export function classifyThumbnailError(error: unknown): ThumbnailErrorKind {
+  const message = String(error ?? "");
+  if (message.includes(THUMBNAIL_CANCELED_MESSAGE)) return "canceled";
+  if (message.includes(`${THUMBNAIL_ERROR_PREFIX}permission_denied`)) return "permission_denied";
+  if (message.includes(`${THUMBNAIL_ERROR_PREFIX}unavailable`)) return "unavailable";
+  if (message.includes(`${THUMBNAIL_ERROR_PREFIX}decode`)) return "decode";
+  if (message.includes(`${THUMBNAIL_ERROR_PREFIX}io`)) return "io";
+  if (/permission denied|operation not permitted|not permitted/i.test(message)) return "permission_denied";
+  if (/not mounted|no such file|volume.*unavailable|network.*unavailable|host is down|timed out/i.test(message)) {
+    return "unavailable";
+  }
+  return "unknown";
+}
+
+/** Whether a thumbnail failure is likely caused by a sandbox/volume grant. */
+export function isAccessFailure(kind: ThumbnailErrorKind): boolean {
+  return kind === "permission_denied" || kind === "unavailable";
 }
 
 export const THUMBNAIL_PRIORITY = {

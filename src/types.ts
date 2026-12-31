@@ -11,6 +11,28 @@ export interface AppInfo {
   library_name?: string;
 }
 
+/** Sandbox access state of a registered folder root. */
+export type FolderAccessState =
+  | "authorized"
+  | "not_required"
+  | "needs_reauthorization"
+  | "unavailable";
+
+export interface FolderAccessStatus {
+  folder_id: number;
+  path: string;
+  state: FolderAccessState;
+  detail?: string | null;
+}
+
+export interface FolderReauthorization {
+  folder_id: number;
+  path: string;
+  authorized: boolean;
+  canceled: boolean;
+  state: FolderAccessState;
+}
+
 /** One library in the desktop library list. */
 export interface LibraryEntry {
   /** Registry name; empty for an unregistered active/default library. */

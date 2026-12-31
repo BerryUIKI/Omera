@@ -16,6 +16,7 @@ import {
 import {
   beginThumbnailRequestCycle,
   cancelThumbnailRequests,
+  classifyThumbnailError,
   getThumbnailTier,
   getThumbnailUrl,
   getThumbnailUrlSync,
@@ -197,25 +198,71 @@ watch(
 // Keep the table reactive without duplicating the shared bounded thumbnail LRU.
 const thumbnailRevision = ref(0);
 const failedImages = ref<Set<string>>(new Set());
+const imageErrorKinds = ref<Record<string, string>>({});
 
 function onImageError(path: string) {
   failedImages.value.add(path);
+  if (!imageErrorKinds.value[path]) imageErrorKinds.value[path] = "unknown";
+}
+
+function errorKindFor(path: string): string {
+  return imageErrorKinds.value[path] ?? "unknown";
+}
+
+function isPermissionFailure(file: ImageFile): boolean {
+  return errorKindFor(file.path) === "permission_denied";
+}
+
+function isVolumeUnavailable(file: ImageFile): boolean {
+  return errorKindFor(file.path) === "unavailable";
 }
 
 function retryImage(file: ImageFile) {
   invalidateThumbnail(file, getThumbnailTier(ROW_THUMBNAIL_EDGE));
   failedImages.value.delete(file.path);
+  delete imageErrorKinds.value[file.path];
   const generation = beginThumbnailRequestCycle();
   void getThumbnailUrl(file, getThumbnailTier(ROW_THUMBNAIL_EDGE), generation)
     .then(() => {
       thumbnailRevision.value += 1;
     })
     .catch((error) => {
-      if (!String(error).includes("thumbnail request canceled")) {
+      const kind = classifyThumbnailError(error);
+      if (kind !== "canceled") {
         failedImages.value.add(file.path);
+        imageErrorKinds.value[file.path] = kind;
       }
     });
 }
+
+/** Retry every failed visible thumbnail, e.g. after folder access is restored. */
+function retryFailedImages() {
+  const retryable = visibleFiles.value.filter((file) => failedImages.value.has(file.path));
+  if (retryable.length === 0) return;
+  const generation = beginThumbnailRequestCycle();
+  for (const file of retryable) {
+    invalidateThumbnail(file, getThumbnailTier(ROW_THUMBNAIL_EDGE));
+    failedImages.value.delete(file.path);
+    delete imageErrorKinds.value[file.path];
+    void getThumbnailUrl(file, getThumbnailTier(ROW_THUMBNAIL_EDGE), generation)
+      .then(() => {
+        thumbnailRevision.value += 1;
+      })
+      .catch((error) => {
+        const kind = classifyThumbnailError(error);
+        if (kind !== "canceled") {
+          failedImages.value.add(file.path);
+          imageErrorKinds.value[file.path] = kind;
+        }
+      });
+  }
+}
+
+function refreshFailedImages() {
+  retryFailedImages();
+}
+
+defineExpose({ retryFailedImages, refreshFailedImages });
 
 // Fast sync or async lookup for row image
 function getRowImageSrc(file: ImageFile): string | null {
@@ -236,6 +283,7 @@ watch(
       if (
         !file.missing_at &&
         file.container !== "mp4" && file.container !== "txt" &&
+        !failedImages.value.has(file.path) &&
         !getThumbnailUrlSync(file, getThumbnailTier(ROW_THUMBNAIL_EDGE))
       ) {
         void getThumbnailUrl(file, getThumbnailTier(ROW_THUMBNAIL_EDGE), generation)
@@ -243,8 +291,10 @@ watch(
             thumbnailRevision.value += 1;
           })
           .catch((error) => {
-            if (!String(error).includes("thumbnail request canceled") && !isVideoContainer(file.container)) {
+            const kind = classifyThumbnailError(error);
+            if (kind !== "canceled" && !isVideoContainer(file.container)) {
               failedImages.value.add(file.path);
+              imageErrorKinds.value[file.path] = kind;
             }
           });
       }
@@ -538,12 +588,17 @@ onUnmounted(() => {
                 <div
                   v-else-if="failedImages.has(file.path)"
                   class="thumb-placeholder thumb-failed"
+                  :class="{
+                    'thumb-permission': isPermissionFailure(file),
+                    'thumb-unavailable': isVolumeUnavailable(file),
+                  }"
+                  :title="isPermissionFailure(file) ? t.preview.thumbnailPermission : isVolumeUnavailable(file) ? t.preview.thumbnailUnavailable : t.preview.retryThumbnail"
                 >
                   <button
                     type="button"
                     class="retry-thumb-btn table-retry-btn"
-                    :title="t.preview.retryThumbnail"
-                    :aria-label="t.preview.retryThumbnail"
+                    :title="isPermissionFailure(file) ? t.preview.thumbnailPermission : isVolumeUnavailable(file) ? t.preview.thumbnailUnavailable : t.preview.retryThumbnail"
+                    :aria-label="isPermissionFailure(file) ? t.preview.thumbnailPermission : isVolumeUnavailable(file) ? t.preview.thumbnailUnavailable : t.preview.retryThumbnail"
                     @click.stop="retryImage(file)"
                   >
                     <AppIcon name="refresh" :size="12" />
@@ -937,6 +992,16 @@ onUnmounted(() => {
   justify-content: center;
   background: color-mix(in srgb, var(--om-status-danger) 12%, transparent);
   border: 1px dashed color-mix(in srgb, var(--om-status-danger) 40%, transparent);
+}
+
+.thumb-permission {
+  background: color-mix(in srgb, var(--om-status-danger) 22%, transparent);
+  border-color: var(--om-status-danger);
+}
+
+.thumb-unavailable {
+  background: color-mix(in srgb, var(--om-text-primary) 8%, transparent);
+  border-color: color-mix(in srgb, var(--om-text-primary) 35%, transparent);
 }
 
 .table-retry-btn {

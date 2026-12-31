@@ -350,3 +350,136 @@ fn version_reports_the_workspace_version_in_text_and_json() {
     assert_eq!(value["data"]["cli_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(value["data"]["app_version"], env!("CARGO_PKG_VERSION"));
 }
+
+#[cfg(target_os = "macos")]
+fn run_without_data_dir(home: &Path, args: &[&str]) -> (i32, Value, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_omera-cli"))
+        .env("HOME", home)
+        .arg("--json")
+        .args(args)
+        .output()
+        .unwrap();
+    let code = output.status.code().unwrap_or(-1);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("non-JSON stdout ({error}): {stdout:?}; stderr: {stderr}"));
+    (code, value, stderr)
+}
+
+#[cfg(target_os = "macos")]
+fn make_library(data_dir: &Path, prompt: &str) -> String {
+    fs::create_dir_all(data_dir).unwrap();
+    let db = Database::connect(&data_dir.join("omera.db")).unwrap();
+    let folder = db.add_folder("/lib/one").unwrap();
+    let mut file = image_file(folder.id, "/lib/one/avatar.png", 10, false);
+    file.metadata.as_mut().unwrap().prompt = Some(prompt.to_string());
+    db.upsert_file(&file).unwrap();
+    db.meta_get("library_id").unwrap().unwrap()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_default_resolution_reaches_desktop_container_and_warns_on_ambiguous_libraries() {
+    let home = tempfile::tempdir().unwrap();
+    let standard = home
+        .path()
+        .join("Library/Application Support/com.berryuiki.omera");
+    let container = home.path().join(
+        "Library/Containers/com.berryuiki.omera/Data/Library/Application Support/com.berryuiki.omera",
+    );
+
+    // Container only: default resolves to the sandboxed desktop library.
+    let container_id = make_library(&container, "desktop prompt");
+    let (code, value, stderr) = run_without_data_dir(home.path(), &["info"]);
+    assert_eq!(code, 0, "{value} stderr: {stderr}");
+    assert_eq!(value["data"]["library_id"], container_id);
+    assert_eq!(
+        value["data"]["database_path"],
+        container.join("omera.db").to_string_lossy().as_ref()
+    );
+    assert_eq!(value["data"]["data_dir_source"], "macos_container");
+    assert_eq!(value["data"]["warnings"].as_array().unwrap().len(), 0);
+    assert!(!stderr.contains("warning[library_resolution]"));
+
+    // Both present: desktop library wins and an actionable warning is emitted.
+    let standard_id = make_library(&standard, "standard prompt");
+    assert_ne!(standard_id, container_id);
+    let (code, value, stderr) = run_without_data_dir(home.path(), &["info"]);
+    assert_eq!(code, 0, "{value} stderr: {stderr}");
+    assert_eq!(value["data"]["library_id"], container_id);
+    assert_eq!(value["data"]["data_dir_source"], "macos_container");
+    let warnings = value["data"]["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    let warning = warnings[0].as_str().unwrap();
+    assert!(warning.contains("multiple Omera libraries"), "{warning}");
+    assert!(
+        warning.contains(&standard.display().to_string()),
+        "{warning}"
+    );
+    assert!(
+        warning.contains(&container.display().to_string()),
+        "{warning}"
+    );
+    assert!(stderr.contains("warning[library_resolution]"), "{stderr}");
+    assert!(stderr.contains("multiple Omera libraries"), "{stderr}");
+    assert!(!std::fs::read(standard.join("omera.db")).unwrap().is_empty());
+
+    // libraries list reports the same resolution and warning.
+    let (code, value, stderr) = run_without_data_dir(home.path(), &["libraries", "list"]);
+    assert_eq!(code, 0, "{value} stderr: {stderr}");
+    assert_eq!(value["data"]["data_dir_source"], "macos_container");
+    assert_eq!(value["data"]["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(value["data"]["libraries"][0]["library_id"], container_id);
+
+    // Explicit --data-dir preserves the standard selection without warnings.
+    let (code, value, stderr) = run_without_data_dir(
+        home.path(),
+        &["--data-dir", standard.to_str().unwrap(), "info"],
+    );
+    assert_eq!(code, 0, "{value} stderr: {stderr}");
+    assert_eq!(value["data"]["library_id"], standard_id);
+    assert_eq!(value["data"]["data_dir_source"], "explicit");
+    assert_eq!(value["data"]["warnings"].as_array().unwrap().len(), 0);
+    assert!(!stderr.contains("warning[library_resolution]"));
+
+    // Explicit --db preserves the selected database without auto-switching.
+    let standard_db = standard.join("omera.db");
+    let (code, value, stderr) = run_without_data_dir(
+        home.path(),
+        &["--db", standard_db.to_str().unwrap(), "info"],
+    );
+    assert_eq!(code, 0, "{value} stderr: {stderr}");
+    assert_eq!(value["data"]["library_id"], standard_id);
+    assert_eq!(value["data"]["warnings"].as_array().unwrap().len(), 0);
+    assert!(!stderr.contains("warning[library_resolution]"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_default_resolution_keeps_standard_only_library_and_never_creates_databases() {
+    let home = tempfile::tempdir().unwrap();
+    let standard = home
+        .path()
+        .join("Library/Application Support/com.berryuiki.omera");
+    let container = home.path().join(
+        "Library/Containers/com.berryuiki.omera/Data/Library/Application Support/com.berryuiki.omera",
+    );
+
+    // Empty home: refused, no implicit database creation in either location.
+    let (code, value, stderr) = run_without_data_dir(home.path(), &["info"]);
+    assert_eq!(code, 5, "{value} stderr: {stderr}");
+    assert_eq!(value["error"]["code"], "library_not_found");
+    assert!(!standard.join("omera.db").exists());
+    assert!(!container.join("omera.db").exists());
+
+    // Standard-only library: used without warnings.
+    let standard_id = make_library(&standard, "standard prompt");
+    let (code, value, stderr) = run_without_data_dir(home.path(), &["info"]);
+    assert_eq!(code, 0, "{value} stderr: {stderr}");
+    assert_eq!(value["data"]["library_id"], standard_id);
+    assert_eq!(value["data"]["data_dir_source"], "macos_standard");
+    assert_eq!(value["data"]["warnings"].as_array().unwrap().len(), 0);
+    assert!(!stderr.contains("warning[library_resolution]"));
+    assert!(!container.exists());
+}
