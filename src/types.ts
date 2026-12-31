@@ -454,6 +454,9 @@ export interface CloudSnapshotMeta {
   album_count: number;
   description?: string | null;
   berry_version: string;
+  omera_version?: string | null;
+  /** Library identity recorded in the snapshot manifest; absent on older snapshots. */
+  library_id?: string | null;
 }
 
 export interface CloudPingResult {

@@ -28,6 +28,7 @@ import {
 import { formatBytes } from "../utils/image";
 import { sweepMotionScores } from "../utils/motion-sweep";
 import { startCloudSyncWithConfirmation } from "../utils/cloud-sync-namespace";
+import { restoreIdentityIssue, snapshotLibraryStatus } from "../utils/restore-identity";
 import {
   currentLocaleSetting,
   setLocale,
@@ -330,6 +331,17 @@ async function handleListSnapshots() {
   }
 }
 
+function activeLibraryId(): string | null {
+  return props.info?.library_id || null;
+}
+
+function snapshotLibraryBadge(item: CloudSnapshotMeta): string {
+  const status = snapshotLibraryStatus(item.library_id, activeLibraryId());
+  if (status === "mismatch") return t.value.settings.cloudBackup.snapshotLibraryMismatch;
+  if (status === "unverified") return t.value.settings.cloudBackup.snapshotLibraryUnverified;
+  return "";
+}
+
 async function handleRestoreSnapshot(snapshot: CloudSnapshotMeta) {
   const confirmed = window.confirm(
     t.value.settings.cloudBackup.restoreConfirm.replace('{name}', snapshot.filename)
@@ -340,10 +352,26 @@ async function handleRestoreSnapshot(snapshot: CloudSnapshotMeta) {
   cloudActionMessage.value = "";
   cloudActionError.value = "";
   try {
-    const res = await invoke<CloudRestoreResult>("cloud_backup_restore_snapshot", {
-      config: getCurrentCloudConfig(),
-      snapshotFilename: snapshot.filename,
-    });
+    let res: CloudRestoreResult;
+    try {
+      res = await invoke<CloudRestoreResult>("cloud_backup_restore_snapshot", {
+        config: getCurrentCloudConfig(),
+        snapshotFilename: snapshot.filename,
+      });
+    } catch (err: any) {
+      const issue = restoreIdentityIssue(err);
+      if (issue === "library_mismatch") {
+        cloudActionError.value = t.value.settings.cloudBackup.restoreLibraryMismatch;
+        return;
+      }
+      if (issue !== "unverified") throw err;
+      if (!window.confirm(t.value.settings.cloudBackup.restoreUnverifiedConfirm)) return;
+      res = await invoke<CloudRestoreResult>("cloud_backup_restore_snapshot", {
+        config: getCurrentCloudConfig(),
+        snapshotFilename: snapshot.filename,
+        allowUnverified: true,
+      });
+    }
     if (res.success) {
       cloudActionMessage.value = `Restored: (${res.restored_files_count} files in ${res.duration_ms} ms). Reloading...`;
       setTimeout(() => {
@@ -1638,6 +1666,9 @@ async function retryCaptureStartup() {
                       <td style="font-family: monospace; font-size: 0.8rem;" :title="item.description || item.filename">
                         {{ item.filename }}
                         <span v-if="item.description" style="display: block; color: var(--color-text-muted); font-size: 0.72rem;">{{ item.description }}</span>
+                        <span v-if="snapshotLibraryBadge(item)" style="display: block; color: var(--om-status-danger); font-size: 0.72rem;">
+                          {{ snapshotLibraryBadge(item) }}
+                        </span>
                       </td>
                       <td style="font-size: 0.78rem; white-space: nowrap;">
                         {{ new Date(item.created_at * 1000).toLocaleString() }}
