@@ -1770,15 +1770,23 @@ pub async fn remove_library(
 }
 
 /// Restore database from a backup file, verifying integrity and reloading connection.
+///
+/// The backup must belong to the active library (`meta.library_id`). A legacy
+/// backup without a library identity requires `allow_unverified: true`.
 #[tauri::command]
-pub async fn restore_database(source_path: String, app_handle: AppHandle) -> Result<(), String> {
+pub async fn restore_database(
+    source_path: String,
+    allow_unverified: Option<bool>,
+    app_handle: AppHandle,
+) -> Result<(), String> {
     let data_dir = app_handle
         .path()
         .app_data_dir()
         .map_err(|e| e.to_string())?;
     let active = active_database_path(&data_dir)?;
+    let allow_unverified = allow_unverified.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        omera_storage::recovery::stage_restore(Path::new(&source_path), &active)
+        omera_storage::recovery::stage_restore(Path::new(&source_path), &active, allow_unverified)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -4909,6 +4917,7 @@ pub async fn cloud_backup_list_snapshots(
 pub async fn cloud_backup_restore_snapshot(
     config: omera_domain::CloudBackupConfig,
     snapshot_filename: String,
+    allow_unverified: Option<bool>,
     app_handle: AppHandle,
 ) -> Result<omera_domain::CloudRestoreResult, String> {
     let data_dir = app_handle
@@ -4916,6 +4925,7 @@ pub async fn cloud_backup_restore_snapshot(
         .app_data_dir()
         .map_err(|e| e.to_string())?;
     let active = active_database_path(&data_dir)?;
+    let allow_unverified = allow_unverified.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let library =
             omera_storage::locks::library_identity_hash(&active).map_err(|e| e.to_string())?;
@@ -4926,7 +4936,12 @@ pub async fn cloud_backup_restore_snapshot(
             &library,
         )
         .map_err(|e| e.to_string())?;
-        crate::cloud_backup::restore_cloud_snapshot(&active, &config, &snapshot_filename)
+        crate::cloud_backup::restore_cloud_snapshot(
+            &active,
+            &config,
+            &snapshot_filename,
+            allow_unverified,
+        )
     })
     .await
     .map_err(|e| e.to_string())??;

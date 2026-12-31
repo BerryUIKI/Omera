@@ -722,6 +722,10 @@ pub fn create_cloud_snapshot(
     let temp_db_path = spool.path().join("omera.db");
     db.backup_database(&temp_db_path.to_string_lossy())
         .map_err(|e| format!("SQLite VACUUM INTO backup failed: {e}"))?;
+    let library_id = db
+        .meta_get("library_id")
+        .map_err(|e| format!("Failed to read library identity: {e}"))?
+        .filter(|id| !id.trim().is_empty());
     let stats = Database::connect(&temp_db_path)
         .and_then(|snapshot| snapshot.get_database_stats())
         .map_err(|e| format!("Failed to validate snapshot stats: {e}"))?;
@@ -739,6 +743,7 @@ pub fn create_cloud_snapshot(
         description,
         berry_version: env!("CARGO_PKG_VERSION").to_string(),
         omera_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        library_id,
     };
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|e| format!("Failed to serialize snapshot manifest: {e}"))?;
@@ -898,10 +903,16 @@ pub fn list_cloud_snapshots(config: &CloudBackupConfig) -> Result<Vec<CloudSnaps
 }
 
 /// Restores a snapshot database into the active SQLite database path.
+///
+/// The snapshot must belong to the active library. The manifest's `library_id`
+/// and the database inside the archive are both checked: a different library
+/// is always refused, and a snapshot without a recorded identity is accepted
+/// only with explicit confirmation (`allow_unverified`).
 pub fn restore_cloud_snapshot(
     active_db_path: &Path,
     config: &CloudBackupConfig,
     snapshot_filename: &str,
+    allow_unverified: bool,
 ) -> Result<CloudRestoreResult, String> {
     let start_time = Instant::now();
 
@@ -929,6 +940,19 @@ pub fn restore_cloud_snapshot(
     // 2. Unpack and extract omera.db (with legacy fallback to berry.db)
     let mut archive = ZipArchive::new(Cursor::new(&zip_bytes))
         .map_err(|e| format!("Failed to parse zip archive: {e}"))?;
+
+    // The manifest records which library produced the snapshot. Check it
+    // before unpacking the database so a mismatched archive is refused early.
+    let manifest_library_id = archive
+        .by_name("manifest.json")
+        .ok()
+        .and_then(|mut file| {
+            let mut json_str = String::new();
+            file.read_to_string(&mut json_str).ok()?;
+            serde_json::from_str::<CloudSnapshotMeta>(&json_str).ok()
+        })
+        .and_then(|meta| meta.library_id)
+        .filter(|id| !id.trim().is_empty());
 
     let db_entry_name = if archive.file_names().any(|n| n == "omera.db") {
         "omera.db"
@@ -970,11 +994,30 @@ pub fn restore_cloud_snapshot(
         }
     };
 
+    // The manifest and the database inside the archive must agree on the
+    // library identity. A manifest that names another library is refused even
+    // with explicit confirmation; when only the manifest carries an identity
+    // (older archives may lack the manifest entry) stage_restore below still
+    // compares the database identity.
+    let active_library_id = omera_storage::library_location::read_library_id(active_db_path)?
+        .filter(|id| !id.trim().is_empty());
+    if let (Some(manifest_id), Some(active_id)) =
+        (manifest_library_id.as_deref(), active_library_id.as_deref())
+    {
+        if !manifest_id.eq_ignore_ascii_case(active_id) {
+            return Err(format!(
+                "[{}] This snapshot belongs to library {manifest_id}, but the active library is {active_id}. Restore was refused and no data was changed.",
+                omera_storage::recovery::LIBRARY_MISMATCH_CODE
+            ));
+        }
+    }
+
     // 4. Route through the safe staged recovery lifecycle.
     // This validates database integrity, schema version, foreign key constraints,
-    // and creates an atomic pending-restore database without clobbering active connections or WAL.
-    // The pending restore will be safely applied at startup/restart via `apply_pending_restore`.
-    omera_storage::recovery::stage_restore(&temp_unpacked_path, active_db_path)?;
+    // library identity, and creates an atomic pending-restore database without
+    // clobbering active connections or WAL. The pending restore will be safely
+    // applied at startup/restart via `apply_pending_restore`.
+    omera_storage::recovery::stage_restore(&temp_unpacked_path, active_db_path, allow_unverified)?;
 
     Ok(CloudRestoreResult {
         success: true,
@@ -1060,6 +1103,7 @@ mod tests {
             description: None,
             berry_version: "0.3.0".into(),
             omera_version: Some("0.3.0".into()),
+            library_id: None,
         };
         let serialized = serde_json::to_string(&new_meta).unwrap();
         assert!(serialized.contains("omera_version"));
@@ -1172,6 +1216,57 @@ mod tests {
         }
     }
 
+    fn local_config(dir: &Path) -> CloudBackupConfig {
+        CloudBackupConfig {
+            provider: CloudStorageProvider::LocalPath,
+            local_path: Some(dir.to_string_lossy().to_string()),
+            ..Default::default()
+        }
+    }
+
+    /// Write a snapshot archive with an optional manifest and a database.
+    fn write_snapshot_archive(
+        dir: &Path,
+        filename: &str,
+        manifest: Option<&CloudSnapshotMeta>,
+        db_bytes: &[u8],
+        db_entry: &str,
+    ) -> String {
+        let snapshot_path = dir.join(filename);
+        let mut zip_buffer = Vec::new();
+        {
+            let mut zip = ZipWriter::new(Cursor::new(&mut zip_buffer));
+            let zip_opts =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            if let Some(meta) = manifest {
+                zip.start_file("manifest.json", zip_opts).unwrap();
+                zip.write_all(&serde_json::to_vec(meta).unwrap()).unwrap();
+            }
+            zip.start_file(db_entry, zip_opts).unwrap();
+            zip.write_all(db_bytes).unwrap();
+            zip.finish().unwrap();
+        }
+        fs::write(&snapshot_path, &zip_buffer).unwrap();
+        filename.to_string()
+    }
+
+    fn manifest_for(filename: &str, library_id: Option<&str>) -> CloudSnapshotMeta {
+        CloudSnapshotMeta {
+            snapshot_id: filename.trim_end_matches(".zip").to_string(),
+            filename: filename.to_string(),
+            size_bytes: 0,
+            created_at: 0,
+            file_count: 0,
+            folder_count: 0,
+            tag_count: 0,
+            album_count: 0,
+            description: None,
+            berry_version: "test".into(),
+            omera_version: Some("test".into()),
+            library_id: library_id.map(str::to_string),
+        }
+    }
+
     #[test]
     fn test_restore_cloud_snapshot_stages_recovery_without_overwriting_active() {
         let dir = tempfile::tempdir().unwrap();
@@ -1181,39 +1276,38 @@ mod tests {
             .connection()
             .execute("INSERT INTO tags(name) VALUES ('live_tag')", [])
             .unwrap();
+        let active_library_id = live_db.meta_get("library_id").unwrap();
 
-        // Create a snapshot archive with a restored database containing 'cloud_tag'
+        // Create a snapshot archive of the same library containing 'cloud_tag'
         let backup_db_path = dir.path().join("backup.db");
         let backup_db = Database::connect(&backup_db_path).unwrap();
         backup_db
             .connection()
             .execute("INSERT INTO tags(name) VALUES ('cloud_tag')", [])
             .unwrap();
+        backup_db
+            .connection()
+            .execute(
+                "UPDATE meta SET value = ?1 WHERE key = 'library_id'",
+                [active_library_id.as_deref().unwrap()],
+            )
+            .unwrap();
         drop(backup_db);
 
         let backup_bytes = fs::read(&backup_db_path).unwrap();
         let snapshot_filename = "omera_snapshot_test.zip";
-        let snapshot_path = dir.path().join(snapshot_filename);
+        write_snapshot_archive(
+            dir.path(),
+            snapshot_filename,
+            None,
+            &backup_bytes,
+            "omera.db",
+        );
 
-        let mut zip_buffer = Vec::new();
-        {
-            let mut zip = ZipWriter::new(Cursor::new(&mut zip_buffer));
-            let zip_opts =
-                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-            zip.start_file("omera.db", zip_opts).unwrap();
-            zip.write_all(&backup_bytes).unwrap();
-            zip.finish().unwrap();
-        }
-        fs::write(&snapshot_path, &zip_buffer).unwrap();
-
-        let config = CloudBackupConfig {
-            provider: CloudStorageProvider::LocalPath,
-            local_path: Some(dir.path().to_string_lossy().to_string()),
-            ..Default::default()
-        };
+        let config = local_config(dir.path());
 
         // Execute restore_cloud_snapshot
-        let res = restore_cloud_snapshot(&active_db, &config, snapshot_filename).unwrap();
+        let res = restore_cloud_snapshot(&active_db, &config, snapshot_filename, false).unwrap();
         assert!(res.success);
 
         // Crucial verification: live database connection and contents are NOT clobbered!
@@ -1231,5 +1325,122 @@ mod tests {
         // The active database now has the restored content
         let reopened = Database::connect(&active_db).unwrap();
         assert_eq!(reopened.list_tags().unwrap()[0].name, "cloud_tag");
+    }
+
+    #[test]
+    fn cloud_restore_refuses_snapshot_from_another_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let active_db = dir.path().join("studio.omera.db");
+        let live_db = Database::connect(&active_db).unwrap();
+        live_db
+            .connection()
+            .execute("INSERT INTO tags(name) VALUES ('live_tag')", [])
+            .unwrap();
+        let active_id = live_db.meta_get("library_id").unwrap().unwrap();
+
+        let other_db_path = dir.path().join("other.omera.db");
+        let other_db = Database::connect(&other_db_path).unwrap();
+        other_db
+            .connection()
+            .execute("INSERT INTO tags(name) VALUES ('other_tag')", [])
+            .unwrap();
+        let other_id = other_db.meta_get("library_id").unwrap().unwrap();
+        assert_ne!(active_id, other_id);
+        drop(other_db);
+        let other_bytes = fs::read(&other_db_path).unwrap();
+
+        // Matching manifest, foreign database: refused by identity check.
+        let filename = "omera_snapshot_foreign.zip";
+        write_snapshot_archive(
+            dir.path(),
+            filename,
+            Some(&manifest_for(filename, Some(&other_id))),
+            &other_bytes,
+            "omera.db",
+        );
+        let error = restore_cloud_snapshot(&active_db, &local_config(dir.path()), filename, true)
+            .unwrap_err();
+        assert!(error.contains("LIBRARY_MISMATCH"), "{error}");
+
+        // Manifest names the active library but the archive holds another
+        // library's database: still refused before staging.
+        let lying = "omera_snapshot_lying.zip";
+        write_snapshot_archive(
+            dir.path(),
+            lying,
+            Some(&manifest_for(lying, Some(&active_id))),
+            &other_bytes,
+            "omera.db",
+        );
+        let error =
+            restore_cloud_snapshot(&active_db, &local_config(dir.path()), lying, true).unwrap_err();
+        assert!(error.contains("LIBRARY_MISMATCH"), "{error}");
+
+        assert!(!active_db.with_extension("pending-restore.db").exists());
+        assert_eq!(live_db.list_tags().unwrap()[0].name, "live_tag");
+    }
+
+    #[test]
+    fn cloud_restore_requires_confirmation_for_snapshot_without_library_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let active_db = dir.path().join("omera.db");
+        let live_db = Database::connect(&active_db).unwrap();
+
+        let legacy_db_path = dir.path().join("legacy.db");
+        let legacy_db = Database::connect(&legacy_db_path).unwrap();
+        legacy_db
+            .connection()
+            .execute("DELETE FROM meta WHERE key = 'library_id'", [])
+            .unwrap();
+        legacy_db
+            .connection()
+            .execute("INSERT INTO tags(name) VALUES ('legacy_tag')", [])
+            .unwrap();
+        drop(legacy_db);
+        let legacy_bytes = fs::read(&legacy_db_path).unwrap();
+
+        let filename = "berry_snapshot_legacy.zip";
+        write_snapshot_archive(
+            dir.path(),
+            filename,
+            Some(&manifest_for(filename, None)),
+            &legacy_bytes,
+            "berry.db",
+        );
+
+        let error = restore_cloud_snapshot(&active_db, &local_config(dir.path()), filename, false)
+            .unwrap_err();
+        assert!(error.contains("RESTORE_UNVERIFIED"), "{error}");
+        assert!(!active_db.with_extension("pending-restore.db").exists());
+
+        let result =
+            restore_cloud_snapshot(&active_db, &local_config(dir.path()), filename, true).unwrap();
+        assert!(result.success);
+        drop(live_db);
+        omera_storage::recovery::apply_pending_restore(&active_db).unwrap();
+        let reopened = Database::connect(&active_db).unwrap();
+        assert_eq!(reopened.list_tags().unwrap()[0].name, "legacy_tag");
+    }
+
+    #[test]
+    fn cloud_snapshot_manifest_records_library_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let staging = root.path().join("staging");
+        let destination = root.path().join("backups");
+        fs::create_dir(&staging).unwrap();
+        let db = Database::connect(&root.path().join("omera.db")).unwrap();
+        let library_id = db.meta_get("library_id").unwrap().unwrap();
+        let config = CloudBackupConfig {
+            local_path: Some(destination.to_string_lossy().into()),
+            ..Default::default()
+        };
+        let snapshot = create_cloud_snapshot(&db, &config, &staging, None)
+            .unwrap()
+            .snapshot
+            .unwrap();
+        assert_eq!(snapshot.library_id.as_deref(), Some(library_id.as_str()));
+        let listed = list_cloud_snapshots(&config).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].library_id.as_deref(), Some(library_id.as_str()));
     }
 }

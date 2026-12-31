@@ -250,7 +250,7 @@ fn renamed_root_keeps_remote_keys_after_restart_and_staged_backup_restore() {
             .execute("DELETE FROM cloud_sync_roots", [])
             .unwrap();
     }
-    omera_storage::recovery::stage_restore(&backup, &active).unwrap();
+    omera_storage::recovery::stage_restore(&backup, &active, false).unwrap();
     omera_storage::recovery::apply_pending_restore(&active).unwrap();
     let restored = Database::connect(&active).unwrap();
     let current = collect_sync_plan(&restored, &options).unwrap();
