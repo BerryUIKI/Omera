@@ -405,16 +405,17 @@ where
     // is created from an authorized URL), persist it, then resolve the stored
     // bookmark to verify that access survives a relaunch.
     #[cfg(target_os = "macos")]
-    let picked_handle = macos::start_access_for_selected(&picked_canonical)?;
-    #[cfg(not(target_os = "macos"))]
-    let picked_handle = ();
-    persist_bookmark_from_selected_path(data_dir, &picked_canonical)?;
-    #[cfg(target_os = "macos")]
-    if let Some(url) = picked_handle.as_ref() {
-        macos::stop_access(url);
+    {
+        let picked_handle = macos::start_access_for_selected(&picked_canonical)?;
+        persist_bookmark_from_selected_path(data_dir, &picked_canonical)?;
+        if let Some(url) = picked_handle.as_ref() {
+            macos::stop_access(url);
+        }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = picked_handle;
+    {
+        persist_bookmark_from_selected_path(data_dir, &picked_canonical)?;
+    }
     let status = restore_folder_access(data_dir, &expected);
     if status.state != FolderAccessState::Authorized
         && status.state != FolderAccessState::NotRequired
@@ -579,11 +580,13 @@ pub fn pick_folder_on_main_thread(
     Ok(None)
 }
 
+#[cfg(target_os = "macos")]
 fn base64_encode(bytes: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
+#[cfg(target_os = "macos")]
 fn base64_decode(text: &str) -> Option<Vec<u8>> {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.decode(text).ok()
