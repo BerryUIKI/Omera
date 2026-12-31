@@ -79,7 +79,7 @@ The generator validates command coverage, not Serde field compatibility, safety,
 | `vacuum_database` | (none) | `Result<(), String>` |
 | `backup_database` | `destinationPath: String` | `Result<(), String>` |
 | `get_database_stats` | (none) | `Result<DatabaseStats, String>` |
-| `restore_database` | `sourcePath: String` | `Result<(), String>` |
+| `restore_database` | `sourcePath: String`<br>`allowUnverified: Option<bool>` | `Result<(), String>` |
 | `list_storage_roots` | (none) | `Result<Vec<StorageRoot>, String>` |
 | `get_storage_root` | `rootUuid: String` | `Result<Option<StorageRoot>, String>` |
 | `create_storage_root` | `root: StorageRoot` | `Result<(), String>` |
@@ -178,7 +178,7 @@ The generator validates command coverage, not Serde field compatibility, safety,
 | `cloud_backup_test_connection` | `config: omera_domain::CloudBackupConfig` | `Result<omera_domain::CloudPingResult, String>` |
 | `cloud_backup_create_snapshot` | `config: omera_domain::CloudBackupConfig`<br>`description: Option<String>` | `Result<omera_domain::CloudBackupResult, String>` |
 | `cloud_backup_list_snapshots` | `config: omera_domain::CloudBackupConfig` | `Result<Vec<omera_domain::CloudSnapshotMeta>, String>` |
-| `cloud_backup_restore_snapshot` | `config: omera_domain::CloudBackupConfig`<br>`snapshotFilename: String` | `Result<omera_domain::CloudRestoreResult, String>` |
+| `cloud_backup_restore_snapshot` | `config: omera_domain::CloudBackupConfig`<br>`snapshotFilename: String`<br>`allowUnverified: Option<bool>` | `Result<omera_domain::CloudRestoreResult, String>` |
 | `cloud_backup_get_schedule_status` | (none) | `Result<omera_domain::AutomaticBackupStatus, String>` |
 | `cloud_sync_preview_namespace` | `options: omera_domain::CloudSyncOptions` | `Result<omera_domain::CloudSyncNamespacePreview, String>` |
 | `cloud_sync_start` | `config: omera_domain::CloudBackupConfig`<br>`options: omera_domain::CloudSyncOptions` | `Result<(), String>` |

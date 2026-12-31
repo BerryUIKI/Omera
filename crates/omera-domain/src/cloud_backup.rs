@@ -105,6 +105,11 @@ pub struct CloudSnapshotMeta {
     /// Omera version that produced the snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omera_version: Option<String>,
+    /// Library identity (`meta.library_id`) of the database stored in the
+    /// snapshot. Absent in snapshots created before library identities were
+    /// recorded; those are unverified until the user confirms a restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<String>,
 }
 
 /// Connectivity and latency test result for a cloud storage provider.

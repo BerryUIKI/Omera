@@ -254,7 +254,9 @@ errors reject independently of gallery reads. Its response DTO is unchanged.
 
 Source deletion, collision policies and filesystem rollback remain backend responsibilities. Copy/move sidecars and trash behavior share the planner outcome and never diverge from the primary-file result.
 
-`backup_database({ destinationPath })` exports a database snapshot. `restore_database({ sourcePath })` stages a validated database and restarts the app on success; do not assume code after a successful invoke will run before process exit. Cloud restore has the same restart boundary. No component may replace `berry.db`/`omera.db` itself or delete WAL/SHM files.
+`backup_database({ destinationPath })` exports a database snapshot via a staging file and an atomic publish. It refuses to overwrite an existing Omera library database (`omera.db`, `<slug>.omera.db`, `berry.db`, or any file carrying `meta.library_id`) with `LibraryOverwriteRefused`; other existing destinations keep the replace behaviour, without removing the old file before the new snapshot succeeds. `restore_database({ sourcePath, allowUnverified })` stages a validated database and restarts the app on success; do not assume code after a successful invoke will run before process exit. Cloud restore has the same restart boundary. No component may replace `berry.db`/`omera.db` itself or delete WAL/SHM files.
+
+Restore identity check (#561). Both `restore_database` and `cloud_backup_restore_snapshot` compare the source's `meta.library_id` with the active library before staging. A backup from another library is refused with an error containing `[LIBRARY_MISMATCH]` and both library ids; a legacy backup without an identity (or restoring into a legacy active library without one) is refused with `[RESTORE_UNVERIFIED]` unless the caller passes `allowUnverified: true`. Cloud snapshot manifests record `library_id` in `CloudSnapshotMeta`; the manifest id and the archived database id must both agree with the active library, and manifests without the field are treated as unverified. Every refusal leaves every database file and its WAL/SHM untouched and creates no `pending-restore.db`.
 
 The storage-only Rust function `recovery::migrate_copy(source, destination)` is **not an IPC command**. It snapshots committed SQLite/WAL content, validates the source, upgrades a staged copy, rejects existing destinations, and preserves the source. It does not migrate config/credentials, discover sources, track receipts, or authorize cleanup. Integrators must implement those steps under the migration contract.
 
@@ -384,6 +386,7 @@ An `async fn` declaration alone does not ensure work is off the runtime thread. 
 Owner: lead. Database restores (both local `restore_database` and remote `cloud_backup_restore_snapshot`) route through the safe staged recovery lifecycle in `omera_storage::recovery`.
 
 - Restores validate archive integrity, SQLite `PRAGMA integrity_check`, user schema version, and foreign key relationships (`PRAGMA foreign_key_check`) on a staged temporary copy.
+- Restores verify the source's library identity (`meta.library_id`) against the active library before staging (see the restore identity check above).
 - The validated database is written to `active.pending-restore.db` without mutating the live SQLite file or conflicting with active WAL/mmap readers or writers.
 - Live database connections and workers remain open and unmodified during staging; no in-place overwrite occurs while locks or mmap sections are active.
 - Activation occurs during startup/restart in `omera_storage::recovery::apply_pending_restore` before application connections or workers start.

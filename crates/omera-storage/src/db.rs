@@ -154,6 +154,8 @@ pub enum DatabaseError {
     MigrationForeignKeyViolation(i64),
     #[error("operation in progress: {0}")]
     OperationInProgress(String),
+    #[error("refusing to overwrite Omera library database {0}; choose a backup filename outside library databases")]
+    LibraryOverwriteRefused(PathBuf),
 }
 
 #[derive(PartialEq)]
@@ -589,12 +591,42 @@ impl Database {
     }
 
     /// Point-in-time database backup using SQLite VACUUM INTO.
+    ///
+    /// Refuses to overwrite an existing file that looks like an Omera library
+    /// database (`omera.db`, `<name>.omera.db`, or `berry.db`) so a backup can
+    /// never clobber another library. Any other existing destination file is
+    /// replaced only after the new snapshot has been produced successfully.
     pub fn backup_database(&self, destination_path: &str) -> Result<(), DatabaseError> {
         let dest = Path::new(destination_path);
-        if dest.exists() {
-            std::fs::remove_file(dest)?;
+        if dest.is_file() && crate::library_location::is_library_database_path(dest) {
+            return Err(DatabaseError::LibraryOverwriteRefused(dest.to_path_buf()));
         }
-        self.conn.execute("VACUUM INTO ?1", [destination_path])?;
+        let parent = dest.parent().filter(|path| !path.as_os_str().is_empty());
+        if let Some(parent) = parent {
+            std::fs::create_dir_all(parent)?;
+        }
+        // Produce the snapshot next to the destination and publish it atomically,
+        // so a failed VACUUM INTO never removes or truncates an existing file.
+        let staging_dir = match parent {
+            Some(parent) => parent.to_path_buf(),
+            None => PathBuf::from("."),
+        };
+        let staging = tempfile::NamedTempFile::new_in(&staging_dir)?;
+        let staging_path = staging.path().to_path_buf();
+        let staging_path_text = staging_path.to_string_lossy().to_string();
+        // SQLite's VACUUM INTO requires a path that does not exist yet; the
+        // staging file only reserves a name in the destination directory.
+        drop(staging);
+        self.conn.execute("VACUUM INTO ?1", [&staging_path_text])?;
+        // sync_all needs a writable handle on Windows (FlushFileBuffers).
+        let snapshot = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&staging_path)?;
+        snapshot.sync_all()?;
+        drop(snapshot);
+        // Publish atomically, so a failed VACUUM INTO never removes or
+        // truncates an existing destination file.
+        std::fs::rename(&staging_path, dest)?;
         Ok(())
     }
 
@@ -7712,6 +7744,68 @@ mod tests {
         let backup_db = Database::connect(&backup_path).unwrap();
         let backup_stats = backup_db.get_database_stats().unwrap();
         assert_eq!(backup_stats.file_count, 1);
+        // A backup carries the library identity of the database it came from.
+        assert_eq!(
+            backup_db.meta_get("library_id").unwrap(),
+            db.meta_get("library_id").unwrap()
+        );
+    }
+
+    #[test]
+    fn backup_refuses_to_overwrite_library_databases_but_replaces_ordinary_files() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let studio_dir = temp_dir.path().join("studio");
+        std::fs::create_dir_all(&studio_dir).unwrap();
+        let active = studio_dir.join("omera.db");
+        let db = Database::connect(&active).unwrap();
+        db.connection()
+            .execute("INSERT INTO tags(name) VALUES ('active_tag')", [])
+            .unwrap();
+
+        // Another library in every accepted name shape is preserved byte-for-byte.
+        for name in ["studio.omera.db", "omera.db", "berry.db"] {
+            let other = temp_dir.path().join(name);
+            let other_db = Database::connect(&other).unwrap();
+            other_db
+                .connection()
+                .execute("INSERT INTO tags(name) VALUES ('other_library')", [])
+                .unwrap();
+            drop(other_db);
+            let before = std::fs::read(&other).unwrap();
+            let error = db.backup_database(&other.to_string_lossy()).unwrap_err();
+            assert!(
+                matches!(error, DatabaseError::LibraryOverwriteRefused(_)),
+                "{error}"
+            );
+            assert_eq!(std::fs::read(&other).unwrap(), before);
+        }
+
+        // A library database under an unrelated file name is detected by identity.
+        let other = temp_dir.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let other_identity = other.join("other.db");
+        let other_db = Database::connect(&other_identity).unwrap();
+        drop(other_db);
+        let renamed = temp_dir.path().join("disguised.db");
+        std::fs::copy(&other_identity, &renamed).unwrap();
+        let before = std::fs::read(&renamed).unwrap();
+        let error = db.backup_database(&renamed.to_string_lossy()).unwrap_err();
+        assert!(
+            matches!(error, DatabaseError::LibraryOverwriteRefused(_)),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&renamed).unwrap(), before);
+
+        // Ordinary backup destinations keep the replace behaviour, without
+        // removing the previous file before the new snapshot succeeds.
+        let ordinary = temp_dir.path().join("backup.db");
+        std::fs::write(&ordinary, b"old backup").unwrap();
+        db.backup_database(&ordinary.to_string_lossy()).unwrap();
+        let stats = Database::connect(&ordinary)
+            .unwrap()
+            .get_database_stats()
+            .unwrap();
+        assert_eq!(stats.tag_count, 1);
     }
 
     // --- File Embeddings and Similarity Search Tests ---

@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import AppIcon from "./AppIcon.vue";
 import type { DatabaseStats, LibrariesView, LibraryEntry } from "../types";
 import { formatBytes } from "../utils/image";
+import { restoreIdentityIssue } from "../utils/restore-identity";
 
 const props = defineProps<{
   show: boolean;
@@ -198,21 +199,31 @@ async function handleRestore() {
 
     if (!selected || typeof selected !== "string") return;
 
-    if (
-      !confirm(
-        "Are you sure you want to restore this database? The current database will be replaced with the backup file."
-      )
-    ) {
+    if (!confirm(t.value.dbModal.restoreConfirm)) {
       return;
     }
 
     processingAction.value = true;
     statusMessage.value = null;
 
-    await invoke("restore_database", { sourcePath: selected });
+    try {
+      await invoke("restore_database", { sourcePath: selected });
+    } catch (err: any) {
+      const issue = restoreIdentityIssue(err);
+      if (issue === "library_mismatch") {
+        statusMessage.value = { text: `${t.value.dbModal.restoreLibraryMismatch} ${String(err)}`, type: "error" };
+        return;
+      }
+      if (issue === "unverified") {
+        if (!confirm(t.value.dbModal.restoreUnverifiedConfirm)) return;
+        await invoke("restore_database", { sourcePath: selected, allowUnverified: true });
+      } else {
+        throw err;
+      }
+    }
     await loadStats();
     statusMessage.value = {
-      text: "Database restored successfully! Library data reloaded.",
+      text: t.value.dbModal.restoreSuccess,
       type: "success",
     };
     emit("databaseChanged");
