@@ -53,6 +53,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   manifests without curation fields still import. The single-library
   `export-manifest` JSON adds a per-asset `curation` array; CSV columns are
   unchanged.
+- **Library identity protection for backups and restore** ([#561](https://github.com/BerryUIKI/Omera/issues/561)).
+  Both local restore (`restore_database`) and cloud snapshot restore
+  (`cloud_backup_restore_snapshot`) now compare the backup's
+  `meta.library_id` with the active library before staging anything: a backup
+  from another library is refused with `[LIBRARY_MISMATCH]` naming both
+  identities, and a legacy backup without an identity is refused with
+  `[RESTORE_UNVERIFIED]` until the user explicitly confirms (`allowUnverified`
+  on both commands). Cloud snapshot manifests record `library_id`
+  (`CloudSnapshotMeta.library_id`), and the manifest and the archived database
+  are both checked. `backup_database` no longer deletes the destination before
+  `VACUUM INTO` (the snapshot is produced in a staging file and published
+  atomically) and refuses to overwrite an Omera library database
+  (`omera.db`, `<slug>.omera.db`, `berry.db`, or any file carrying a library
+  identity) with `LibraryOverwriteRefused`; refusals leave every database file
+  and its WAL/SHM untouched. The Database Manager and cloud snapshot list
+  explain the refusal, ask for explicit confirmation for unverified backups and
+  mark snapshots from another or unknown library; all new strings are in the
+  seven locales. No schema migration.
 
 ### Changed
 
