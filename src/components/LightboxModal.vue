@@ -603,7 +603,7 @@ onUnmounted(() => {
     <!-- Bottom HUD Floating Bar -->
     <footer class="lightbox-footer">
       <div class="footer-center-hud">
-        <!-- Quick Rating (ten-point scale) -->
+        <!-- Quick rating -->
         <div class="rating-control">
           <div class="stars-row" :title="t.preview.ratingShortcut">
             <button
@@ -612,12 +612,13 @@ onUnmounted(() => {
               type="button"
               class="star-hud-btn"
               :class="{ active: (file.rating ?? 0) >= star }"
-              :aria-label="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star))"
-              :title="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star))"
-              :aria-pressed="file.rating != null && file.rating >= star"
+              :aria-label="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star / 2))"
+              :title="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star / 2))"
+              :aria-pressed="file.rating === star - 1 ? 'mixed' : (file.rating ?? 0) >= star"
               :disabled="curationBusy || file.id == null" @click="setRating(star)"
             >
-              <AppIcon name="star" :size="10" />
+              <AppIcon name="star" :size="18" :filled="(file.rating ?? 0) >= star" />
+              <AppIcon v-if="file.rating === star - 1" class="star-half" name="star" :size="18" filled />
             </button>
           </div>
           <span class="rating-score" :class="{ unrated: file.rating == null }">{{ ratingLabel(file, t.preview.unrated) }}</span>
@@ -884,9 +885,19 @@ onUnmounted(() => {
   gap: 0;
 }
 
+.star-half {
+  position: absolute;
+  clip-path: inset(0 50% 0 0);
+  color: var(--om-signal-value);
+}
+
 .star-hud-btn {
-  display: inline-flex;
+  position: relative;
+  display: flex;
+  justify-content: center;
   align-items: center;
+  width: 24px;
+  height: 26px;
   background: transparent;
   border: none;
   color: var(--om-text-muted);

@@ -1,6 +1,7 @@
 import type { ImageFile } from "../types";
 
-export const RATING_VALUES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+/** Full-star buttons use the existing half-star storage units. */
+export const RATING_VALUES = [2, 4, 6, 8, 10] as const;
 export const RATING_MAX = 10;
 
 /** Parse the keyboard scale: 1–9 set that score, 0 clears, Shift+0 sets 10. */
@@ -16,7 +17,7 @@ export function ratingPatchValue(file: Pick<ImageFile, "rating"> | null | undefi
   return Math.min(RATING_MAX, Math.max(1, Math.round(rating)));
 }
 
-/** Exact numeric score shown beside the ten-point star control. */
+/** Represent odd legacy scores exactly as half stars. */
 export function ratingLabel(file: Pick<ImageFile, "rating"> | null | undefined, unrated = "Unrated"): string {
-  return file?.rating == null ? unrated : `${file.rating}/${RATING_MAX}`;
+  return file?.rating == null ? unrated : `${file.rating / 2}/5`;
 }

@@ -6,14 +6,15 @@ import { withProductionComponent } from './helpers/production-component.mjs';
 
 const stubInspector = code => code.replace(/import InspectorPane from [^;]+;/, 'const InspectorPane = { render: () => null };');
 
-test('inspector renders a ten-point control with the exact score for 5, 6, 8 and 10', async () => {
+test('inspector renders five stars with the exact score including half stars', async () => {
   await setLocale('en');
-  for (const rating of [5, 6, 8, 10]) {
+  for (const rating of [1, 5, 6, 7, 8, 10]) {
     await withProductionComponent('InspectorPane', { file: { id: 1, path: `/r${rating}.png`, rating, container: 'png' }, embedded: true }, async () => [], async ({ controls, props, render, events }) => {
       const html = await render();
-      assert.equal((html.match(/star-btn/g) ?? []).length, 10, 'ten star buttons');
-      assert.match(html, new RegExp(`${rating}/10`), 'exact numeric score visible');
-      assert.equal((html.match(/class="active star-btn/g) ?? []).length, rating, 'active stars match the exact score');
+      assert.equal((html.match(/star-btn/g) ?? []).length, 5, 'five star buttons');
+      assert.match(html, new RegExp(`${rating / 2}/5`), 'exact numeric score visible');
+      assert.equal((html.match(/class="active star-btn/g) ?? []).length, Math.floor(rating / 2), 'whole stars');
+      assert.equal(html.includes('aria-pressed="mixed"'), rating % 2 === 1);
       await controls.setRating(rating);
       assert.deepEqual(events.at(-1), ['curated', { fileId: 1, patch: { rating: undefined } }], 'clicking the current score clears it');
       props.file = { ...props.file, rating: 4 }; await nextTick();
@@ -23,13 +24,13 @@ test('inspector renders a ten-point control with the exact score for 5, 6, 8 and
   }
 });
 
-test('lightbox renders a ten-point control with the exact score and keyboard support', async () => {
+test('lightbox renders five stars with the exact score and keyboard support', async () => {
   await setLocale('en');
   const file = { id: 3, path: '/r8.png', rating: 8, container: 'png', modified_at: 1 };
   await withProductionComponent('LightboxModal', { file, files: [file], embedded: true }, async () => null, async ({ controls, render, events }) => {
     const html = await render();
-    assert.equal((html.match(/star-hud-btn/g) ?? []).length, 10);
-    assert.match(html, /8\/10/);
+    assert.equal((html.match(/star-hud-btn/g) ?? []).length, 5);
+    assert.match(html, /4\/5/);
     const press = (key, shiftKey = false) => controls.handleKeyDown({ key, shiftKey, ctrlKey: false, metaKey: false, altKey: false, defaultPrevented: false, preventDefault() {} });
     press('0', true); await Promise.resolve();
     assert.deepEqual(events.at(-1), ['curated', { fileId: 3, patch: { rating: 10 } }]);
