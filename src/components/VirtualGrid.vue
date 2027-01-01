@@ -771,6 +771,7 @@ function onDragStart(e: DragEvent, file: ImageFile) {
             role="gridcell"
             :aria-selected="selectedFile?.path === file.path"
             :class="{
+              'compact-card': itemWidth < 156,
               active: selectedFile?.path === file.path,
               'multi-selected': selectedFilePaths?.has(file.path),
               'is-stacked': isStacked(file),
@@ -1007,45 +1008,45 @@ function onDragStart(e: DragEvent, file: ImageFile) {
                 >
                   {{ Math.round(file.similarity_score * 100) }}%
                 </span>
-
-                <!-- Stacking badge -->
-                <button
-                  v-if="isStackCover(file)"
-                  type="button"
-                  class="card-badge badge-stack"
-                  :class="{ expanded: expandedStacks?.has(file.stack_id) }"
-                  :title="t.stack.toggleExpand || 'Toggle Stack Expansion'"
-                  :aria-label="`${stackMap?.[file.stack_id]?.count} ${t.stack.stackCount}`"
-                  :aria-expanded="expandedStacks?.has(file.stack_id)"
-                  @click.stop="emit('toggleStackExpand', file.stack_id)"
-                  @dblclick.stop
-                >
-                  <span class="stack-badge-icon" aria-hidden="true"></span>
-                  <span>{{ stackMap?.[file.stack_id]?.count }}</span>
-                </button>
-
-                <!-- Stack compare trigger button -->
-                <button
-                  v-if="isStackCover(file)"
-                  type="button"
-                  class="card-stack-compare-btn"
-                  :title="t.compare.title || 'Compare Stack'"
-                  @click.stop="emit('compareStack', file.stack_id)"
-                >
-                  <AppIcon name="chart" />
-                </button>
-
-                <!-- Stack cull drafts trigger button -->
-                <button
-                  v-if="isStackCover(file)"
-                  type="button"
-                  class="card-stack-cull-btn"
-                  :title="t.stack.cullDrafts || 'Cull Lower-Rated Drafts'"
-                  @click.stop="emit('cullStack', file.stack_id)"
-                >
-                  <AppIcon name="filter" />
-                </button>
               </template>
+
+              <!-- Stacking badge -->
+              <button
+                v-if="isStackCover(file)"
+                type="button"
+                class="card-badge badge-stack"
+                :class="{ expanded: expandedStacks?.has(file.stack_id) }"
+                :title="t.stack.toggleExpand || 'Toggle Stack Expansion'"
+                :aria-label="`${stackMap?.[file.stack_id]?.count} ${t.stack.stackCount}`"
+                :aria-expanded="expandedStacks?.has(file.stack_id)"
+                @click.stop="emit('toggleStackExpand', file.stack_id)"
+                @dblclick.stop
+              >
+                <span class="stack-badge-icon" aria-hidden="true"></span>
+                <span>{{ stackMap?.[file.stack_id]?.count }}</span>
+              </button>
+
+              <!-- Stack compare trigger button -->
+              <button
+                v-if="isStackCover(file)"
+                type="button"
+                class="card-stack-compare-btn"
+                :title="t.compare.title || 'Compare Stack'"
+                @click.stop="emit('compareStack', file.stack_id)"
+              >
+                <AppIcon name="chart" />
+              </button>
+
+              <!-- Stack cull drafts trigger button -->
+              <button
+                v-if="isStackCover(file)"
+                type="button"
+                class="card-stack-cull-btn"
+                :title="t.stack.cullDrafts || 'Cull Lower-Rated Drafts'"
+                @click.stop="emit('cullStack', file.stack_id)"
+              >
+                <AppIcon name="filter" />
+              </button>
             </div>
 
             <div class="card-info">
@@ -1219,13 +1220,13 @@ function onDragStart(e: DragEvent, file: ImageFile) {
 
 .grid-card.is-collapsed-stack::before {
   z-index: -2;
-  transform: translate(7px, 5px) rotate(1.8deg);
+  transform: translateY(6px) scaleX(0.89);
   opacity: 0.72;
 }
 
 .grid-card.is-collapsed-stack::after {
   z-index: -1;
-  transform: translate(4px, 3px) rotate(0.8deg);
+  transform: translateY(3px) scaleX(0.95);
   opacity: 0.9;
 }
 
@@ -1616,6 +1617,21 @@ function onDragStart(e: DragEvent, file: ImageFile) {
   background: var(--om-signal-action);
   border-color: var(--om-signal-action);
 }
+
+/* Controls take priority over optional metadata in the same corners. */
+.thumbnail-wrapper:has(.badge-stack) :is(.badge-rating, .badge-similarity),
+.thumbnail-wrapper:has(.badge-similarity) .badge-rating,
+.thumbnail-wrapper:has(.badge-video) .badge-format,
+.grid-card:is(:hover, :focus-within) :is(.badge-format, .badge-video),
+.grid-card:has(.card-select-btn.checked) :is(.badge-format, .badge-video) {
+  display: none;
+}
+
+.grid-card:not(:hover):not(:focus-within) :is(.card-stack-compare-btn, .card-stack-cull-btn) {
+  pointer-events: none;
+}
+.compact-card .card-stack-compare-btn { top: 36px; right: 6px; }
+.compact-card .card-stack-cull-btn { top: 36px; right: 34px; }
 
 .card-stack-compare-btn {
   position: absolute;
