@@ -1129,7 +1129,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
   max-width: var(--sidebar-width, 220px);
   flex-shrink: 0;
   height: 100%;
-  background: var(--om-bg-inset);
+  background: var(--om-bg-panel);
   border-right: 1px solid var(--om-line-rule);
   display: flex;
   flex-direction: column;
@@ -1137,11 +1137,10 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
   overflow: hidden;
   --nav-inset: var(--om-space-5);
   --nav-radius: var(--om-radius-sm);
-  /* 28 px is the nav row from the layout spec; it is not a spacing step. */
-  --nav-row-height: 28px;
-  --nav-font-size: var(--om-fs-body-2);
-  --nav-icon-size: 15px;
-  --nav-control-size: 22px;
+  --nav-row-height: 36px;
+  --nav-font-size: var(--om-fs-body-reading);
+  --nav-icon-size: 18px;
+  --nav-control-size: 28px;
 }
 
 .sidebar-scrollable {
@@ -1303,7 +1302,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
 
 .nav-item.active,
 .nav-item[aria-current="page"] {
-  background: var(--om-bg-hover);
+  background: color-mix(in srgb, var(--om-signal-action) 15%, var(--om-bg-panel));
   color: var(--om-text-primary);
   font-weight: 500;
 }

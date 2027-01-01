@@ -57,7 +57,7 @@ const DEFAULT_CONFIG: AppConfig = {
   locale: "auto",
   auto_scan: false,
   startup_scan_interval_minutes: 360,
-  theme: "system",
+  theme: "midnight",
   blur_nsfw: true,
   show_card_badges: true,
   default_view: "grid",

@@ -1,7 +1,7 @@
 export interface PanelWidths { sidebar: number; inspector: number }
 export const panelBounds = {
-  sidebar: { min: 220, max: 380, initial: 220 },
-  inspector: { min: 260, max: 480, initial: 280 },
+  sidebar: { min: 220, max: 380, initial: 222 },
+  inspector: { min: 260, max: 480, initial: 326 },
 };
 
 export function boundPanelWidth(value: number, min: number, max: number): number {
