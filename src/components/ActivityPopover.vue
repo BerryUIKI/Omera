@@ -29,6 +29,11 @@ const emit = defineEmits<{
   (e: "openComfyStudio"): void;
 }>();
 
+const closeButton = ref<HTMLButtonElement | null>(null);
+watch(() => props.open, open => {
+  if (open) closeButton.value?.focus();
+}, { flush: "post" });
+
 const watcherStatus = ref<WatcherStatus | null>(null);
 const thumbDiag = ref<ThumbnailDiagnosticsSummary | null>(null);
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -83,13 +88,13 @@ const formattedLastReconcile = computed(() => {
 </script>
 
 <template>
-  <div v-if="open" class="activity-popover-container" @click.stop @keydown.esc.stop="emit('close')">
+  <div v-if="open" class="activity-popover-container" role="region" :aria-label="t.statusbar.activity" @click.stop @keydown.esc.stop="emit('close')">
     <div class="popover-header">
       <div class="header-title">
         <AppIcon name="activity" />
         <span>{{ t.statusbar.activity }}</span>
       </div>
-      <button type="button" class="close-btn" @click="emit('close')" :aria-label="t.updater.close"><AppIcon name="close" :size="14" /></button>
+      <button type="button" ref="closeButton" class="close-btn" @click="emit('close')" :aria-label="t.updater.close"><AppIcon name="close" :size="14" /></button>
     </div>
 
     <div class="popover-body">
@@ -212,16 +217,17 @@ const formattedLastReconcile = computed(() => {
 
 <style scoped>
 .activity-popover-container {
-  position: absolute;
+  position: fixed;
   bottom: 32px;
-  right: 12px;
-  width: min(380px, calc(100vw - 24px));
+  right: 0;
+  top: var(--om-titlebar);
+  width: min(440px, 100vw);
   background: var(--color-bg-primary, var(--om-bg-raised));
   border: 1px solid var(--border-color-strong, color-mix(in srgb, var(--om-text-primary) 16%, transparent));
-  border-radius: var(--om-radius-md);
+  border-radius: 0;
   box-shadow: 0 10px 25px var(--om-shadow);
   z-index: 1000;
-  overflow: hidden;
+  overflow: auto;
   font-family: inherit;
   color: var(--color-text-primary, var(--om-text-primary));
 }
