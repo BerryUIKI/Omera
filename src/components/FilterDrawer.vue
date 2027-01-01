@@ -632,7 +632,7 @@ function reset() {
 <style scoped>
 .drawer-backdrop {
   position: fixed;
-  top: 38px;
+  top: var(--om-titlebar);
   left: 0;
   right: 0;
   bottom: 0;
