@@ -3318,7 +3318,7 @@ function onResetZoom() {
         @update:model-value="panelWidths.sidebar = $event" @change="savePanelWidths" />
       <main class="gallery-canvas">
         <!-- Top Toolbar -->
-        <div v-show="!lightboxFile" class="gallery-topbar">
+        <div v-show="!lightboxFile" class="gallery-topbar" :class="{ focused: focusMode }">
           <!-- Breadcrumbs / Title: the count is a fact, so it follows the name in mono -->
           <div class="topbar-left">
             <h2 class="target-title">{{ targetTitle }}</h2>
@@ -4050,13 +4050,13 @@ function onResetZoom() {
 }
 
 .gallery-topbar {
-  height: 60px;
-  min-height: 60px;
-  padding: 0 var(--om-space-5);
+  flex: none;
+  flex-wrap: wrap;
+  padding: 12px 18px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--om-space-5);
+  gap: 8px 16px;
   background: var(--om-bg-panel);
   border-bottom: 1px solid var(--om-line-rule);
   z-index: 10;
@@ -4107,14 +4107,12 @@ function onResetZoom() {
 .target-title {
   margin: 0;
   font-family: var(--om-font-sans);
-  font-size: var(--om-fs-body-1);
+  font-size: 20px;
   line-height: var(--om-lh-body-1);
   font-weight: 600;
   letter-spacing: var(--om-tracking-body-1);
   color: var(--om-text-primary);
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4126,7 +4124,10 @@ function onResetZoom() {
   font-size: var(--om-fs-mono-ui);
   font-weight: var(--om-fw-mono-ui);
   letter-spacing: var(--om-tracking-mono-ui);
-  color: var(--om-text-muted);
+  padding: 3px 8px;
+  border-radius: var(--om-radius-sm);
+  background: color-mix(in srgb, var(--om-signal-action) 12%, transparent);
+  color: var(--om-text-secondary);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
@@ -4186,10 +4187,23 @@ function onResetZoom() {
 }
 
 .topbar-right {
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  justify-content: space-between;
   display: flex;
   align-items: center;
   gap: var(--om-space-3);
   flex-shrink: 0;
+}
+
+@media (min-width: 1150px) {
+  .gallery-topbar.focused {
+    padding-block: 8px;
+  }
+
+  .focused .topbar-right {
+    flex: 0 0 auto;
+  }
 }
 
 /* At narrow widths the toolbar keeps its row: the masking label and the zoom
@@ -4578,7 +4592,8 @@ function onResetZoom() {
 }
 
 .missing-toolbar {
-  flex: 0 1 auto;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
   min-width: 0;
   display: flex;
   align-items: center;
