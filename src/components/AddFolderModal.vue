@@ -120,7 +120,7 @@ function close() {
           <span class="header-icon"><AppIcon name="folder" :size="16" /></span>
           <h2>{{ t.addFolder.title }}</h2>
         </div>
-        <button type="button" class="btn-close" @click="close"><AppIcon name="close" :size="14" /></button>
+        <button type="button" class="btn-close" :aria-label="t.preview.close" @click="close"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <div v-if="error" class="modal-error">

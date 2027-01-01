@@ -241,7 +241,7 @@ async function handleStartTransform() {
         </div>
         <button
           type="button"
-          class="close-btn"
+          class="close-btn" :aria-label="t.preview.close"
           :disabled="transforming"
           @click="emit('close')"
         >

@@ -98,7 +98,7 @@ function countOf(status: string): number {
           <span class="header-icon"><AppIcon name="box" :size="16" /></span>
           <h2>{{ t.eagleImport.title }}</h2>
         </div>
-        <button type="button" class="btn-close" :disabled="!!busy" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
+        <button type="button" class="btn-close" :aria-label="t.preview.close" :disabled="!!busy" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <div v-if="error" class="modal-error" role="alert"><AppIcon name="alert" :size="14" /> {{ error }}</div>

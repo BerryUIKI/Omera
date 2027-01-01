@@ -58,7 +58,7 @@ watch(
             {{ t.stack.cullModalDesc.replace('{count}', String(drafts.length)) }}
           </p>
         </div>
-        <button type="button" class="close-btn" @click="emit('close')" aria-label="Close"><AppIcon name="close" :size="14" /></button>
+        <button type="button" class="close-btn" :aria-label="t.preview.close" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <div class="modal-body">

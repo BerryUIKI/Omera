@@ -206,7 +206,7 @@ function reset() {
           <span class="header-icon"><AppIcon name="filter" :size="16" /></span>
           <h3>{{ t.filterDrawer.title }}</h3>
         </div>
-        <button type="button" class="close-btn" title="Close (Esc)" @click="close">
+        <button type="button" class="close-btn" :aria-label="t.preview.close" @click="close">
           <AppIcon name="close" :size="14" />
         </button>
       </header>

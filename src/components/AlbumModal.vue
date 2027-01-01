@@ -134,8 +134,7 @@ function startEditing(album: Album) {
         </h2>
         <button
           type="button"
-          class="btn-close"
-          aria-label="Close"
+          class="btn-close" :aria-label="t.preview.close"
           @click="emit('update:open', false)"
         >
           <AppIcon name="close" :size="14" />
