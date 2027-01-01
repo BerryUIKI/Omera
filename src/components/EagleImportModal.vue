@@ -91,7 +91,7 @@ function countOf(status: string): number {
 </script>
 
 <template>
-  <div class="modal-backdrop" @click.self="!busy && emit('close')" v-dialog="() => !busy && emit('close')">
+  <div class="modal-backdrop library-form" @click.self="!busy && emit('close')" v-dialog="() => !busy && emit('close')">
     <div class="modal-dialog eagle-import-modal" role="dialog" aria-modal="true" :aria-label="t.eagleImport.title">
       <div class="modal-header">
         <div class="header-title-wrap">

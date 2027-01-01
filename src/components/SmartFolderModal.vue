@@ -73,7 +73,7 @@ async function save() {
 </script>
 
 <template>
-  <div class="modal-backdrop" @click.self="!submitting && emit('close')" v-dialog="() => !submitting && emit('close')">
+  <div class="modal-backdrop library-form" @click.self="!submitting && emit('close')" v-dialog="() => !submitting && emit('close')">
     <div class="modal-dialog smart-folder-modal" role="dialog" aria-modal="true" :aria-label="isEditing ? t.nav.editSmartFolder : t.nav.newSmartFolder">
       <div class="modal-header">
         <div class="header-title-wrap">
