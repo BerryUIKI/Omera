@@ -4359,6 +4359,8 @@ function onResetZoom() {
 }
 
 .gallery-viewport {
+  /* Keep sticky table headers below the compact display menu. */
+  isolation: isolate;
   flex: 1;
   position: relative;
   min-height: 0;
