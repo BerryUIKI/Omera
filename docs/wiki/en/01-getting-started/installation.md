@@ -25,7 +25,7 @@ Omera uses an ultra-efficient native architecture powered by **Tauri v2**, **Rus
 
 ## 2. Installation Procedures
 
-Download official production packages from the [GitHub Releases Page](https://github.com/BerryUIKI/Omera/releases) or the [Official Website](https://berryuiki.github.io/Omera/).
+Download official production packages from the [GitHub Releases Page](https://github.com/BerryUIKI/Omera/releases) or the [Official Website](https://omera.cuevell.com/).
 
 ### Windows
 Setup requires Microsoft Visual C++ v14 Redistributable (x64), with a version

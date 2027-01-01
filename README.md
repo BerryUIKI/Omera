@@ -7,7 +7,7 @@
 
 Omera indexes 100,000+ generated images on your own disk, reads the prompt and parameters out of every file, and hands the workflow back to ComfyUI or WebUI. Offline by default. Apache-2.0.
 
-**[English](README.md)** | **[简体中文](README.zh-CN.md)** | **[繁體中文](README.zh-TW.md)** | **[日本語](README.ja.md)** | **[Website](https://berryuiki.github.io/Omera/)**
+**[English](README.md)** | **[简体中文](README.zh-CN.md)** | **[繁體中文](README.zh-TW.md)** | **[日本語](README.ja.md)** | **[Website](https://omera.cuevell.com/)**
 
 <br/>
 
@@ -219,12 +219,11 @@ pnpm tauri build      # release bundle → src-tauri/target/release/bundle/
 
 ```bash
 pnpm dev                                  # Vite on http://localhost:1420
-node scripts/capture-site-shots.mjs       # screenshots for the site and this README
+node scripts/capture-site-shots.mjs       # screenshots for this README
 node scripts/generate-readme-diagrams.mjs # the two diagrams below
-node scripts/generate-og-card.mjs         # site/assets/og/omera-link-card.png
 ```
 
-The site under `site/` is plain HTML and CSS on the same token layer as the application: `site/assets/tokens.css` is a verbatim copy of `src/design-tokens/tokens.css`, and `site/assets/site.css` holds every rule, expressed only through `--om-*` variables. Fonts are self-hosted WOFF2 — there is no CDN request, which would contradict the offline claim.
+The website lives in [BerryUIKI/Omera-Website](https://github.com/BerryUIKI/Omera-Website) and is served at <https://omera.cuevell.com/>. It is plain HTML and CSS on the same token layer as the application: its `assets/tokens.css` is a verbatim copy of `src/design-tokens/tokens.css`, and its `assets/site.css` holds every rule, expressed only through `--om-*` variables. Fonts are self-hosted WOFF2 — there is no CDN request, which would contradict the offline claim.
 
 </details>
 

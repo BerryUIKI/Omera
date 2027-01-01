@@ -25,7 +25,7 @@ Omera 採用基於 **Tauri v2**、**Rust** 與 **SQLite WAL** 的極致效能原
 
 ## 2. 安裝步驟
 
-請從 [GitHub Releases 發布頁面](https://github.com/BerryUIKI/Omera/releases) 或 [官方網站](https://berryuiki.github.io/Omera/) 下載官方正式組建安裝包。
+請從 [GitHub Releases 發布頁面](https://github.com/BerryUIKI/Omera/releases) 或 [官方網站](https://omera.cuevell.com/) 下載官方正式組建安裝包。
 
 ### Windows
 安裝需要相容的 Microsoft Visual C++ x64 系統執行階段。若安裝程式提示缺少執行階段，

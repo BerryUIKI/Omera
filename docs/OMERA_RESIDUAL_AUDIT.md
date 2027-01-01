@@ -91,7 +91,7 @@ The project continues to be maintained and published under the **BerryUIKI** ope
 | Identity | Usage / Context | Target Value |
 | :--- | :--- | :--- |
 | **GitHub Organization** | Repository origin and organization URL | `https://github.com/BerryUIKI` |
-| **GitHub Pages** | Official website host | `https://berryuiki.github.io/Omera/` |
+| **Website** | Official website host | `https://omera.cuevell.com/` (BerryUIKI/Omera-Website) |
 | **Bundle ID Domain** | Reverse-DNS domain authority | `com.berryuiki.*` (`com.berryuiki.omera`) |
 | **Copyright Notice** | Software copyright in `tauri.conf.json` and web pages | `Copyright © 2026 BerryUIKI` |
 | **Author Attribution** | Author in Cargo manifests | `Berry Wahlberg <berry@berryuiki.com>` |

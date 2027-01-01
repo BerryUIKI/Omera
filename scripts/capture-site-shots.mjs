@@ -15,20 +15,19 @@
  *   node scripts/capture-site-shots.mjs
  *   SHOTS=models_light node scripts/capture-site-shots.mjs   # one capture only
  *
- * Writes PNGs into site/assets/shots/. Set CHROME_PATH to override the browser.
+ * Writes PNGs into docs/screenshots/. Set CHROME_PATH to override the browser.
+ * The website repository (BerryUIKI/Omera-Website) serves its own copies of the
+ * SVG specimens, not these captures.
  */
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const ORIGIN = process.env.OMERA_PREVIEW_ORIGIN ?? "http://localhost:1420";
 const PAGE = `${ORIGIN}/dev-preview.html`;
-/* Screenshots live where the README expects them, then a copy goes into the
- * published site directory: Pages serves site/ only, and both surfaces should
- * show the same capture rather than two drift-prone variants. */
+/* Screenshots live where the README expects them. */
 const OUT_DIR = resolve("docs/screenshots");
-const PUBLISH_DIR = resolve("site/assets/shots");
 const PROFILE = resolve("node_modules/.cache/omera-shot-profile");
 const PORT = Number(process.env.CDP_PORT ?? 9333);
 /* docs/brand/IMAGERY.md §2: the desktop viewport is 1440 × 900. */
@@ -96,8 +95,6 @@ const shots = [
     view: "grid",
     selectCard: false,
     open: { sidebarButton: "Models" },
-    // The site has no dialog band, so only the README needs this capture.
-    site: false,
   },
 ];
 
@@ -197,7 +194,6 @@ function connect(wsUrl) {
 async function main() {
   await waitForDevServer();
   await mkdir(OUT_DIR, { recursive: true });
-  await mkdir(PUBLISH_DIR, { recursive: true });
   await rm(PROFILE, { recursive: true, force: true });
 
   const chrome = spawn(
@@ -309,9 +305,6 @@ async function main() {
       const file = join(OUT_DIR, `${shot.name}.png`);
       await writeFile(file, Buffer.from(data, "base64"));
       await verifyCapture(file);
-      if (shot.site !== false) {
-        await copyFile(file, join(PUBLISH_DIR, `${shot.name.replace(/_/g, "-")}.png`));
-      }
       process.stdout.write(`wrote ${file}\n`);
     }
 

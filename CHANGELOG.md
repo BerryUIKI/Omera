@@ -99,6 +99,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Website moved to its own repository** at <https://omera.cuevell.com/>
+  ([BerryUIKI/Omera-Website](https://github.com/BerryUIKI/Omera-Website)). The
+  `site/` directory, the GitHub Pages workflow and the OG link-card generator
+  left this repository; the site is deployed to our own edge server by the
+  website repository's workflow. README and wiki links now point at the new
+  origin.
 - `omera-cli` preview caches resolve to the same per-library state root as the
   desktop app.
 - **Local library file names and identity validation** ([#560](https://github.com/BerryUIKI/Omera/issues/560)).

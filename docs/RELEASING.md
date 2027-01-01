@@ -125,5 +125,5 @@ and CLI archive before publication. macOS must pass Developer ID signing,
 notarization and Gatekeeper checks. Only after every build and signature check
 passes does the workflow publish the draft with the matching changelog section.
 Do not manually publish an incomplete draft or overwrite assets from an existing
-published release. Confirm the published assets and GitHub Pages deployment
-before handing off.
+published release. Confirm the published assets and the website deployment
+(omera.cuevell.com, BerryUIKI/Omera-Website) before handing off.

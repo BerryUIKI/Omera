@@ -25,7 +25,7 @@ Omera utiliza una arquitectura nativa ultraeficiente impulsada por **Tauri v2**,
 
 ## 2. Procedimientos de instalación
 
-Descargue los paquetes oficiales de producción desde la [Página de lanzamientos de GitHub](https://github.com/BerryUIKI/Omera/releases) o el [Sitio web oficial](https://berryuiki.github.io/Omera/).
+Descargue los paquetes oficiales de producción desde la [Página de lanzamientos de GitHub](https://github.com/BerryUIKI/Omera/releases) o el [Sitio web oficial](https://omera.cuevell.com/).
 
 ### Windows
 La instalación requiere un entorno de ejecución del sistema Microsoft Visual C++

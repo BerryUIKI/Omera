@@ -7,7 +7,7 @@
 
 Omera 为自己硬盘上的十万张以上生成图像建立索引，读出每个文件里的提示词与参数，并把工作流交还给 ComfyUI 或 WebUI。默认离线运行，Apache-2.0。
 
-**[English](README.md)** | **[简体中文](README.zh-CN.md)** | **[繁體中文](README.zh-TW.md)** | **[日本語](README.ja.md)** | **[官方网站](https://berryuiki.github.io/Omera/)**
+**[English](README.md)** | **[简体中文](README.zh-CN.md)** | **[繁體中文](README.zh-TW.md)** | **[日本語](README.ja.md)** | **[官方网站](https://omera.cuevell.com/)**
 
 <br/>
 
@@ -219,12 +219,11 @@ pnpm tauri build      # 打包正式版 → src-tauri/target/release/bundle/
 
 ```bash
 pnpm dev                                  # Vite 运行在 http://localhost:1420
-node scripts/capture-site-shots.mjs       # 生成官网与本 README 使用的截图
+node scripts/capture-site-shots.mjs       # 生成本 README 使用的截图
 node scripts/generate-readme-diagrams.mjs # 生成上面两张示意图
-node scripts/generate-og-card.mjs         # site/assets/og/omera-link-card.png
 ```
 
-`site/` 下的官网是与应用共用 token 层的纯 HTML 与 CSS：`site/assets/tokens.css` 是 `src/design-tokens/tokens.css` 的逐字节副本，`site/assets/site.css` 里的每条规则都只通过 `--om-*` 变量取值。字体为自托管 WOFF2 —— 没有任何 CDN 请求，否则会与离线承诺自相矛盾。
+官网位于 [BerryUIKI/Omera-Website](https://github.com/BerryUIKI/Omera-Website)，地址为 <https://omera.cuevell.com/>。它是与应用共用 token 层的纯 HTML 与 CSS：其中的 `assets/tokens.css` 是 `src/design-tokens/tokens.css` 的逐字节副本，`assets/site.css` 里的每条规则都只通过 `--om-*` 变量取值。字体为自托管 WOFF2 —— 没有任何 CDN 请求，否则会与离线承诺自相矛盾。
 
 </details>
 
