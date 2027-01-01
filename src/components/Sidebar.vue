@@ -1180,9 +1180,9 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
   user-select: none;
   overflow: hidden;
   --nav-inset: var(--om-space-5);
-  --nav-radius: var(--om-radius-sm);
-  --nav-row-height: 36px;
-  --nav-font-size: var(--om-fs-body-reading);
+  --nav-radius: var(--om-radius-md);
+  --nav-row-height: 38px;
+  --nav-font-size: 14px;
   --nav-icon-size: 18px;
   --nav-control-size: 28px;
 }
@@ -1194,7 +1194,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
   padding: 12px var(--nav-inset);
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 2px;
 }
 
 .sidebar-scrollable::-webkit-scrollbar {
@@ -1219,16 +1219,51 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
   min-height: 32px;
 }
 
-/* The product's one uppercase register: overline, 10/14, +0.1 em. */
-.group-title {
-  font-family: var(--om-font-sans);
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--om-text-muted);
-  line-height: 14px;
+.nav-group:first-child {
+  padding-bottom: 16px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--om-line-rule);
 }
+
+.nav-group:first-child .group-title {
+  font-size: 11px;
+  color: var(--om-text-muted);
+  letter-spacing: .06em;
+}
+
+.nav-group:not(:first-child) .group-header {
+  padding: 0 4px 0 0;
+  min-height: 38px;
+  border-radius: var(--nav-radius);
+}
+
+.group-header:has(.group-toggle):hover { background: var(--om-bg-hover); }
+.group-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  min-height: 36px;
+  background: transparent;
+  border: 0;
+  color: var(--om-text-secondary);
+  border-radius: var(--nav-radius);
+  cursor: pointer;
+  font: inherit;
+}
+.group-toggle:focus-visible { outline: 2px solid var(--om-line-focus); }
+.group-toggle[aria-expanded="true"] { color: var(--om-text-primary); }
+.group-toggle[aria-expanded="true"] .disclosure { transform: rotate(90deg); }
+.group-toggle :deep(svg) { flex-shrink: 0; }
+.disclosure { margin-left: auto; color: var(--om-text-muted); }
+.group-title {
+  text-align: left;
+  font: 500 13px/18px var(--om-font-sans);
+  overflow-wrap: anywhere;
+}
+.group-body { padding: 0 0 10px 6px; }
 
 .group-action-btn {
   background: transparent;
@@ -1691,17 +1726,17 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
 
 .footer-tools {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
 }
 
 .tool-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px;
-  background: color-mix(in srgb, var(--om-text-primary) 3%, transparent);
-  border: 1px solid color-mix(in srgb, var(--om-text-primary) 5%, transparent);
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
   border-radius: var(--nav-radius);
   color: var(--om-text-secondary);
   font-size: 13px;
@@ -1723,24 +1758,8 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
   color: var(--om-text-primary);
 }
 
-.tool-icon {
-  font-size: 12px;
-  width: 16px;
-  flex-shrink: 0;
-}
-
-.tool-text {
-  overflow: hidden;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.footer-bottom-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-}
+.tool-icon { display: flex; font-size: 17px; }
+.tool-text { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .tree-loading-dot {
