@@ -333,18 +333,92 @@ body { font-size: var(--om-fs-body-reading); }
 :root[data-om-theme="light"] .welcome-wordmark {
   background-image: url("./assets/brand/omera-wordmark.svg");
 }
-:root body :is(.modal-dialog, .modal-container, .settings-dialog, .comfy-dialog) {
-  border-radius: 16px;
+/* Desktop dialogs share chrome while specialized canvases own their layouts. */
+:root body :is(.modal-backdrop, .modal-overlay, .stats-backdrop, .diag-overlay,
+  .comfy-overlay, .workflow-overlay, .comfy-input-overlay, .drawer-backdrop, .help-drawer-backdrop) {
+  background: var(--om-scrim);
+  backdrop-filter: blur(4px);
+}
+
+:root body :is(.modal-dialog, .modal-container, .settings-dialog, .comfy-dialog,
+  .comfy-input-dialog, .workflow-dialog, .warning-dialog, .update-dialog, .stats-dialog,
+  .diag-dialog, .cull-modal, .preview-dialog) {
+  border-radius: var(--om-radius-lg);
+  border: 1px solid var(--om-line-rule);
+  background: var(--om-bg-panel);
+  color: var(--om-text-primary);
+  box-shadow: 0 16px 48px color-mix(in srgb, var(--om-shadow) 65%, transparent);
+}
+
+:root body :is(.modal-header, .drawer-header, .popover-header, .dialog-header, .stats-header, .diag-header) {
+  background: var(--om-bg-panel);
+  border-color: var(--om-line-rule);
+}
+:root body :is(.modal-header, .drawer-header, .dialog-header, .stats-header, .diag-header) {
+  flex-shrink: 0;
+  gap: 12px;
+  padding: 16px 20px;
+}
+:root body :is(.modal-header, .drawer-header, .dialog-header, .stats-header, .diag-header) :is(h2, h3) {
+  margin: 0;
+  font: 600 16px/22px var(--om-font-sans);
+  color: var(--om-text-primary);
+  overflow-wrap: anywhere;
+}
+:root body :is(.modal-header, .drawer-header, .dialog-header, .stats-header, .diag-header) :is(.close-btn, .btn-close) {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--om-radius-sm);
+  color: var(--om-text-secondary);
+  background: transparent;
+}
+:root body :is(.modal-header, .drawer-header, .dialog-header, .stats-header, .diag-header) :is(.close-btn, .btn-close):enabled:hover {
+  background: var(--om-bg-hover);
+  color: var(--om-text-primary);
+}
+:root body :is(.modal-body, .diag-body, .stats-content, .drawer-body, .settings-content) {
+  min-height: 0;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+:root body :is(.modal-body, .diag-body, .drawer-body, .settings-content) :is(input[type="text"], input[type="search"], select, textarea) {
+  font-size: var(--om-fs-body-2);
+  border-radius: var(--om-radius-sm);
+}
+:root body :is(.modal-footer, .drawer-footer, .dialog-footer, .stats-footer, .diag-footer) {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 20px;
   border-color: var(--om-line-rule);
   background: var(--om-bg-panel);
 }
-:root body :is(.modal-header, .drawer-header, .popover-header, .dialog-header) {
-  background: var(--om-bg-panel);
-  border-color: var(--om-line-rule);
-}
-:root body :is(.modal-footer, .drawer-footer, .dialog-footer) button {
+:root body :is(.modal-footer, .drawer-footer, .dialog-footer, .stats-footer, .diag-footer) button {
   min-height: 34px;
-  border-radius: 7px;
+  border-radius: var(--om-radius-sm);
+  font-size: var(--om-fs-body-2);
+}
+:root body :is([role="dialog"], [role="alertdialog"]) :focus-visible {
+  outline: 2px solid var(--om-line-focus);
+  outline-offset: 2px;
+}
+@media (max-height: 720px) {
+  :root body :is(.modal-header, .drawer-header, .dialog-header, .stats-header, .diag-header,
+    .modal-footer, .drawer-footer, .dialog-footer, .stats-footer, .diag-footer) {
+    padding-block: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root body :is([role="dialog"], [role="alertdialog"]),
+  :root body :is([role="dialog"], [role="alertdialog"]) :is(button, input, select, textarea) {
+    animation: none;
+    transition: none;
+  }
 }
 :root[data-palette="jade"] body :is(.modal-footer, .dialog-footer) :is(.btn-submit, .btn-primary, .btn.primary):enabled {
   background: var(--om-text-primary);
