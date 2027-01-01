@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Omera — moved to omera.cuevell.com</title>
+  <meta name="robots" content="noindex" />
+  <link rel="canonical" href="https://omera.cuevell.com/" />
+  <script>
+    // Any retired path under /Omera/ forwards to the same path on the new origin.
+    (function () {
+      var base = "/Omera/";
+      var rest = location.pathname.indexOf(base) === 0 ? location.pathname.slice(base.length) : "";
+      location.replace("https://omera.cuevell.com/" + rest + location.search + location.hash);
+    })();
+  </script>
+</head>
+<body>
+  <p><strong>Omera</strong> has moved to <a href="https://omera.cuevell.com/">https://omera.cuevell.com/</a>.</p>
+</body>
+</html>
