@@ -7,7 +7,7 @@
 
 Omera は自分のディスクにある 10 万点以上の生成画像を索引化し、ファイルごとのプロンプトとパラメータを読み取り、ワークフローを ComfyUI や WebUI へ返します。既定でオフライン、Apache-2.0。
 
-**[English](README.md)** | **[简体中文](README.zh-CN.md)** | **[繁體中文](README.zh-TW.md)** | **[日本語](README.ja.md)** | **[公式サイト](https://berryuiki.github.io/Omera/)**
+**[English](README.md)** | **[简体中文](README.zh-CN.md)** | **[繁體中文](README.zh-TW.md)** | **[日本語](README.ja.md)** | **[公式サイト](https://omera.cuevell.com/)**
 
 <br/>
 
@@ -219,12 +219,11 @@ pnpm tauri build      # リリースビルド → src-tauri/target/release/bundl
 
 ```bash
 pnpm dev                                  # Vite は http://localhost:1420
-node scripts/capture-site-shots.mjs       # サイトとこの README 用のスクリーンショット
+node scripts/capture-site-shots.mjs       # この README 用のスクリーンショット
 node scripts/generate-readme-diagrams.mjs # 上の 2 つの図
-node scripts/generate-og-card.mjs         # site/assets/og/omera-link-card.png
 ```
 
-`site/` のサイトはアプリケーションと同じトークン層の素の HTML と CSS です。`site/assets/tokens.css` は `src/design-tokens/tokens.css` の逐字节（バイト単位）のコピーで、`site/assets/site.css` のすべての規則は `--om-*` 変数だけで値を取ります。フォントは自前で配信する WOFF2 です —— CDN へのリクエストはオフラインの約束と矛盾するため、一切ありません。
+サイトは [BerryUIKI/Omera-Website](https://github.com/BerryUIKI/Omera-Website) にあり、<https://omera.cuevell.com/> で配信されています。アプリケーションと同じトークン層の素の HTML と CSS です。`assets/tokens.css` は `src/design-tokens/tokens.css` の逐字节（バイト単位）のコピーで、`assets/site.css` のすべての規則は `--om-*` 変数だけで値を取ります。フォントは自前で配信する WOFF2 です —— CDN へのリクエストはオフラインの約束と矛盾するため、一切ありません。
 
 </details>
 

@@ -25,7 +25,7 @@ Omera 采用由 **Tauri v2**、**Rust** 和 **SQLite WAL** 强力驱动的超高
 
 ## 2. 安装步骤指南
 
-你可以从官方 [GitHub Releases 页面](https://github.com/BerryUIKI/Omera/releases) 或 [官方网站](https://berryuiki.github.io/Omera/) 下载正式版安装程序。
+你可以从官方 [GitHub Releases 页面](https://github.com/BerryUIKI/Omera/releases) 或 [官方网站](https://omera.cuevell.com/) 下载正式版安装程序。
 
 ### Windows 系统
 安装需要兼容的 Microsoft Visual C++ x64 系统运行库。若安装程序提示缺少运行库，

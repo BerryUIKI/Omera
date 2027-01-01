@@ -25,7 +25,7 @@ Omera は、**Tauri v2**、**Rust**、および **SQLite WAL** を基盤とし�
 
 ## 2. インストール手順
 
-公式リリースパッケージは、[GitHub Releases ページ](https://github.com/BerryUIKI/Omera/releases) または [公式ウェブサイト](https://berryuiki.github.io/Omera/) からダウンロードできます。
+公式リリースパッケージは、[GitHub Releases ページ](https://github.com/BerryUIKI/Omera/releases) または [公式ウェブサイト](https://omera.cuevell.com/) からダウンロードできます。
 
 ### Windows
 互換性のある Microsoft Visual C++ x64 システムランタイムが必要です。案内が表示されたら、

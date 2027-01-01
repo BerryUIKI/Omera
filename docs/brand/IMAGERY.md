@@ -65,7 +65,7 @@ served over a phone connection.
 ```text
 node scripts/build-readme-specimen.mjs      # writes docs/screenshots/*.svg
 OMERA_SPECIMEN_LAYOUT=grid node scripts/build-readme-specimen.mjs   # the older grid shape, previews only
-cp docs/screenshots/studio_dark.svg site/assets/shots/studio-dark.svg   # the site serves the same files
+cp docs/screenshots/studio_dark.svg ../Omera-Website/assets/shots/studio-dark.svg   # the website serves the same files
 ```
 
 | | Specimen |
@@ -161,7 +161,7 @@ inbox, a browser tab strip, or a file that belongs to someone else. A path with
 | --- | --- | --- | --- |
 | Desktop | 1440 × 900 | PNG-24, 1x + 2x | `desktop-library-default@2x.png` |
 | Desktop, README | 1440 × 900 | SVG, drawn from tokens | `docs/screenshots/studio_dark.svg` |
-| Desktop, website | 1440 × 900 | SVG, the same file | `site/assets/shots/studio-dark.svg` |
+| Desktop, website | 1440 × 900 | SVG, the same file | `Omera-Website/assets/shots/studio-dark.svg` |
 | Website | 1440 × 1000 | PNG-24, 1x + 2x | `website-hero@2x.png` |
 | Docs | 1440 × 1000 | PNG-24, 1x + 2x | `docs-query@2x.png` |
 | GitHub social | 1280 × 640 | PNG-24 | `github-social.png` |
