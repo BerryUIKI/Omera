@@ -23,9 +23,9 @@ test("every published desktop target has one omera-cli archive name", () => {
   ]);
   const names = Object.keys(CLI_TARGETS).map((target) => cliArchiveName(version, target));
   assert.deepEqual(names, [
-    "omera-cli-1.1.1-windows-x64.zip",
-    "omera-cli-1.1.1-macos-aarch64.zip",
-    "omera-cli-1.1.1-linux-x64.zip",
+    `omera-cli-${version}-windows-x64.zip`,
+    `omera-cli-${version}-macos-aarch64.zip`,
+    `omera-cli-${version}-linux-x64.zip`,
   ]);
   for (const name of names) assert.match(name, CLI_ARCHIVE_PATTERN);
   assert.throws(() => cliArchiveName(version, "x86_64-apple-darwin"), /Unsupported/);
