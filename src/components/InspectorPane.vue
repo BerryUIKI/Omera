@@ -1357,7 +1357,7 @@ function onWorkflowDragStart(e: DragEvent) {
 
 .file-path-text {
   font-size: 0.7rem;
-  font-family: monospace;
+  font-family: var(--om-font-mono);
   color: var(--color-text-muted);
   word-break: break-all;
   margin: 0;
@@ -1374,7 +1374,7 @@ function onWorkflowDragStart(e: DragEvent) {
   border-radius: var(--om-radius-sm);
   border: 1px solid var(--border-color);
   color: var(--color-text-secondary);
-  font-family: monospace;
+  font-family: var(--om-font-mono);
   font-size: 0.66rem;
   max-height: 160px;
   overflow-y: auto;
@@ -1460,7 +1460,7 @@ function onWorkflowDragStart(e: DragEvent) {
   background: var(--om-line-rule);
   padding: 1px 4px;
   border-radius: var(--om-radius-xs);
-  font-family: monospace;
+  font-family: var(--om-font-mono);
   max-width: 90px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1473,7 +1473,7 @@ function onWorkflowDragStart(e: DragEvent) {
   background: color-mix(in srgb, var(--om-signal-value) 12%, transparent);
   padding: 1px 5px;
   border-radius: var(--om-radius-xs);
-  font-family: monospace;
+  font-family: var(--om-font-mono);
 }
 
 .detected-triggers {

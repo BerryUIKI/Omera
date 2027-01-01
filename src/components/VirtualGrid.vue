@@ -1841,13 +1841,13 @@ function onDragStart(e: DragEvent, file: ImageFile) {
 }
 
 .card-title {
-  font-family: var(--om-font-mono);
-  font-size: 10.5px;
+  font-family: var(--om-font-sans);
+  font-size: 13px;
   line-height: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--om-text-muted);
+  color: var(--om-text-primary);
   font-variant-numeric: tabular-nums;
 }
 

@@ -319,3 +319,35 @@ body {
 @media (max-height: 720px) {
   :root { --om-titlebar: 44px; }
 }
+
+/* Shared desktop surfaces. Preserve each flow's focus and scroll owner. */
+.welcome-wordmark {
+  width: 124px;
+  height: 32px;
+  margin-bottom: 16px;
+  background: url("./assets/brand/omera-wordmark-on-dark.svg") left center / contain no-repeat;
+}
+:root[data-om-theme="light"] .welcome-wordmark {
+  background-image: url("./assets/brand/omera-wordmark.svg");
+}
+:root body :is(.modal-dialog, .modal-container, .settings-dialog, .comfy-dialog) {
+  border-radius: 16px;
+  border-color: var(--om-line-rule);
+  background: var(--om-bg-panel);
+}
+:root body :is(.modal-header, .drawer-header, .popover-header, .dialog-header) {
+  background: var(--om-bg-panel);
+  border-color: var(--om-line-rule);
+}
+:root body :is(.modal-footer, .drawer-footer, .dialog-footer) button {
+  min-height: 34px;
+  border-radius: 7px;
+}
+:root[data-palette="jade"] body :is(.modal-footer, .dialog-footer) :is(.btn-submit, .btn-primary, .btn.primary):enabled {
+  background: var(--om-text-primary);
+  color: var(--om-bg-panel);
+  border-color: transparent;
+}
+:root[data-palette="jade"] body :is(.modal-footer, .dialog-footer) :is(.btn-submit, .btn-primary, .btn.primary):enabled:hover {
+  background: color-mix(in srgb, var(--om-text-primary) 88%, var(--om-bg-panel));
+}

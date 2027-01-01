@@ -82,6 +82,6 @@ button[aria-pressed=true] { border-color:var(--color-accent); color:var(--color-
 .diff-panes { display:flex; flex:1; min-height:100px; gap:12px; overflow:hidden; }
 article { flex:1; min-width:0; display:flex; flex-direction:column; border:1px solid var(--border-color); border-radius: var(--om-radius-md); overflow:hidden; }
 header { display:flex; justify-content:space-between; align-items:center; padding:8px 12px; background:var(--color-bg-secondary); }
-.diff-text { flex:1; min-height:0; overflow:auto; padding:14px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.8; font-size:13px; }
+.diff-text { flex:1; min-height:0; overflow:auto; padding:14px; white-space:pre-wrap; overflow-wrap:anywhere; font: 400 15px/1.65 var(--om-font-sans); }
 @media(max-width:600px) { .prompt-diff-panel { padding:8px; gap:6px; } .diff-panes { gap:6px; } th,td { padding:5px; } }
 </style>

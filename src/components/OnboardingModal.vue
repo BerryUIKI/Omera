@@ -131,7 +131,7 @@ function skip() { if (!submitting.value && !showLegacyMigrationModal.value) void
 
       <!-- Header -->
       <div class="modal-header">
-        <div class="header-badge"><AppIcon name="sparkles" :size="12" /> {{ t.onboarding.badge }}</div>
+        <div class="welcome-wordmark" aria-hidden="true"></div><div class="header-badge"><AppIcon name="sparkles" :size="12" /> {{ t.onboarding.badge }}</div>
         <h2>{{ t.onboarding.title }}</h2>
         <p class="header-subtitle">{{ t.onboarding.subtitle }}</p>
       </div>
@@ -400,8 +400,8 @@ function skip() { if (!submitting.value && !showLegacyMigrationModal.value) void
   border-bottom: 1px solid var(--om-line-rule);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  text-align: center;
+  align-items: flex-start;
+  text-align: left;
 }
 
 .header-badge {

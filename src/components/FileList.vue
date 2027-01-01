@@ -1053,7 +1053,7 @@ onUnmounted(() => {
 }
 
 .name {
-  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-family: var(--om-font-mono);
   word-break: break-all;
   overflow: hidden;
   text-overflow: ellipsis;
