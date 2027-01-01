@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AppIcon from "./AppIcon.vue";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { t } from "../i18n";
 
 const props = withDefaults(
@@ -250,23 +250,8 @@ function clear() {
   inputRef.value?.focus();
 }
 
-function handleGlobalKey(e: KeyboardEvent) {
-  const tag = (document.activeElement?.tagName ?? "").toLowerCase();
-  if (tag === "input" || tag === "textarea") return;
-
-  if (e.key === "/" || ((e.ctrlKey || e.metaKey) && (e.key === "f" || e.key === "F"))) {
-    e.preventDefault();
-    inputRef.value?.focus();
-    inputRef.value?.select();
-  }
-}
-
-onMounted(() => {
-  window.addEventListener("keydown", handleGlobalKey);
-});
-
+// App.vue owns gallery shortcuts and suppresses them behind dialogs.
 onUnmounted(() => {
-  window.removeEventListener("keydown", handleGlobalKey);
   cancelPendingSearch();
 });
 function toggleMode() {
@@ -298,6 +283,7 @@ function toggleMode() {
         :value="localQuery"
         type="text"
         class="search-input"
+        aria-keyshortcuts="/ Control+f Meta+f"
         role="combobox"
         aria-autocomplete="list"
         aria-haspopup="listbox"
@@ -312,6 +298,8 @@ function toggleMode() {
         @input="onInput"
         @keydown="onKeyDown"
       />
+
+      <kbd v-if="!inputFocused && !localQuery && !loading && !isSemantic" aria-hidden="true" class="search-key">/</kbd>
 
       <!-- CLIP Manager Trigger Button in Semantic Mode -->
       <button
@@ -386,9 +374,17 @@ function toggleMode() {
   border: 1px solid var(--om-line-rule);
   border-radius: var(--om-radius-sm);
   padding: 0 var(--om-space-4);
-  height: 30px;
+  height: 36px;
   width: 100%;
   transition: border-color var(--om-dur-micro) var(--om-ease-standard);
+}
+
+.search-key {
+  color: var(--om-text-secondary);
+  font: 12px/18px var(--om-font-mono);
+  padding-inline: 6px;
+  border: 1px solid var(--om-line-rule);
+  border-radius: var(--om-radius-sm);
 }
 
 .search-box:focus-within {

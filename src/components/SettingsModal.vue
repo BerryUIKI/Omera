@@ -96,6 +96,14 @@ const captureEnabled = ref(false);
 const capturePort = ref(8724);
 const settingsContent = ref<HTMLElement | null>(null);
 const searchQuery = ref("");
+const settingsSearchInput = ref<HTMLInputElement | null>(null);
+function focusSettingsSearch(event: KeyboardEvent) {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  settingsSearchInput.value?.focus();
+  settingsSearchInput.value?.select();
+}
 const focusedSetting = ref("");
 const searchResults = computed(() => searchSettings(settingsSearchIndex(t.value), searchQuery.value));
 function selectTab(tab: SettingsTab) {
@@ -787,7 +795,7 @@ async function retryCaptureStartup() {
 
 <template>
   <div v-if="show" class="modal-overlay" @click.self="emit('close')" v-dialog="closeSettings">
-    <div class="settings-dialog" role="dialog" aria-modal="true" :aria-label="t.settings.title">
+    <div class="settings-dialog" @keydown.f="focusSettingsSearch" role="dialog" aria-modal="true" :aria-label="t.settings.title">
       <!-- Header -->
       <div class="dialog-header">
         <div class="header-left">
@@ -801,7 +809,7 @@ async function retryCaptureStartup() {
       <div class="dialog-body">
         <aside class="settings-tabs">
           <div class="settings-search">
-            <input v-model="searchQuery" type="search" :aria-label="t.settingsSearch.label" :placeholder="t.settingsSearch.placeholder" />
+            <input ref="settingsSearchInput" v-model="searchQuery" aria-keyshortcuts="Control+f Meta+f" type="search" :aria-label="t.settingsSearch.label" :placeholder="t.settingsSearch.placeholder" />
             <button v-if="searchQuery" type="button" :aria-label="t.settingsSearch.clear" @click="searchQuery = ''"><AppIcon name="close" :size="12" /></button>
           </div>
           <div role="tablist" :aria-label="t.settings.title">
@@ -2035,8 +2043,8 @@ async function retryCaptureStartup() {
 }
 
 .settings-dialog {
-  width: min(840px, 92vw);
-  height: min(640px, 88vh);
+  width: min(960px, 92vw);
+  height: min(760px, 88vh);
   background: var(--om-bg-raised);
   border: 1px solid var(--om-line-rule);
   border-radius: var(--om-radius-lg);
@@ -2104,7 +2112,9 @@ async function retryCaptureStartup() {
 }
 
 .settings-tabs {
-  width: 205px;
+  width: 220px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
   background: var(--om-bg-panel);
   border-right: 1px solid var(--om-line-rule);
   padding: 16px 12px;
@@ -2843,7 +2853,7 @@ async function retryCaptureStartup() {
   }
 }
 .settings-tabs [role="tablist"] { display: flex; flex-direction: column; gap: 3px; }
-.settings-search { position: relative; margin-bottom: 12px; }
+.settings-search { position: sticky; top: 0; z-index: 1; background: var(--om-bg-panel); padding-bottom: 12px; }
 .settings-search input { width: 100%; box-sizing: border-box; padding: 9px 27px 9px 10px; border: 1px solid var(--border-color); border-radius: var(--om-radius-sm); background: var(--bg-input); color: var(--text-primary); font: inherit; font-size: .8rem; }
 .settings-search button { position: absolute; right: 4px; top: 4px; background: none; color: var(--text-primary); border: 0; cursor: pointer; font-size: 20px; }
 .settings-search-result { width: 100%; display: flex; flex-direction: column; gap: 6px; padding: 14px; margin: 0 0 10px; text-align: left; color: var(--text-primary); background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--om-radius-md); cursor: pointer; font: inherit; }
