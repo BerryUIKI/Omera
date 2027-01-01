@@ -389,7 +389,7 @@ export const fr: typeof en = {
     noSelection: "Aucune image sélectionnée",
     noSelectionSub: "Cliquez sur une image de la galerie pour inspecter les métadonnées AIGC et les paramètres.",
     preview: "Aperçu",
-    ratingShortcut: "Note (Touches 0–10)",
+    ratingShortcut: "Note (Touches 1–9 = ½–4½ ★, Shift+0 = 5 ★)",
     addFavorite: "Ajouter aux favoris (F)",
     removeFavorite: "Retirer des favoris (F)",
     markNsfw: "Marquer comme sensible",

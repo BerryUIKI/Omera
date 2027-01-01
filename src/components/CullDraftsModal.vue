@@ -58,7 +58,7 @@ watch(
             {{ t.stack.cullModalDesc.replace('{count}', String(drafts.length)) }}
           </p>
         </div>
-        <button type="button" class="close-btn" @click="emit('close')" aria-label="Close"><AppIcon name="close" :size="14" /></button>
+        <button type="button" class="close-btn" :aria-label="t.preview.close" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <div class="modal-body">
@@ -75,7 +75,7 @@ watch(
               :title="getFileName(file.path)"
             >
               <img :src="assetUrl(file.path)" :alt="getFileName(file.path)" loading="lazy" />
-              <span v-if="file.rating" class="item-rating"><AppIcon name="star" :size="10" /> {{ file.rating }}</span>
+              <span v-if="file.rating" class="item-rating"><AppIcon name="star" :size="10" /> {{ file.rating / 2 }}</span>
             </div>
             <div v-if="heroes.length > 8" class="more-item">
               +{{ heroes.length - 8 }}
@@ -96,7 +96,7 @@ watch(
               :title="getFileName(file.path)"
             >
               <img :src="assetUrl(file.path)" :alt="getFileName(file.path)" loading="lazy" />
-              <span v-if="file.rating" class="item-rating draft-rating"><AppIcon name="star" :size="10" /> {{ file.rating }}</span>
+              <span v-if="file.rating" class="item-rating draft-rating"><AppIcon name="star" :size="10" /> {{ file.rating / 2 }}</span>
             </div>
             <div v-if="drafts.length > 16" class="more-item">
               +{{ drafts.length - 16 }}

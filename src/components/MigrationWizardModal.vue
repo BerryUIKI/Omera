@@ -134,7 +134,7 @@ async function copyCliCommand() {
           <h3 class="modal-title"><AppIcon name="box" :size="16" /> {{ t.migrationWizard.title }}</h3>
           <p class="modal-subtitle">{{ t.migrationWizard.subtitle }}</p>
         </div>
-        <button type="button" class="close-btn" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
+        <button type="button" class="close-btn" :aria-label="t.preview.close" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <!-- Step Indicator Bar -->

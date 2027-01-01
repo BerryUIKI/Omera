@@ -243,11 +243,14 @@ body {
   background-color: var(--color-bg-app);
   color: var(--color-text-primary);
   font-family: var(--om-font-sans);
-  font-size: var(--om-fs-body-2);
   line-height: var(--om-lh-body-2);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+
+/* Keep rem units relative to the browser default, independent of UI body type. */
+html { font-size: 100%; }
+body { font-size: var(--om-fs-body-reading); }
 
 #app {
   width: 100vw;
@@ -330,18 +333,92 @@ body {
 :root[data-om-theme="light"] .welcome-wordmark {
   background-image: url("./assets/brand/omera-wordmark.svg");
 }
-:root body :is(.modal-dialog, .modal-container, .settings-dialog, .comfy-dialog) {
-  border-radius: 16px;
+/* Desktop dialogs share chrome while specialized canvases own their layouts. */
+:root body :is(.modal-backdrop, .modal-overlay, .stats-backdrop, .diag-overlay,
+  .comfy-overlay, .workflow-overlay, .comfy-input-overlay, .drawer-backdrop, .help-drawer-backdrop) {
+  background: var(--om-scrim);
+  backdrop-filter: blur(4px);
+}
+
+:root body :is(.modal-dialog, .modal-container, .settings-dialog, .comfy-dialog,
+  .comfy-input-dialog, .workflow-dialog, .warning-dialog, .update-dialog, .stats-dialog,
+  .diag-dialog, .cull-modal, .preview-dialog) {
+  border-radius: var(--om-radius-lg);
+  border: 1px solid var(--om-line-rule);
+  background: var(--om-bg-panel);
+  color: var(--om-text-primary);
+  box-shadow: 0 16px 48px color-mix(in srgb, var(--om-shadow) 65%, transparent);
+}
+
+:root body :is(.modal-header, .drawer-header, .popover-header, .dialog-header, .stats-header, .diag-header) {
+  background: var(--om-bg-panel);
+  border-color: var(--om-line-rule);
+}
+:root body :is(.modal-header, .drawer-header, .dialog-header, .stats-header, .diag-header) {
+  flex-shrink: 0;
+  gap: 12px;
+  padding: 16px 20px;
+}
+:root body :is(.modal-header, .drawer-header, .dialog-header, .stats-header, .diag-header) :is(h2, h3) {
+  margin: 0;
+  font: 600 16px/22px var(--om-font-sans);
+  color: var(--om-text-primary);
+  overflow-wrap: anywhere;
+}
+:root body :is(.modal-header, .drawer-header, .dialog-header, .stats-header, .diag-header) :is(.close-btn, .btn-close) {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--om-radius-sm);
+  color: var(--om-text-secondary);
+  background: transparent;
+}
+:root body :is(.modal-header, .drawer-header, .dialog-header, .stats-header, .diag-header) :is(.close-btn, .btn-close):enabled:hover {
+  background: var(--om-bg-hover);
+  color: var(--om-text-primary);
+}
+:root body :is(.modal-body, .diag-body, .stats-content, .drawer-body, .settings-content) {
+  min-height: 0;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+:root body :is(.modal-body, .diag-body, .drawer-body, .settings-content) :is(input[type="text"], input[type="search"], select, textarea) {
+  font-size: var(--om-fs-body-2);
+  border-radius: var(--om-radius-sm);
+}
+:root body :is(.modal-footer, .drawer-footer, .dialog-footer, .stats-footer, .diag-footer) {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 20px;
   border-color: var(--om-line-rule);
   background: var(--om-bg-panel);
 }
-:root body :is(.modal-header, .drawer-header, .popover-header, .dialog-header) {
-  background: var(--om-bg-panel);
-  border-color: var(--om-line-rule);
-}
-:root body :is(.modal-footer, .drawer-footer, .dialog-footer) button {
+:root body :is(.modal-footer, .drawer-footer, .dialog-footer, .stats-footer, .diag-footer) button {
   min-height: 34px;
-  border-radius: 7px;
+  border-radius: var(--om-radius-sm);
+  font-size: var(--om-fs-body-2);
+}
+:root body :is([role="dialog"], [role="alertdialog"]) :focus-visible {
+  outline: 2px solid var(--om-line-focus);
+  outline-offset: 2px;
+}
+@media (max-height: 720px) {
+  :root body :is(.modal-header, .drawer-header, .dialog-header, .stats-header, .diag-header,
+    .modal-footer, .drawer-footer, .dialog-footer, .stats-footer, .diag-footer) {
+    padding-block: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root body :is([role="dialog"], [role="alertdialog"]),
+  :root body :is([role="dialog"], [role="alertdialog"]) :is(button, input, select, textarea) {
+    animation: none;
+    transition: none;
+  }
 }
 :root[data-palette="jade"] body :is(.modal-footer, .dialog-footer) :is(.btn-submit, .btn-primary, .btn.primary):enabled {
   background: var(--om-text-primary);
@@ -351,3 +428,85 @@ body {
 :root[data-palette="jade"] body :is(.modal-footer, .dialog-footer) :is(.btn-submit, .btn-primary, .btn.primary):enabled:hover {
   background: color-mix(in srgb, var(--om-text-primary) 88%, var(--om-bg-panel));
 }
+
+@media (prefers-reduced-motion: reduce) {
+  :root body :is(.drawer-backdrop, .drawer-panel, .help-drawer-backdrop, .help-drawer) {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Folder and import forms render outside the settings shell. */
+.library-form {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+}
+.library-form .modal-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 48px);
+  overflow: hidden;
+}
+.library-form :is(.modal-header, .header-title-wrap, .modal-footer, .path-input-group, .form-row) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.library-form .modal-header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--om-line-rule);
+}
+.library-form .modal-footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--om-line-rule);
+}
+.library-form .modal-body {
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: 16px;
+  padding: 20px;
+  overflow: auto;
+}
+.library-form .form-group {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+}
+.library-form .form-input {
+  min-width: 0;
+  width: 100%;
+  height: 36px;
+  padding-inline: 10px;
+  background: var(--om-bg-inset);
+  border: 1px solid var(--om-line-strong);
+  color: var(--om-text-primary);
+  font: inherit;
+}
+.library-form :is(.form-hint, .modal-desc) {
+  margin: 0;
+  font-size: var(--om-fs-body-2);
+  color: var(--om-text-secondary);
+  overflow-wrap: anywhere;
+}
+.library-form :is(.btn-primary, .btn-secondary) {
+  flex: none;
+  padding: 7px 14px;
+  border-radius: var(--om-radius-sm);
+  border: 1px solid var(--om-line-strong);
+  background: var(--om-bg-raised);
+  color: var(--om-text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.library-form .btn-primary {
+  background: var(--om-signal-action);
+  color: var(--om-signal-on-action);
+  border-color: transparent;
+}
+.library-form .btn-secondary:enabled:hover { background: var(--om-bg-hover); }
+.library-form button:disabled { opacity: .55; cursor: default; }
+.library-form .modal-error { padding: 10px 20px; color: var(--om-status-danger); }

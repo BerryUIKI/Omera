@@ -181,7 +181,7 @@ async function handleStartImport() {
             {{ t.importModal.itemsCount.replace('{count}', String(filePaths.length)) }}
           </p>
         </div>
-        <button type="button" class="close-btn" :disabled="importing" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
+        <button type="button" class="close-btn" :aria-label="t.preview.close" :disabled="importing" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <!-- Error Alert -->

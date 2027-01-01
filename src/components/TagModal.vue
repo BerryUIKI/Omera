@@ -121,8 +121,7 @@ async function onApplyTag(tag: Tag) {
         </h2>
         <button
           type="button"
-          class="btn-close"
-          aria-label="Close"
+          class="btn-close" :aria-label="t.preview.close"
           @click="emit('update:open', false)"
         >
           <AppIcon name="close" :size="14" />
@@ -181,7 +180,7 @@ async function onApplyTag(tag: Tag) {
 
         <div v-else class="header-action">
           <button type="button" class="btn-create" @click="isCreating = true">
-            + {{ t.nav.newTag }}
+            {{ t.nav.newTag }}
           </button>
         </div>
 

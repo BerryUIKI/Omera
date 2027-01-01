@@ -360,7 +360,7 @@ function injectPrompt(lora: LoraModel) {
             {{ totalTriggersCount }} {{ t.loraModal.triggersCount }}
           </span>
         </div>
-        <button class="close-btn" @click="emit('close')">&times;</button>
+        <button class="close-btn" :aria-label="t.preview.close" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <!-- Body -->

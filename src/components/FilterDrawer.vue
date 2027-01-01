@@ -206,7 +206,7 @@ function reset() {
           <span class="header-icon"><AppIcon name="filter" :size="16" /></span>
           <h3>{{ t.filterDrawer.title }}</h3>
         </div>
-        <button type="button" class="close-btn" title="Close (Esc)" @click="close">
+        <button type="button" class="close-btn" :aria-label="t.preview.close" @click="close">
           <AppIcon name="close" :size="14" />
         </button>
       </header>
@@ -242,7 +242,7 @@ function reset() {
               <span class="sub-label">Min</span>
               <select v-model="minRating" class="form-select small-select">
                 <option value="">Any</option>
-                <option v-for="r in 10" :key="r" :value="r">{{ r }}+</option>
+                <option v-for="r in 10" :key="r" :value="r">{{ r / 2 }}+</option>
               </select>
             </div>
             <span class="range-sep">to</span>
@@ -250,7 +250,7 @@ function reset() {
               <span class="sub-label">Max</span>
               <select v-model="maxRating" class="form-select small-select">
                 <option value="">Any</option>
-                <option v-for="r in 10" :key="r" :value="r">{{ r }}</option>
+                <option v-for="r in 10" :key="r" :value="r">{{ r / 2 }}</option>
               </select>
             </div>
           </div>
@@ -632,7 +632,7 @@ function reset() {
 <style scoped>
 .drawer-backdrop {
   position: fixed;
-  top: 38px;
+  top: var(--om-titlebar);
   left: 0;
   right: 0;
   bottom: 0;

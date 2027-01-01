@@ -378,7 +378,7 @@ function onWorkflowDragStart(e: DragEvent) {
 
       <!-- Quick Actions (Rating, Fav, NSFW, Album, Tag) -->
       <div class="quick-actions-bar">
-        <!-- Ten-point rating control -->
+        <!-- Five stars with half-star precision -->
         <div class="rating-control">
           <div class="rating-stars" :title="t.preview.ratingShortcut">
             <button
@@ -387,12 +387,13 @@ function onWorkflowDragStart(e: DragEvent) {
               type="button"
               class="star-btn"
               :class="{ active: (file.rating ?? 0) >= star }"
-              :aria-label="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star))"
-              :title="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star))"
-              :aria-pressed="file.rating != null && file.rating >= star"
+              :aria-label="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star / 2))"
+              :title="file.rating === star ? t.workbench.clearRating : t.workbench.rate.replace('{rating}', String(star / 2))"
+              :aria-pressed="file.rating === star - 1 ? 'mixed' : (file.rating ?? 0) >= star"
               :disabled="curationBusy || file.id == null" @click="setRating(star)"
             >
-              <AppIcon name="star" />
+              <AppIcon name="star" :size="18" :filled="(file.rating ?? 0) >= star" />
+              <AppIcon v-if="file.rating === star - 1" class="star-half" name="star" :size="18" filled />
             </button>
           </div>
           <span class="rating-score" :class="{ unrated: file.rating == null }">{{ ratingLabel(file, t.preview.unrated) }}</span>
@@ -846,7 +847,7 @@ function onWorkflowDragStart(e: DragEvent) {
 
 .multi-badge {
   font-family: var(--om-font-mono);
-  font-size: 10px;
+  font-size: var(--om-fs-label);
   line-height: 14px;
   padding: 0 var(--om-space-1);
   border-radius: var(--om-radius-xs);
@@ -1069,7 +1070,7 @@ function onWorkflowDragStart(e: DragEvent) {
 
 .meta-tag {
   font-family: var(--om-font-mono);
-  font-size: 10px;
+  font-size: var(--om-fs-label);
   line-height: 14px;
   padding: 0;
   border-radius: 0;
@@ -1130,11 +1131,19 @@ function onWorkflowDragStart(e: DragEvent) {
   color: var(--om-text-muted);
 }
 
+.star-half {
+  position: absolute;
+  clip-path: inset(0 50% 0 0);
+  color: var(--om-signal-value);
+}
+
 .star-btn {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 22px;
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 24px;
+  height: 26px;
   background: transparent;
   border: none;
   color: var(--om-text-muted);

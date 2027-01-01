@@ -455,7 +455,7 @@ function toggleMode() {
   background: transparent;
   outline: none;
   font: inherit;
-  font-size: 0.78rem;
+  font-size: var(--om-fs-body-reading);
   color: var(--color-text-primary);
 }
 
@@ -549,7 +549,7 @@ function toggleMode() {
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  font-size: 0.78rem;
+  font-size: var(--om-fs-body-reading);
   cursor: pointer;
   color: var(--color-text-primary);
   transition: background 0.12s ease;

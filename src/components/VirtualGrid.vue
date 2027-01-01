@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import type { ImageFile } from "../types";
 import { fileSelectionLabel } from "../utils/selection";
 import {
@@ -30,7 +30,7 @@ import { resolveStackHeroPaths } from "../utils/stack";
 import { calculateGalleryColumns, calculateGalleryTrackOffset } from "../utils/gallery-layout";
 import { hasActiveDialog, isEditableTarget } from "../utils/dialog";
 import { useGalleryNavigation } from "../utils/gallery-navigation";
-import { WaterfallGeometry, visibleWaterfallItems } from "../utils/gallery-state";
+import { CARD_INFO_HEIGHT, WaterfallGeometry, visibleWaterfallItems } from "../utils/gallery-state";
 import {
   isSensitiveMasked,
   isSensitiveRevealed,
@@ -252,12 +252,32 @@ const itemWidth = computed(() => {
   return Math.max(1, Math.min(props.itemMinWidth, containerWidth.value));
 });
 
-// Card height = 1:1 square image + 56px info footer
-const CARD_INFO_HEIGHT = 56;
 const cardHeight = computed(() => itemWidth.value + CARD_INFO_HEIGHT);
 const rowHeight = computed(() => cardHeight.value + props.gap);
 
 const geometry = new WaterfallGeometry();
+const measurementRevision = ref(0);
+
+function measurePreview(event: Event, file: ImageFile, index: number) {
+  const image = event.currentTarget as HTMLImageElement;
+  const previousHeight = geometry.height;
+  if (!geometry.measure(file, index, image.naturalWidth, image.naturalHeight)) return;
+  measurementRevision.value++;
+
+  // A late portrait can extend the final column after the user dragged to the end.
+  // Never follow a page append or pull a reader back after they scroll away.
+  const viewport = containerRef.value;
+  if (!viewport || props.layout !== "masonry" || props.hasMore || props.loadingMore) return;
+  const top = viewport.scrollTop;
+  const height = viewport.clientHeight;
+  if (top <= 0 || Math.abs(previousHeight - height - top) > 1) return;
+  const source = props.files;
+  void nextTick(() => {
+    if (containerRef.value !== viewport || props.layout !== "masonry" || props.files !== source) return;
+    if (viewport.scrollTop !== top || viewport.clientHeight !== height) return;
+    viewport.scrollTop = Math.max(0, geometry.height - height);
+  });
+}
 
 const masonryItems = computed(() => {
   void props.fileRevision;
@@ -278,6 +298,7 @@ const masonryColumns = computed(() => {
 });
 
 const masonryHeight = computed(() => {
+  void measurementRevision.value;
   void props.fileRevision;
   void masonryItems.value;
   return geometry.height;
@@ -333,6 +354,7 @@ const visibleFiles = computed(() => {
 });
 
 const visibleMasonryItems = computed(() => {
+  void measurementRevision.value;
   void props.fileRevision;
   if (props.layout !== "masonry") return [];
   const buffer = Math.max(itemWidth.value, props.overscan * 100);
@@ -753,13 +775,14 @@ function onDragStart(e: DragEvent, file: ImageFile) {
           :class="{ 'masonry-content': layout === 'masonry' }"
           :style="{
             transform: layout === 'grid' ? `translateY(${translateY}px)` : undefined,
+            gridAutoRows: layout === 'grid' ? `${cardHeight}px` : undefined,
             gridTemplateColumns: layout === 'grid' ? `repeat(${cols}, ${itemWidth}px)` : undefined,
             gap: layout === 'grid' ? `${gap}px` : undefined,
             justifyContent: layout === 'grid' ? 'safe center' : undefined,
           }"
         >
           <div
-            v-for="{ file, top, left, width, height, imageHeight } in visibleItems"
+            v-for="{ file, index, top, left, width, height, imageHeight } in visibleItems"
             :key="file.id ?? file.path"
             class="grid-card"
             :style="layout === 'masonry' ? {
@@ -772,6 +795,7 @@ function onDragStart(e: DragEvent, file: ImageFile) {
             role="gridcell"
             :aria-selected="selectedFile?.path === file.path"
             :class="{
+              'compact-card': itemWidth < 156,
               active: selectedFile?.path === file.path,
               'multi-selected': selectedFilePaths?.has(file.path),
               'is-stacked': isStacked(file),
@@ -839,6 +863,7 @@ function onDragStart(e: DragEvent, file: ImageFile) {
                 :class="{ 'nsfw-blurred': isMasked(file) }"
                 loading="lazy"
                 decoding="async"
+                @load="measurePreview($event, file, index)"
                 @error="onImageError(file.path)"
               />
 
@@ -995,9 +1020,9 @@ function onDragStart(e: DragEvent, file: ImageFile) {
                 <span
                   v-if="file.rating"
                   class="card-badge badge-rating"
-                  :title="`Rating: ${file.rating}/10`"
+                  :title="`${t.sort.rating}: ${file.rating / 2}/5`"
                 >
-                  <AppIcon name="star" /> {{ file.rating }}
+                  <AppIcon name="star" /> {{ file.rating / 2 }}
                 </span>
 
                 <!-- Similarity score badge -->
@@ -1008,45 +1033,45 @@ function onDragStart(e: DragEvent, file: ImageFile) {
                 >
                   {{ Math.round(file.similarity_score * 100) }}%
                 </span>
-
-                <!-- Stacking badge -->
-                <button
-                  v-if="isStackCover(file)"
-                  type="button"
-                  class="card-badge badge-stack"
-                  :class="{ expanded: expandedStacks?.has(file.stack_id) }"
-                  :title="t.stack.toggleExpand || 'Toggle Stack Expansion'"
-                  :aria-label="`${stackMap?.[file.stack_id]?.count} ${t.stack.stackCount}`"
-                  :aria-expanded="expandedStacks?.has(file.stack_id)"
-                  @click.stop="emit('toggleStackExpand', file.stack_id)"
-                  @dblclick.stop
-                >
-                  <span class="stack-badge-icon" aria-hidden="true"></span>
-                  <span>{{ stackMap?.[file.stack_id]?.count }}</span>
-                </button>
-
-                <!-- Stack compare trigger button -->
-                <button
-                  v-if="isStackCover(file)"
-                  type="button"
-                  class="card-stack-compare-btn"
-                  :title="t.compare.title || 'Compare Stack'"
-                  @click.stop="emit('compareStack', file.stack_id)"
-                >
-                  <AppIcon name="chart" />
-                </button>
-
-                <!-- Stack cull drafts trigger button -->
-                <button
-                  v-if="isStackCover(file)"
-                  type="button"
-                  class="card-stack-cull-btn"
-                  :title="t.stack.cullDrafts || 'Cull Lower-Rated Drafts'"
-                  @click.stop="emit('cullStack', file.stack_id)"
-                >
-                  <AppIcon name="filter" />
-                </button>
               </template>
+
+              <!-- Stacking badge -->
+              <button
+                v-if="isStackCover(file)"
+                type="button"
+                class="card-badge badge-stack"
+                :class="{ expanded: expandedStacks?.has(file.stack_id) }"
+                :title="t.stack.toggleExpand || 'Toggle Stack Expansion'"
+                :aria-label="`${stackMap?.[file.stack_id]?.count} ${t.stack.stackCount}`"
+                :aria-expanded="expandedStacks?.has(file.stack_id)"
+                @click.stop="emit('toggleStackExpand', file.stack_id)"
+                @dblclick.stop
+              >
+                <span class="stack-badge-icon" aria-hidden="true"></span>
+                <span>{{ stackMap?.[file.stack_id]?.count }}</span>
+              </button>
+
+              <!-- Stack compare trigger button -->
+              <button
+                v-if="isStackCover(file)"
+                type="button"
+                class="card-stack-compare-btn"
+                :title="t.compare.title || 'Compare Stack'"
+                @click.stop="emit('compareStack', file.stack_id)"
+              >
+                <AppIcon name="chart" />
+              </button>
+
+              <!-- Stack cull drafts trigger button -->
+              <button
+                v-if="isStackCover(file)"
+                type="button"
+                class="card-stack-cull-btn"
+                :title="t.stack.cullDrafts || 'Cull Lower-Rated Drafts'"
+                @click.stop="emit('cullStack', file.stack_id)"
+              >
+                <AppIcon name="filter" />
+              </button>
             </div>
 
             <div class="card-info">
@@ -1187,6 +1212,7 @@ function onDragStart(e: DragEvent, file: ImageFile) {
   background: var(--om-bg-canvas);
   border: 1px solid transparent;
   border-radius: 7px;
+  box-sizing: border-box;
   overflow: hidden;
   cursor: pointer;
   transition: border-color var(--om-dur-micro) var(--om-ease-standard);
@@ -1219,13 +1245,13 @@ function onDragStart(e: DragEvent, file: ImageFile) {
 
 .grid-card.is-collapsed-stack::before {
   z-index: -2;
-  transform: translate(7px, 5px) rotate(1.8deg);
+  transform: translateY(6px) scaleX(0.89);
   opacity: 0.72;
 }
 
 .grid-card.is-collapsed-stack::after {
   z-index: -1;
-  transform: translate(4px, 3px) rotate(0.8deg);
+  transform: translateY(3px) scaleX(0.95);
   opacity: 0.9;
 }
 
@@ -1617,6 +1643,21 @@ function onDragStart(e: DragEvent, file: ImageFile) {
   border-color: var(--om-signal-action);
 }
 
+/* Controls take priority over optional metadata in the same corners. */
+.thumbnail-wrapper:has(.badge-stack) :is(.badge-rating, .badge-similarity),
+.thumbnail-wrapper:has(.badge-similarity) .badge-rating,
+.thumbnail-wrapper:has(.badge-video) .badge-format,
+.grid-card:is(:hover, :focus-within) :is(.badge-format, .badge-video),
+.grid-card:has(.card-select-btn.checked) :is(.badge-format, .badge-video) {
+  display: none;
+}
+
+.grid-card:not(:hover):not(:focus-within) :is(.card-stack-compare-btn, .card-stack-cull-btn) {
+  pointer-events: none;
+}
+.compact-card .card-stack-compare-btn { top: 36px; right: 6px; }
+.compact-card .card-stack-cull-btn { top: 36px; right: 34px; }
+
 .card-stack-compare-btn {
   position: absolute;
   top: 6px;
@@ -1832,7 +1873,7 @@ function onDragStart(e: DragEvent, file: ImageFile) {
 /* The caption states facts: filename, dimensions, format. Mono, tabular,
  * muted, no emphasis inside it (UI-7, UI-11). */
 .card-info {
-  padding: var(--om-space-3) var(--om-space-4);
+  padding: 4px var(--om-space-4);
   display: flex;
   flex-direction: column;
   gap: var(--om-space-1);
@@ -1842,8 +1883,8 @@ function onDragStart(e: DragEvent, file: ImageFile) {
 
 .card-title {
   font-family: var(--om-font-sans);
-  font-size: 13px;
-  line-height: 14px;
+  font-size: var(--om-fs-body-reading);
+  line-height: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1867,8 +1908,8 @@ function onDragStart(e: DragEvent, file: ImageFile) {
   align-items: center;
   gap: var(--om-space-3);
   font-family: var(--om-font-mono);
-  font-size: 10px;
-  line-height: 14px;
+  font-size: var(--om-fs-label);
+  line-height: 16px;
   color: var(--om-text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

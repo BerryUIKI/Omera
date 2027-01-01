@@ -246,7 +246,7 @@ function onTrash() {
               class="rating-opt"
               @click="onSetRating(r)"
             >
-              <AppIcon name="star" /> {{ r }}
+              {{ r / 2 }}
             </button>
             <div class="menu-divider" />
             <button
@@ -477,7 +477,7 @@ function onTrash() {
   flex-wrap: wrap;
   justify-content: center;
   box-sizing: border-box;
-  gap: 6px 14px;
+  gap: 4px 8px;
   padding: 6px 10px;
   background: var(--color-bg-secondary, var(--om-bg-raised));
   color: var(--om-text-primary);
@@ -545,6 +545,8 @@ function onTrash() {
   display: flex;
   flex-direction: column;
   min-width: 170px;
+  max-height: 50vh;
+  overflow-y: auto;
   z-index: 110;
 }
 
@@ -577,7 +579,7 @@ function onTrash() {
 .batch-info {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 4px;
 }
 
 .batch-badge {
@@ -598,7 +600,7 @@ function onTrash() {
 }
 
 .loaded-count {
-  font-size: 0.72em;
+  font-size: var(--om-fs-label);
   color: var(--color-text-secondary);
   white-space: nowrap;
 }
@@ -608,9 +610,9 @@ function onTrash() {
   border: none;
   color: var(--om-text-secondary);
   font: inherit;
-  font-size: 0.82em;
+  font-size: var(--om-fs-label);
   cursor: pointer;
-  padding: 0.2rem 0.4rem;
+  padding: 3px 4px;
   border-radius: var(--om-radius-sm);
   transition: background-color var(--om-dur-micro) var(--om-ease-standard), color var(--om-dur-micro) var(--om-ease-standard);
   white-space: nowrap;
@@ -636,7 +638,7 @@ function onTrash() {
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 0.5rem;
+  gap: 4px;
 }
 
 .action-btn {
@@ -644,9 +646,9 @@ function onTrash() {
   border: 1px solid transparent;
   color: inherit;
   font: inherit;
-  font-size: 0.84em;
+  font-size: var(--om-fs-label);
   font-weight: 500;
-  padding: 7px 8px;
+  padding: 7px 5px;
   border-radius: var(--om-radius-sm);
   cursor: pointer;
   transition: background-color var(--om-dur-micro) var(--om-ease-standard), color var(--om-dur-micro) var(--om-ease-standard);
@@ -710,7 +712,7 @@ function onTrash() {
   color: inherit;
   padding: 0.3rem 0.2rem;
   border-radius: var(--om-radius-sm);
-  font-size: 0.82em;
+  font-size: var(--om-fs-label);
   cursor: pointer;
   text-align: center;
   transition: background 0.1s ease;

@@ -124,14 +124,14 @@ async function toggleInheritance() {
 </script>
 
 <template>
-  <div class="modal-backdrop" @click.self="!saving && emit('close')" v-dialog="() => !saving && emit('close')">
+  <div class="modal-backdrop library-form" @click.self="!saving && emit('close')" v-dialog="() => !saving && emit('close')">
     <div class="modal-dialog folder-tags-modal" role="dialog" aria-modal="true" :aria-label="t.folderTags.title">
       <div class="modal-header">
         <div class="header-title-wrap">
           <span class="header-icon"><AppIcon name="tag" :size="16" /></span>
           <h2>{{ t.folderTags.title }}</h2>
         </div>
-        <button type="button" class="btn-close" :disabled="saving" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
+        <button type="button" class="btn-close" :aria-label="t.preview.close" :disabled="saving" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <div v-if="error" class="modal-error" role="alert"><AppIcon name="alert" :size="14" /> {{ error }}</div>

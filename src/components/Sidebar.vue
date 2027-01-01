@@ -1231,7 +1231,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
 }
 
 .nav-group:first-child .group-title {
-  font-size: 11px;
+  font-size: var(--om-fs-label);
   color: var(--om-text-muted);
   letter-spacing: .06em;
 }
@@ -1265,7 +1265,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
 .disclosure { margin-left: auto; color: var(--om-text-muted); }
 .group-title {
   text-align: left;
-  font: 500 13px/18px var(--om-font-sans);
+  font: 500 14px/20px var(--om-font-sans);
   overflow-wrap: anywhere;
 }
 .group-body { padding: 0 0 10px 6px; }
@@ -1447,7 +1447,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
 /* Counts are mono facts, muted, tabular (UI-10, UI-11). */
 .item-badge {
   font-family: var(--om-font-mono);
-  font-size: 10px;
+  font-size: var(--om-fs-label);
   line-height: 14px;
   padding: 0 var(--om-space-1);
   border-radius: var(--om-radius-xs);
@@ -1770,7 +1770,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
   gap: 10px;
   padding: 6px 10px;
   text-align: left;
-  font: 500 13px/18px var(--om-font-sans);
+  font: 500 14px/20px var(--om-font-sans);
 }
 .preferences :deep(svg) { flex: none; }
 @media (max-height: 660px) {

@@ -67,6 +67,7 @@ const showLegacyMigrationModal = ref(false);
 const props = defineProps<{
   show: boolean;
   info: AppInfo | null;
+  initialTab?: SettingsTab;
 }>();
 
 const emit = defineEmits<{
@@ -88,7 +89,7 @@ const emit = defineEmits<{
   }): void;
 }>();
 
-const activeTab = ref<SettingsTab>("general");
+const activeTab = ref<SettingsTab>(props.initialTab ?? "general");
 const allowOverrideExistingPrompt = ref(false);
 // Capture endpoint settings. The listener itself is started or stopped by the
 // backend after these values are saved.
@@ -408,6 +409,7 @@ let unlistenSyncProgress: UnlistenFn | null = null;
 
 async function handleStartCloudSync() {
   syncStarting.value = true;
+  cloudActionError.value = "";
   syncSummary.value = null;
   try {
     const started = await startCloudSyncWithConfirmation(
@@ -434,7 +436,7 @@ async function handleStartCloudSync() {
     if (!started) return;
     await fetchSyncProgress();
   } catch (err: any) {
-    window.alert(String(err));
+    cloudActionError.value = String(err);
   } finally {
     syncStarting.value = false;
   }

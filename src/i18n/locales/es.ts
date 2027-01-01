@@ -389,7 +389,7 @@ export const es: typeof en = {
     noSelection: "Ninguna imagen seleccionada",
     noSelectionSub: "Haga clic en una imagen de la galería para inspeccionar los metadatos AIGC y parámetros.",
     preview: "Vista previa",
-    ratingShortcut: "Puntuación (Teclas 0–10)",
+    ratingShortcut: "Puntuación (Teclas 1–9 = ½–4½ ★, Shift+0 = 5 ★)",
     addFavorite: "Añadir a favoritos (F)",
     removeFavorite: "Quitar de favoritos (F)",
     markNsfw: "Marcar como sensible",

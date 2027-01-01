@@ -26,7 +26,7 @@ onMounted(async () => {
   try { folders.value = (await invoke<Folder[]>("list_folders")).filter(folder => (folder.folder_type ?? "link") === "link" || (folder.folder_type === "pipeline" && folder.auto_harvest && folder.ingest_action === "copy")); }
   catch (error) { configError.value = String(error); }
   if (endpoint.value) return;
-  try { endpoint.value = (await loadAppConfig()).comfyui_url; }
+  try { endpoint.value = (await loadAppConfig()).comfyui_url ?? ""; }
   catch (error) { configError.value = String(error); }
 });
 function connect() { configError.value = ""; void comfyMonitor.connect(endpoint.value.trim(), outputFolderId.value); }

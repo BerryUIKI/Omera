@@ -17,8 +17,8 @@ const shortcuts = computed(() => [
   { key: "← / → / ↑ / ↓", desc: "Navigate between images in grid or list" },
   { key: "Cmd/Ctrl + A", desc: t.value.view.selectAll },
   { key: "/ or Cmd/Ctrl + F", desc: "Focus search bar" },
-  { key: "1 - 9, Shift+0", desc: "Quickly rate selected image(s) 1 to 10 stars" },
-  { key: "0", desc: "Clear rating on selected image(s)" },
+  { key: "1 - 9, Shift+0", desc: t.value.preview.ratingShortcut },
+  { key: "0", desc: t.value.workbench.clearRating },
   { key: "F", desc: "Toggle favorite on selected image(s)" },
   { key: "Shift + M", desc: t.value.view.sessionMaskHint },
   { key: "R", desc: "Reveal or conceal sensitive image" },
@@ -33,7 +33,7 @@ const shortcuts = computed(() => [
     <div class="modal-container">
       <div class="modal-header">
         <div class="header-left">
-          <span class="header-icon">⌨️</span>
+          <span class="header-icon"><AppIcon name="keyboard" :size="16" /></span>
           <h2>{{ t.shortcutsModal.title }}</h2>
         </div>
         <button class="close-btn" @click="emit('close')" :title="t.shortcutsModal.close"><AppIcon name="close" :size="14" /></button>

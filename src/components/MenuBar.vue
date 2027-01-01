@@ -6,6 +6,7 @@ import BrandMark from "./BrandMark.vue";
 import AppIcon from "./AppIcon.vue";
 
 withDefaults(defineProps<{
+  canEditSelection?: boolean;
   canOrganizeCurrent?: boolean;
   canOrganizeAll?: boolean;
   organizing?: boolean;
@@ -33,8 +34,7 @@ const emit = defineEmits<{
   batchMove: [];
   batchCopy: [];
   batchExport: [];
-  batchRate: [rating: number | null];
-  setViewMode: [mode: "grid" | "table"];
+  setViewMode: [mode: "grid" | "masonry" | "table"];
   toggleSidebar: [];
   toggleInspector: [];
   openLightbox: [];
@@ -633,6 +633,7 @@ onUnmounted(() => {
           class="dropdown-item"
           role="menuitem"
           tabindex="-1"
+          :disabled="!canEditSelection"
           @click="handleAction(() => emit('batchTag'))"
         >
           <span class="item-icon" aria-hidden="true"><AppIcon name="tag" /></span>
@@ -653,6 +654,7 @@ onUnmounted(() => {
           class="dropdown-item"
           role="menuitem"
           tabindex="-1"
+          :disabled="!canEditSelection"
           @click="handleAction(() => emit('batchAlbum'))"
         >
           <span class="item-icon" aria-hidden="true"><AppIcon name="album" /></span>
@@ -663,6 +665,7 @@ onUnmounted(() => {
           class="dropdown-item"
           role="menuitem"
           tabindex="-1"
+          :disabled="!canEditSelection"
           @click="handleAction(() => emit('batchMove'))"
         >
           <span class="item-icon" aria-hidden="true"><AppIcon name="external" /></span>
@@ -673,6 +676,7 @@ onUnmounted(() => {
           class="dropdown-item"
           role="menuitem"
           tabindex="-1"
+          :disabled="!canEditSelection"
           @click="handleAction(() => emit('batchCopy'))"
         >
           <span class="item-icon" aria-hidden="true"><AppIcon name="copy" /></span>
@@ -697,6 +701,7 @@ onUnmounted(() => {
           role="menuitem"
           tabindex="-1"
           aria-keyshortcuts="Delete"
+          :disabled="!canEditSelection"
           @click="handleAction(() => emit('batchTrash'))"
         >
           <span class="item-icon" aria-hidden="true"><AppIcon name="trash" /></span>
@@ -744,6 +749,16 @@ onUnmounted(() => {
         >
           <span class="item-icon" aria-hidden="true"><AppIcon name="grid" /></span>
           <span class="item-title">{{ t.menu.grid }}</span>
+        </button>
+        <button
+          type="button"
+          class="dropdown-item"
+          role="menuitem"
+          tabindex="-1"
+          @click="handleAction(() => emit('setViewMode', 'masonry'))"
+        >
+          <span class="item-icon" aria-hidden="true"><AppIcon name="waterfall" /></span>
+          <span class="item-title">{{ t.view.masonry }}</span>
         </button>
         <button
           type="button"
@@ -1122,7 +1137,7 @@ onUnmounted(() => {
   padding: 3px 8px;
   border-radius: var(--om-radius-sm);
   cursor: pointer;
-  font-size: 0.74rem;
+  font-size: var(--om-fs-body-2);
   font-family: inherit;
   transition: background-color var(--om-dur-micro) var(--om-ease-standard), color var(--om-dur-micro) var(--om-ease-standard);
   white-space: nowrap;
@@ -1168,7 +1183,7 @@ onUnmounted(() => {
   background: transparent;
   border: none;
   color: var(--om-text-secondary);
-  font-size: var(--om-fs-label);
+  font-size: var(--om-fs-body-2);
   font-family: var(--om-font-sans);
   cursor: pointer;
   text-align: left;

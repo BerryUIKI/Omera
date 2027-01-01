@@ -99,7 +99,7 @@ test("production history handlers translate actions and current-locale success/f
     await context.onBatchToggleFavorite(false);
     await context.onBatchToggleNsfw(true);
     await context.onBatchToggleNsfw(false);
-    assert.deepEqual(actions.map(a=>a.name), ['rating','favorite','unfavorite','sensitive','safe'].map(key=>locale.history[key].replace('{rating}','3').replace('{count}','1')));
+    assert.deepEqual(actions.map(a=>a.name), ['rating','favorite','unfavorite','sensitive','safe'].map(key=>locale.history[key].replace('{rating}','1.5').replace('{count}','1')));
     await context.onUndo(); await context.onRedo();
     assert.deepEqual(messages, ['undid','redid'].map(key=>locale.history[key].replace('{action}',actions[0].name)));
     context.actionHistory.undo = context.actionHistory.redo = async()=>{throw 'fixture error';};

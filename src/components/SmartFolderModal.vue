@@ -73,14 +73,14 @@ async function save() {
 </script>
 
 <template>
-  <div class="modal-backdrop" @click.self="!submitting && emit('close')" v-dialog="() => !submitting && emit('close')">
+  <div class="modal-backdrop library-form" @click.self="!submitting && emit('close')" v-dialog="() => !submitting && emit('close')">
     <div class="modal-dialog smart-folder-modal" role="dialog" aria-modal="true" :aria-label="isEditing ? t.nav.editSmartFolder : t.nav.newSmartFolder">
       <div class="modal-header">
         <div class="header-title-wrap">
-          <span class="header-icon">⌕</span>
+          <span class="header-icon"><AppIcon name="filter" :size="16" /></span>
           <h2>{{ isEditing ? t.nav.editSmartFolder : t.nav.newSmartFolder }}</h2>
         </div>
-        <button type="button" class="btn-close" :disabled="submitting" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
+        <button type="button" class="btn-close" :aria-label="t.preview.close" :disabled="submitting" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <div v-if="error" class="modal-error" role="alert"><AppIcon name="alert" :size="14" /> {{ error }}</div>

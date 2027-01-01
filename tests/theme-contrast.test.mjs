@@ -66,7 +66,7 @@ test("SortBar.vue uses theme variables instead of hardcoded dark colors", () => 
 
 test("TitleBar.vue draws the brand mark, not a bitmap logo", () => {
   const vue = read("src", "components", "TitleBar.vue");
-  assert.match(vue, /width: 68px;/);
+  assert.match(vue, /\.brand-title\s*\{[^}]*width: 52px;[^}]*height: 14px;/);
   assert.match(vue, /omera-wordmark-on-dark\.svg/);
   assert.doesNotMatch(vue, /<BrandMark/);
   assert.doesNotMatch(vue, /assets\/logo\.png/);
