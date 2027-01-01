@@ -249,6 +249,13 @@ test("Sidebar renders accessible focusable button controls with WAI-ARIA states"
     assert.ok(html.includes('aria-label="Favorites (10)"'), "Favorites has accessible count in aria-label");
     assert.ok(html.includes('aria-label="Sensitive (18+) (3)"'), "Sensitive has accessible count in aria-label");
 
+    // Populated groups start open. Empty groups keep their creation controls available.
+    for (const name of ["folders", "smart-folders", "albums", "tags"]) {
+      const expanded = name !== "smart-folders";
+      assert.ok(html.includes(`aria-expanded="${expanded}" aria-controls="sidebar-list-${name}"`));
+      assert.ok(html.includes(`id="sidebar-list-${name}"`));
+    }
+
     // Folders section
     assert.ok(html.includes('id="sidebar-heading-folders"'), "Folders heading exposes id");
     assert.ok(html.includes('aria-labelledby="sidebar-heading-folders"'), "Folders section links to heading");

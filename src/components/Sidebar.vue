@@ -8,6 +8,9 @@ import type { Album, Folder, LibraryCounts, NavTarget, ScanProgress, ScanStats, 
 import FolderTreeNode from "./FolderTreeNode.vue";
 import { useNotification } from "../utils/notification";
 
+// Follow loaded content until the user explicitly opens or closes a group.
+const expandedGroups = ref<Partial<Record<"folders" | "smartFolders" | "albums" | "tags", boolean>>>({});
+
 const props = defineProps<{
   folders: Folder[];
   counts?: LibraryCounts | null;
@@ -329,6 +332,7 @@ function getNavigableElements(): HTMLElement[] {
     ".nav-item:not(.tree-arrow-btn):not(.icon-btn)",
     ".subfolder-header",
     ".tag-chip-eagle",
+    ".group-toggle",
     ".tool-btn",
   ].join(", ");
   const elements = Array.from(sidebarRef.value.querySelectorAll<HTMLElement>(selector));
@@ -443,13 +447,13 @@ function onSidebarKeydown(e: KeyboardEvent) {
     focusNextNavItem(target, -1);
   } else if (
     e.key === "Home" &&
-    target.matches(".nav-item, .subfolder-header, .tag-chip-eagle, .tool-btn")
+    target.matches(".nav-item, .subfolder-header, .tag-chip-eagle, .group-toggle, .tool-btn")
   ) {
     e.preventDefault();
     focusFirstNavItem();
   } else if (
     e.key === "End" &&
-    target.matches(".nav-item, .subfolder-header, .tag-chip-eagle, .tool-btn")
+    target.matches(".nav-item, .subfolder-header, .tag-chip-eagle, .group-toggle, .tool-btn")
   ) {
     e.preventDefault();
     focusLastNavItem();
@@ -690,29 +694,6 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
           <li role="none">
             <button
               type="button"
-              class="nav-item"
-              :class="{ active: isTargetActive({ type: 'nsfw' }) }"
-              :aria-current="isTargetActive({ type: 'nsfw' }) ? 'page' : undefined"
-              :aria-label="t.nav.sensitive + (counts?.nsfw !== undefined ? ` (${counts.nsfw})` : '')"
-              @click="emit('selectNav', { type: 'nsfw' })"
-            >
-              <span class="item-icon nsfw-icon" aria-hidden="true"><AppIcon name="shield" /></span>
-              <span class="item-label">{{ t.nav.sensitive }}</span>
-              <span v-if="counts?.nsfw !== undefined" class="item-badge" aria-hidden="true">{{ counts.nsfw }}</span>
-            </button>
-          </li>
-        </ul>
-      </section>
-
-      <!-- Section: Inbox -->
-      <section class="nav-group" aria-labelledby="sidebar-heading-inbox">
-        <div class="group-header">
-          <span id="sidebar-heading-inbox" class="group-title">{{ t.nav.inbox }}</span>
-        </div>
-        <ul class="nav-list" role="list">
-          <li role="none">
-            <button
-              type="button"
               class="nav-item inbox-item"
               :class="{ active: isTargetActive({ type: 'inbox' }) }"
               :aria-current="isTargetActive({ type: 'inbox' }) ? 'page' : undefined"
@@ -727,8 +708,19 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
               <span v-if="counts?.inbox !== undefined" class="item-badge" aria-hidden="true">{{ counts.inbox }}</span>
             </button>
           </li>
-          <li v-if="counts?.inbox === 0" class="empty-hint">
-            {{ t.nav.inboxEmpty }}
+          <li role="none">
+            <button
+              type="button"
+              class="nav-item"
+              :class="{ active: isTargetActive({ type: 'nsfw' }) }"
+              :aria-current="isTargetActive({ type: 'nsfw' }) ? 'page' : undefined"
+              :aria-label="t.nav.sensitive + (counts?.nsfw !== undefined ? ` (${counts.nsfw})` : '')"
+              @click="emit('selectNav', { type: 'nsfw' })"
+            >
+              <span class="item-icon nsfw-icon" aria-hidden="true"><AppIcon name="shield" /></span>
+              <span class="item-label">{{ t.nav.sensitive }}</span>
+              <span v-if="counts?.nsfw !== undefined" class="item-badge" aria-hidden="true">{{ counts.nsfw }}</span>
+            </button>
           </li>
         </ul>
       </section>
@@ -736,7 +728,18 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
       <!-- Section: Folders -->
       <section class="nav-group" aria-labelledby="sidebar-heading-folders">
         <div class="group-header">
-          <span id="sidebar-heading-folders" class="group-title">{{ t.nav.folders }}</span>
+          <button
+            id="sidebar-heading-folders"
+            type="button"
+            class="group-toggle"
+            :aria-expanded="expandedGroups.folders ?? Boolean(folders?.length)"
+            aria-controls="sidebar-list-folders"
+            @click="expandedGroups.folders = !(expandedGroups.folders ?? Boolean(folders?.length))"
+          >
+            <AppIcon name="folder" :size="16" aria-hidden="true" />
+            <span class="group-title">{{ t.nav.folders }}</span>
+            <AppIcon class="disclosure" name="chevronRight" :size="12" aria-hidden="true" />
+          </button>
           <button
             type="button"
             class="group-action-btn"
@@ -750,6 +753,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             </svg>
           </button>
         </div>
+        <div id="sidebar-list-folders" v-show="expandedGroups.folders ?? Boolean(folders?.length)" class="group-body">
         <ul class="nav-list" role="list">
           <template v-for="folder in folders" :key="folder.id">
             <li
@@ -870,12 +874,24 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             {{ t.nav.noFolders }}
           </li>
         </ul>
+        </div>
       </section>
 
       <!-- Section: Smart Folders -->
       <section class="nav-group" aria-labelledby="sidebar-heading-smart-folders">
         <div class="group-header">
-          <span id="sidebar-heading-smart-folders" class="group-title">{{ t.nav.smartFolders }}</span>
+          <button
+            id="sidebar-heading-smart-folders"
+            type="button"
+            class="group-toggle"
+            :aria-expanded="expandedGroups.smartFolders ?? Boolean(smartFolders?.length)"
+            aria-controls="sidebar-list-smart-folders"
+            @click="expandedGroups.smartFolders = !(expandedGroups.smartFolders ?? Boolean(smartFolders?.length))"
+          >
+            <AppIcon name="filter" :size="16" aria-hidden="true" />
+            <span class="group-title">{{ t.nav.smartFolders }}</span>
+            <AppIcon class="disclosure" name="chevronRight" :size="12" aria-hidden="true" />
+          </button>
           <button
             type="button"
             class="group-action-btn"
@@ -888,6 +904,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             </svg>
           </button>
         </div>
+        <div id="sidebar-list-smart-folders" v-show="expandedGroups.smartFolders ?? Boolean(smartFolders?.length)" class="group-body">
         <ul class="nav-list" role="list">
           <li
             v-for="smartFolder in smartFolders || []"
@@ -933,12 +950,24 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             {{ t.nav.noSmartFolders }}
           </li>
         </ul>
+        </div>
       </section>
 
       <!-- Section: Albums -->
       <section class="nav-group" aria-labelledby="sidebar-heading-albums">
         <div class="group-header">
-          <span id="sidebar-heading-albums" class="group-title">{{ t.nav.albums }}</span>
+          <button
+            id="sidebar-heading-albums"
+            type="button"
+            class="group-toggle"
+            :aria-expanded="expandedGroups.albums ?? Boolean(albums?.length)"
+            aria-controls="sidebar-list-albums"
+            @click="expandedGroups.albums = !(expandedGroups.albums ?? Boolean(albums?.length))"
+          >
+            <AppIcon name="album" :size="16" aria-hidden="true" />
+            <span class="group-title">{{ t.nav.albums }}</span>
+            <AppIcon class="disclosure" name="chevronRight" :size="12" aria-hidden="true" />
+          </button>
           <button
             type="button"
             class="group-action-btn"
@@ -951,6 +980,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             </svg>
           </button>
         </div>
+        <div id="sidebar-list-albums" v-show="expandedGroups.albums ?? Boolean(albums?.length)" class="group-body">
         <ul class="nav-list" role="list">
           <li
             v-for="album in albums || []"
@@ -979,12 +1009,24 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             {{ t.nav.noAlbums }}
           </li>
         </ul>
+        </div>
       </section>
 
       <!-- Section: Tags -->
       <section class="nav-group" aria-labelledby="sidebar-heading-tags">
         <div class="group-header">
-          <span id="sidebar-heading-tags" class="group-title">{{ t.nav.tags }}</span>
+          <button
+            id="sidebar-heading-tags"
+            type="button"
+            class="group-toggle"
+            :aria-expanded="expandedGroups.tags ?? Boolean(tags?.length)"
+            aria-controls="sidebar-list-tags"
+            @click="expandedGroups.tags = !(expandedGroups.tags ?? Boolean(tags?.length))"
+          >
+            <AppIcon name="tag" :size="16" aria-hidden="true" />
+            <span class="group-title">{{ t.nav.tags }}</span>
+            <AppIcon class="disclosure" name="chevronRight" :size="12" aria-hidden="true" />
+          </button>
           <button
             type="button"
             class="group-action-btn"
@@ -997,6 +1039,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             </svg>
           </button>
         </div>
+        <div id="sidebar-list-tags" v-show="expandedGroups.tags ?? Boolean(tags?.length)" class="group-body">
         <!-- Tag Search / Filter Control -->
         <div v-if="(tags && tags.length > 0) || tagQuery" class="tag-search-box">
           <div class="tag-search-input-wrapper">
@@ -1060,6 +1103,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
           <p v-else-if="filteredTags.length === 0" class="empty-hint no-match-hint">
             {{ t.nav.noMatchingTags }}
           </p>
+        </div>
         </div>
       </section>
     </div>
