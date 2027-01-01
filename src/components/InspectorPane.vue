@@ -908,6 +908,7 @@ function onWorkflowDragStart(e: DragEvent) {
 }
 
 .inspector-scrollable {
+  scroll-padding-top: 112px;
   flex: 1;
   overflow-y: auto;
   padding: 12px;
@@ -1032,7 +1033,7 @@ function onWorkflowDragStart(e: DragEvent) {
 }
 
 .file-main-info {
-  padding: 8px 10px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1042,11 +1043,14 @@ function onWorkflowDragStart(e: DragEvent) {
 .file-name {
   margin: 0;
   font-family: var(--om-font-sans);
-  font-size: var(--om-fs-body-2);
+  font-size: var(--om-fs-body-1);
   line-height: var(--om-lh-body-2);
-  font-weight: 500;
+  font-weight: 600;
   color: var(--om-text-primary);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1079,6 +1083,16 @@ function onWorkflowDragStart(e: DragEvent) {
   font-weight: 500;
 }
 
+/* Keep curation controls reachable while reading long metadata. */
+@media (min-height: 600px) {
+  .quick-actions-bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    box-shadow: 0 4px 12px var(--om-shadow);
+  }
+}
+
 .quick-actions-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1086,8 +1100,8 @@ function onWorkflowDragStart(e: DragEvent) {
   align-items: center;
   justify-content: space-between;
   background: var(--color-bg-secondary);
-  padding: 5px 8px;
-  border-radius: var(--om-radius-sm);
+  padding: 8px;
+  border-radius: var(--om-radius-md);
   border: 1px solid var(--border-color);
 }
 

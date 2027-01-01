@@ -1851,9 +1851,14 @@ function onDragStart(e: DragEvent, file: ImageFile) {
   font-variant-numeric: tabular-nums;
 }
 
-.grid-card.active .card-title,
-.grid-card.multi-selected .card-title {
-  color: var(--om-text-primary);
+.grid-card.active .card-info,
+.grid-card.multi-selected .card-info {
+  background: color-mix(in srgb, var(--om-signal-action) 14%, var(--om-bg-canvas));
+}
+
+.grid-card.active .card-meta,
+.grid-card.multi-selected .card-meta {
+  color: var(--om-text-secondary);
 }
 
 .card-meta {
@@ -1877,6 +1882,10 @@ function onDragStart(e: DragEvent, file: ImageFile) {
 }
 
 .card-container {
+  padding-inline: 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--om-text-primary) 7%, transparent);
+  color: var(--om-text-secondary);
   font-weight: 500;
   font-size: inherit;
   flex: none;
