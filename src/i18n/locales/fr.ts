@@ -151,6 +151,7 @@ export const fr: typeof en = {
     toolsLabel: "Outils de la barre latérale",
     hideSidebar: "Masquer la navigation (B)",
     showSidebar: "Afficher la navigation (B)",
+    focusMode: "Mode concentration",
     hideInspector: "Masquer l’inspecteur (I)",
     showInspector: "Afficher l’inspecteur (I)",
     library: "Bibliothèque",

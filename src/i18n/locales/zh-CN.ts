@@ -151,6 +151,7 @@ export const zhCN: typeof en = {
     toolsLabel: "侧栏工具",
     hideSidebar: "隐藏导航栏 (B)",
     showSidebar: "显示导航栏 (B)",
+    focusMode: "专注模式",
     hideInspector: "隐藏检查器 (I)",
     showInspector: "显示检查器 (I)",
     library: "媒体库",
