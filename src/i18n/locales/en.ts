@@ -322,6 +322,7 @@ export const en = {
     selectFolderPrompt: "Select a folder to see its indexed files.",
   },
   batch: {
+    toolbarLabel: "Batch Actions",
     selectedOf: "of",
     selectedCount: "selected",
     setRating: "Set Rating",

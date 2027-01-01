@@ -324,6 +324,7 @@ export const es: typeof en = {
     selectFolderPrompt: "Seleccione una carpeta para ver sus imágenes indexadas.",
   },
   batch: {
+    toolbarLabel: "Acciones por lotes",
     selectedOf: "de",
     selectedCount: "seleccionados",
     setRating: "Establecer puntuación",

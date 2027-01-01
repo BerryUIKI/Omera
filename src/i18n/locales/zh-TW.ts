@@ -324,6 +324,7 @@ export const zhTW: typeof en = {
     selectFolderPrompt: "選取資料夾以檢視已索引的圖像。",
   },
   batch: {
+    toolbarLabel: "批次操作",
     selectedOf: "/",
     selectedCount: "項已選",
     setRating: "設定評分",

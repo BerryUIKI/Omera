@@ -324,6 +324,7 @@ export const fr: typeof en = {
     selectFolderPrompt: "Sélectionnez un dossier pour afficher ses images indexées.",
   },
   batch: {
+    toolbarLabel: "Actions groupées",
     selectedOf: "sur",
     selectedCount: "sélectionnés",
     setRating: "Définir la note",

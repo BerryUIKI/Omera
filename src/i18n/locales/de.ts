@@ -324,6 +324,7 @@ export const de: typeof en = {
     selectFolderPrompt: "Wählen Sie einen Ordner, um indizierte Bilder anzuzeigen.",
   },
   batch: {
+    toolbarLabel: "Stapelaktionen",
     selectedOf: "von",
     selectedCount: "ausgewählt",
     setRating: "Bewertung setzen",
