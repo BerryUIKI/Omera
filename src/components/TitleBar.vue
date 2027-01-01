@@ -199,8 +199,8 @@ async function onClose() {
 }
 
 .brand-title {
-  width: 68px;
-  height: 18px;
+  width: 52px;
+  height: 14px;
   flex: none;
   pointer-events: none;
   background: url("../assets/brand/omera-wordmark-on-dark.svg") left center / contain no-repeat;
@@ -212,7 +212,7 @@ async function onClose() {
 
 .brand-subtitle {
   font-family: inherit;
-  font-size: 0.7rem;
+  font-size: var(--om-fs-mono-ui);
   font-weight: 600;
   padding: 1px 6px;
   border-radius: var(--om-radius-full);

@@ -1859,7 +1859,7 @@ function onDragStart(e: DragEvent, file: ImageFile) {
 /* The caption states facts: filename, dimensions, format. Mono, tabular,
  * muted, no emphasis inside it (UI-7, UI-11). */
 .card-info {
-  padding: var(--om-space-3) var(--om-space-4);
+  padding: 4px var(--om-space-4);
   display: flex;
   flex-direction: column;
   gap: var(--om-space-1);
@@ -1869,8 +1869,8 @@ function onDragStart(e: DragEvent, file: ImageFile) {
 
 .card-title {
   font-family: var(--om-font-sans);
-  font-size: 13px;
-  line-height: 14px;
+  font-size: var(--om-fs-body-reading);
+  line-height: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1894,8 +1894,8 @@ function onDragStart(e: DragEvent, file: ImageFile) {
   align-items: center;
   gap: var(--om-space-3);
   font-family: var(--om-font-mono);
-  font-size: 10px;
-  line-height: 14px;
+  font-size: var(--om-fs-label);
+  line-height: 16px;
   color: var(--om-text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

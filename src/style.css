@@ -243,11 +243,14 @@ body {
   background-color: var(--color-bg-app);
   color: var(--color-text-primary);
   font-family: var(--om-font-sans);
-  font-size: var(--om-fs-body-2);
   line-height: var(--om-lh-body-2);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+
+/* Keep rem units relative to the browser default, independent of UI body type. */
+html { font-size: 100%; }
+body { font-size: var(--om-fs-body-reading); }
 
 #app {
   width: 100vw;

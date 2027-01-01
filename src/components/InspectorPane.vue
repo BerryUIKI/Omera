@@ -846,7 +846,7 @@ function onWorkflowDragStart(e: DragEvent) {
 
 .multi-badge {
   font-family: var(--om-font-mono);
-  font-size: 10px;
+  font-size: var(--om-fs-label);
   line-height: 14px;
   padding: 0 var(--om-space-1);
   border-radius: var(--om-radius-xs);
@@ -1069,7 +1069,7 @@ function onWorkflowDragStart(e: DragEvent) {
 
 .meta-tag {
   font-family: var(--om-font-mono);
-  font-size: 10px;
+  font-size: var(--om-fs-label);
   line-height: 14px;
   padding: 0;
   border-radius: 0;

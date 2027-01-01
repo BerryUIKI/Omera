@@ -1122,7 +1122,7 @@ onUnmounted(() => {
   padding: 3px 8px;
   border-radius: var(--om-radius-sm);
   cursor: pointer;
-  font-size: 0.74rem;
+  font-size: var(--om-fs-body-2);
   font-family: inherit;
   transition: background-color var(--om-dur-micro) var(--om-ease-standard), color var(--om-dur-micro) var(--om-ease-standard);
   white-space: nowrap;
@@ -1168,7 +1168,7 @@ onUnmounted(() => {
   background: transparent;
   border: none;
   color: var(--om-text-secondary);
-  font-size: var(--om-fs-label);
+  font-size: var(--om-fs-body-2);
   font-family: var(--om-font-sans);
   cursor: pointer;
   text-align: left;
