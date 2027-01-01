@@ -389,7 +389,7 @@ export const de: typeof en = {
     noSelection: "Kein Bild ausgewählt",
     noSelectionSub: "Klicken Sie auf ein Bild in der Galerie, um AIGC-Metadaten und Parameter anzuzeigen.",
     preview: "Vorschau",
-    ratingShortcut: "Bewertung (Tasten 0–10)",
+    ratingShortcut: "Bewertung (Tasten 1–9 = ½–4½ ★, Shift+0 = 5 ★)",
     addFavorite: "Zu Favoriten hinzufügen (F)",
     removeFavorite: "Aus Favoriten entfernen (F)",
     markNsfw: "Als sensibel markieren",

@@ -242,7 +242,7 @@ function reset() {
               <span class="sub-label">Min</span>
               <select v-model="minRating" class="form-select small-select">
                 <option value="">Any</option>
-                <option v-for="r in 10" :key="r" :value="r">{{ r }}+</option>
+                <option v-for="r in 10" :key="r" :value="r">{{ r / 2 }}+</option>
               </select>
             </div>
             <span class="range-sep">to</span>
@@ -250,7 +250,7 @@ function reset() {
               <span class="sub-label">Max</span>
               <select v-model="maxRating" class="form-select small-select">
                 <option value="">Any</option>
-                <option v-for="r in 10" :key="r" :value="r">{{ r }}</option>
+                <option v-for="r in 10" :key="r" :value="r">{{ r / 2 }}</option>
               </select>
             </div>
           </div>

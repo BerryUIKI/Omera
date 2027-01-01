@@ -246,7 +246,7 @@ function onTrash() {
               class="rating-opt"
               @click="onSetRating(r)"
             >
-              <AppIcon name="star" /> {{ r }}
+              {{ r / 2 }}
             </button>
             <div class="menu-divider" />
             <button

@@ -75,7 +75,7 @@ watch(
               :title="getFileName(file.path)"
             >
               <img :src="assetUrl(file.path)" :alt="getFileName(file.path)" loading="lazy" />
-              <span v-if="file.rating" class="item-rating"><AppIcon name="star" :size="10" /> {{ file.rating }}</span>
+              <span v-if="file.rating" class="item-rating"><AppIcon name="star" :size="10" /> {{ file.rating / 2 }}</span>
             </div>
             <div v-if="heroes.length > 8" class="more-item">
               +{{ heroes.length - 8 }}
@@ -96,7 +96,7 @@ watch(
               :title="getFileName(file.path)"
             >
               <img :src="assetUrl(file.path)" :alt="getFileName(file.path)" loading="lazy" />
-              <span v-if="file.rating" class="item-rating draft-rating"><AppIcon name="star" :size="10" /> {{ file.rating }}</span>
+              <span v-if="file.rating" class="item-rating draft-rating"><AppIcon name="star" :size="10" /> {{ file.rating / 2 }}</span>
             </div>
             <div v-if="drafts.length > 16" class="more-item">
               +{{ drafts.length - 16 }}

@@ -387,7 +387,7 @@ export const en = {
     noSelection: "No Image Selected",
     noSelectionSub: "Click any image in the gallery to inspect detailed AIGC metadata and parameters.",
     preview: "Preview",
-    ratingShortcut: "Rating (Hotkeys 0–10)",
+    ratingShortcut: "Rating (Hotkeys 1–9 = ½–4½ ★, Shift+0 = 5 ★)",
     addFavorite: "Add to Favorites (F)",
     removeFavorite: "Remove from Favorites (F)",
     markNsfw: "Mark as Sensitive",

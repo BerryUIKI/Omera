@@ -389,7 +389,7 @@ export const ja: typeof en = {
     noSelection: "画像が選択されていません",
     noSelectionSub: "ギャラリー内の画像をクリックして、AIGC メタデータと生成パラメータを確認します。",
     preview: "プレビュー",
-    ratingShortcut: "評価 (ショートカット 0–10)",
+    ratingShortcut: "評価 (ショートカット 1–9 = ½–4½ ★, Shift+0 = 5 ★)",
     addFavorite: "お気に入りに追加 (F)",
     removeFavorite: "お気に入りから解除 (F)",
     markNsfw: "センシティブに設定",

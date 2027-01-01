@@ -1586,7 +1586,7 @@ async function onBatchRate(rating: number | null) {
     }
 
     await actionHistory.execute({
-      name: t.value.history.rating.replace("{rating}", String(rating ?? 0)).replace("{count}", String(targetFiles.length)),
+      name: t.value.history.rating.replace("{rating}", String((rating ?? 0) / 2)).replace("{count}", String(targetFiles.length)),
       execute: () => applyRatingState(newRatingsMap),
       undo: () => applyRatingState(previousRatings),
     });

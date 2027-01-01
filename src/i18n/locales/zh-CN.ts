@@ -389,7 +389,7 @@ export const zhCN: typeof en = {
     noSelection: "未选择图片",
     noSelectionSub: "点击画廊中的任意图片查看详细 AIGC 元数据与生成参数。",
     preview: "预览",
-    ratingShortcut: "评分 (快捷键 0–10)",
+    ratingShortcut: "评分 (快捷键 1–9 = ½–4½ ★, Shift+0 = 5 ★)",
     addFavorite: "加入收藏 (F)",
     removeFavorite: "取消收藏 (F)",
     markNsfw: "标记为敏感内容",

@@ -1006,9 +1006,9 @@ function onDragStart(e: DragEvent, file: ImageFile) {
                 <span
                   v-if="file.rating"
                   class="card-badge badge-rating"
-                  :title="`Rating: ${file.rating}/10`"
+                  :title="`${t.sort.rating}: ${file.rating / 2}/5`"
                 >
-                  <AppIcon name="star" /> {{ file.rating }}
+                  <AppIcon name="star" /> {{ file.rating / 2 }}
                 </span>
 
                 <!-- Similarity score badge -->
