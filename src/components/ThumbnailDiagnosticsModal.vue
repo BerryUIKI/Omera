@@ -5,6 +5,7 @@ import {
   resetThumbnailDiagnostics,
   type ThumbnailDiagnosticsSummary,
 } from "../utils/thumbnail";
+import { t } from "../i18n";
 import AppIcon from "./AppIcon.vue";
 
 defineProps<{
@@ -69,7 +70,7 @@ onUnmounted(() => {
           <h3 class="diag-title"><AppIcon name="activity" :size="16" /> Thumbnail Queue Diagnostics</h3>
           <span class="diag-badge">Dev / Diagnostic Mode</span>
         </div>
-        <button type="button" class="close-btn" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
+        <button type="button" class="close-btn" :aria-label="t.preview.close" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <div class="diag-body">

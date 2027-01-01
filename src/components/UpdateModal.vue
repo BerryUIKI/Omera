@@ -170,7 +170,7 @@ function handleOpenUpdatesFolder() {
           <BrandMark :size="20" class="dialog-logo" />
           <h3 class="dialog-title">{{ t.updater.title }}</h3>
         </div>
-        <button type="button" class="close-btn" :disabled="busy" @click="handleClose"><AppIcon name="close" :size="14" /></button>
+        <button type="button" class="close-btn" :aria-label="t.preview.close" :disabled="busy" @click="handleClose"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <!-- Body -->

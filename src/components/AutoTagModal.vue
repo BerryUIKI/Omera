@@ -434,7 +434,7 @@ onUnmounted(() => window.removeEventListener("keydown", handleKeydown));
           <span class="header-icon"><AppIcon name="tag" :size="16" /></span>
           <h2 class="modal-title">{{ t.autoTagModal.title }}</h2>
         </div>
-        <button type="button" class="close-btn" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
+        <button type="button" class="close-btn" :aria-label="t.preview.close" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <!-- Body -->

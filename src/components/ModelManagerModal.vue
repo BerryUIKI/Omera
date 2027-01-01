@@ -195,7 +195,7 @@ onMounted(() => {
           <span class="header-icon"><AppIcon name="sparkles" :size="16" /></span>
           <h2>{{ t.modelsModal.title }}</h2>
         </div>
-        <button class="close-btn" @click="emit('close')" title="Close"><AppIcon name="close" :size="14" /></button>
+        <button class="close-btn" :aria-label="t.preview.close" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <div class="modal-body">

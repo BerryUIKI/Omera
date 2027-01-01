@@ -264,7 +264,7 @@ onUnmounted(() => {
           <span class="title-icon"><AppIcon name="sparkles" :size="16" /></span>
           <h3>{{ t.clipModal.title }}</h3>
         </div>
-        <button class="close-btn" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
+        <button class="close-btn" :aria-label="t.preview.close" @click="emit('close')"><AppIcon name="close" :size="14" /></button>
       </div>
 
       <div class="modal-body">

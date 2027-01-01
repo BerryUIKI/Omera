@@ -33,7 +33,7 @@ const shortcuts = computed(() => [
     <div class="modal-container">
       <div class="modal-header">
         <div class="header-left">
-          <span class="header-icon">⌨️</span>
+          <span class="header-icon"><AppIcon name="keyboard" :size="16" /></span>
           <h2>{{ t.shortcutsModal.title }}</h2>
         </div>
         <button class="close-btn" @click="emit('close')" :title="t.shortcutsModal.close"><AppIcon name="close" :size="14" /></button>
