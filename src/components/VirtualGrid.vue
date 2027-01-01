@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import type { ImageFile } from "../types";
 import { fileSelectionLabel } from "../utils/selection";
 import {
@@ -260,9 +260,23 @@ const measurementRevision = ref(0);
 
 function measurePreview(event: Event, file: ImageFile, index: number) {
   const image = event.currentTarget as HTMLImageElement;
-  if (geometry.measure(file, index, image.naturalWidth, image.naturalHeight)) {
-    measurementRevision.value++;
-  }
+  const previousHeight = geometry.height;
+  if (!geometry.measure(file, index, image.naturalWidth, image.naturalHeight)) return;
+  measurementRevision.value++;
+
+  // A late portrait can extend the final column after the user dragged to the end.
+  // Never follow a page append or pull a reader back after they scroll away.
+  const viewport = containerRef.value;
+  if (!viewport || props.layout !== "masonry" || props.hasMore || props.loadingMore) return;
+  const top = viewport.scrollTop;
+  const height = viewport.clientHeight;
+  if (top <= 0 || Math.abs(previousHeight - height - top) > 1) return;
+  const source = props.files;
+  void nextTick(() => {
+    if (containerRef.value !== viewport || props.layout !== "masonry" || props.files !== source) return;
+    if (viewport.scrollTop !== top || viewport.clientHeight !== height) return;
+    viewport.scrollTop = Math.max(0, geometry.height - height);
+  });
 }
 
 const masonryItems = computed(() => {
