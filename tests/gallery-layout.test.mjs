@@ -66,3 +66,14 @@ test("VirtualGrid enforces fixed card width and centered alignment across Grid a
 });
 
 
+
+test("waterfall bounds tall previews and reserves the shared caption height", async () => {
+  const { CARD_INFO_HEIGHT, WaterfallGeometry, visibleWaterfallItems } =
+    await import("../src/utils/gallery-state.ts");
+  const files = [100, 10000, 0, 5].map(height => ({ metadata: { width: 100, height } }));
+  const layout = new WaterfallGeometry().update(files, 2, 200, 12);
+  assert.deepEqual(layout.items.map(item => item.imageHeight), [200, 500, 200, 96]);
+  assert.equal(layout.items[2].top, 200 + CARD_INFO_HEIGHT + 12);
+  assert.equal(layout.items[3].top, 2 * (200 + CARD_INFO_HEIGHT + 12));
+  assert.deepEqual(visibleWaterfallItems(layout.columns, 530, 536).map(item => item.index), [1, 3]);
+});

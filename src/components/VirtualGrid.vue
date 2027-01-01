@@ -30,7 +30,7 @@ import { resolveStackHeroPaths } from "../utils/stack";
 import { calculateGalleryColumns, calculateGalleryTrackOffset } from "../utils/gallery-layout";
 import { hasActiveDialog, isEditableTarget } from "../utils/dialog";
 import { useGalleryNavigation } from "../utils/gallery-navigation";
-import { WaterfallGeometry, visibleWaterfallItems } from "../utils/gallery-state";
+import { CARD_INFO_HEIGHT, WaterfallGeometry, visibleWaterfallItems } from "../utils/gallery-state";
 import {
   isSensitiveMasked,
   isSensitiveRevealed,
@@ -252,8 +252,6 @@ const itemWidth = computed(() => {
   return Math.max(1, Math.min(props.itemMinWidth, containerWidth.value));
 });
 
-// Card height = 1:1 square image + 56px info footer
-const CARD_INFO_HEIGHT = 56;
 const cardHeight = computed(() => itemWidth.value + CARD_INFO_HEIGHT);
 const rowHeight = computed(() => cardHeight.value + props.gap);
 
@@ -753,6 +751,7 @@ function onDragStart(e: DragEvent, file: ImageFile) {
           :class="{ 'masonry-content': layout === 'masonry' }"
           :style="{
             transform: layout === 'grid' ? `translateY(${translateY}px)` : undefined,
+            gridAutoRows: layout === 'grid' ? `${cardHeight}px` : undefined,
             gridTemplateColumns: layout === 'grid' ? `repeat(${cols}, ${itemWidth}px)` : undefined,
             gap: layout === 'grid' ? `${gap}px` : undefined,
             justifyContent: layout === 'grid' ? 'safe center' : undefined,
@@ -1187,6 +1186,7 @@ function onDragStart(e: DragEvent, file: ImageFile) {
   background: var(--om-bg-canvas);
   border: 1px solid transparent;
   border-radius: 7px;
+  box-sizing: border-box;
   overflow: hidden;
   cursor: pointer;
   transition: border-color var(--om-dur-micro) var(--om-ease-standard);

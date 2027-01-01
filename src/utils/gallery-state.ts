@@ -44,6 +44,9 @@ export class GalleryPages {
   }
 }
 
+// Reserve the same caption and border space in both virtual layouts.
+export const CARD_INFO_HEIGHT = 44;
+
 export interface GeometryItem {
   file: ImageFile;
   index: number;
@@ -108,14 +111,15 @@ export class WaterfallGeometry {
       const sourceWidth = file.metadata?.width ?? 1;
       const sourceHeight = file.metadata?.height ?? 1;
       const ratio = sourceWidth > 0 && sourceHeight > 0 ? sourceHeight / sourceWidth : 1;
-      const imageHeight = Math.max(96, Math.round(width * ratio));
+      // Tall captures should not monopolize a column. The preview uses contain.
+      const imageHeight = Math.max(96, Math.round(width * Math.min(2.5, ratio)));
       const item: GeometryItem = {
         file,
         index,
         top: this.heights[column],
         left: offset + column * (width + gap),
         width,
-        height: imageHeight + 56,
+        height: imageHeight + CARD_INFO_HEIGHT,
         imageHeight,
         column,
       };
