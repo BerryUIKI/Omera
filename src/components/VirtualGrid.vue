@@ -1184,9 +1184,9 @@ function onDragStart(e: DragEvent, file: ImageFile) {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--om-bg-raised);
-  border: 1px solid var(--om-line-rule);
-  border-radius: var(--om-radius-sm);
+  background: var(--om-bg-canvas);
+  border: 1px solid transparent;
+  border-radius: 7px;
   overflow: hidden;
   cursor: pointer;
   transition: border-color var(--om-dur-micro) var(--om-ease-standard);

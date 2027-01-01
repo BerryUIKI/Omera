@@ -4,8 +4,8 @@ import { readPanelWidths, fitPanelWidths } from '../src/utils/panel-layout.ts';
 import { withProductionComponent } from './helpers/production-component.mjs';
 
 test('panel preferences reject corrupt input and reserve gallery space at narrow/wide sizes', () => {
-  assert.deepEqual(readPanelWidths(() => null), { sidebar:220, inspector:280 });
-  assert.deepEqual(readPanelWidths(key => key.includes('sidebar') ? 'garbage' : '9999'), { sidebar:220, inspector:480 });
+  assert.deepEqual(readPanelWidths(() => null), { sidebar:222, inspector:326 });
+  assert.deepEqual(readPanelWidths(key => key.includes('sidebar') ? 'garbage' : '9999'), { sidebar:222, inspector:480 });
   for (const viewport of [960, 1280, 1920]) {
     const fit = fitPanelWidths({sidebar:380,inspector:480}, viewport);
     assert.ok(viewport - fit.sidebar - fit.inspector - 12 >= 320);
