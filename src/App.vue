@@ -196,6 +196,24 @@ const inspectorOpen = ref(true);
 const lightboxFile = ref<ImageFile | null>(null);
 const studioLayoutRef = ref<HTMLElement | null>(null);
 const layoutViewport = ref(typeof window === "undefined" ? 1280 : window.innerWidth);
+const compactWorkspace = computed(() => layoutViewport.value < 1150);
+let widePanels = { sidebar: true, inspector: true };
+watch(compactWorkspace, (compact, previous) => {
+  if (compact) {
+    widePanels = { sidebar: sidebarOpen.value, inspector: inspectorOpen.value };
+    sidebarOpen.value = false;
+    inspectorOpen.value = false;
+  } else if (previous) {
+    sidebarOpen.value = widePanels.sidebar;
+    inspectorOpen.value = widePanels.inspector;
+  }
+}, { immediate: true });
+watch(sidebarOpen, open => {
+  if (compactWorkspace.value && open) inspectorOpen.value = false;
+});
+watch(inspectorOpen, open => {
+  if (compactWorkspace.value && open) sidebarOpen.value = false;
+});
 const panelWidths = ref(readPanelWidths(getStorageItem));
 const galleryMinimum = computed(() => Math.max(320, gridItemWidth.value + 24));
 const fittedPanels = computed(() => fitPanelWidths(panelWidths.value, layoutViewport.value, sidebarOpen.value, inspectorOpen.value, galleryMinimum.value));
@@ -3210,6 +3228,20 @@ function onResetZoom() {
 
     <!-- Main Three-Pane Studio Layout -->
     <div ref="studioLayoutRef" class="studio-layout" :style="{ '--sidebar-width': `${fittedPanels.sidebar}px`, '--panel-width': `${fittedPanels.inspector}px` }">
+      <nav v-if="compactWorkspace && !sidebarOpen && !lightboxFile" class="library-rail" :aria-label="t.nav.showSidebar">
+        <button v-for="entry in [
+          { type: 'all', icon: 'image', label: t.nav.allImages },
+          { type: 'favorites', icon: 'star', label: t.nav.favorites },
+          { type: 'inbox', icon: 'inbox', label: t.nav.inbox },
+        ] as const" :key="entry.type" :title="entry.label" :aria-label="entry.label"
+          :aria-current="activeTarget.type === entry.type ? 'page' : undefined"
+          @click="onSelectNav({ type: entry.type })">
+          <AppIcon :name="entry.icon" :size="18" />
+        </button>
+        <button :title="t.nav.showSidebar" :aria-label="t.nav.showSidebar" @click="sidebarOpen = true">
+          <AppIcon name="folder" :size="18" />
+        </button>
+      </nav>
       <!-- Left Sidebar (Collapsible) -->
       <Sidebar
         v-if="sidebarOpen"
@@ -3950,6 +3982,31 @@ function onResetZoom() {
   overflow: hidden;
 }
 
+.library-rail {
+  flex: 0 0 80px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px 0;
+  gap: 10px;
+  background: var(--om-bg-panel);
+  border-right: 1px solid var(--om-line-rule);
+}
+.library-rail button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 40px;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  color: var(--om-text-secondary);
+}
+.library-rail button:hover { background: var(--om-bg-hover); }
+.library-rail button[aria-current] {
+  color: var(--om-signal-action);
+  box-shadow: inset 3px 0 var(--om-signal-action);
+}
 .gallery-canvas {
   flex: 1;
   display: flex;
