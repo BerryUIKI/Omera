@@ -60,7 +60,7 @@ function toggleDirection() {
   font-family: inherit;
   font-size: var(--om-fs-label);
   font-weight: var(--om-fw-label);
-  height: 26px;
+  height: 34px;
   padding: 0 var(--om-space-3);
   border-radius: var(--om-radius-sm);
   border: 1px solid var(--om-line-rule);
@@ -89,14 +89,14 @@ function toggleDirection() {
 .direction-btn {
   font: inherit;
   font-size: 0.8rem;
-  height: 28px;
-  width: 28px;
+  height: 34px;
+  width: 34px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: var(--om-radius-sm);
-  border: 1px solid var(--border-color);
-  background: var(--color-bg-secondary);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--color-text-secondary);
   cursor: pointer;
   transition: background-color var(--om-dur-micro) var(--om-ease-standard), color var(--om-dur-micro) var(--om-ease-standard);

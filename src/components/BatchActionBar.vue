@@ -199,7 +199,7 @@ function onTrash() {
     class="batch-bar-container"
     :class="{ compact: isCompact }"
   >
-    <div ref="barRef" class="batch-bar" role="toolbar" aria-label="Batch Actions">
+    <div ref="barRef" class="batch-bar" role="toolbar" :aria-label="t.batch.toolbarLabel">
       <div class="batch-info">
         <div class="batch-counts">
           <span class="batch-badge">
@@ -448,6 +448,7 @@ function onTrash() {
 
 <style scoped>
 .batch-bar-container {
+  width: max-content;
   position: absolute;
   bottom: 1.25rem;
   left: 50%;
@@ -473,12 +474,15 @@ function onTrash() {
   pointer-events: auto;
   display: flex;
   align-items: center;
-  gap: 1.25rem;
-  padding: 0.5rem 1rem;
+  flex-wrap: wrap;
+  justify-content: center;
+  box-sizing: border-box;
+  gap: 6px 14px;
+  padding: 6px 10px;
   background: var(--color-bg-secondary, var(--om-bg-raised));
   color: var(--om-text-primary);
   border: 1px solid var(--border-color, color-mix(in srgb, var(--om-text-primary) 15%, transparent));
-  border-radius: var(--om-radius-full);
+  border-radius: var(--om-radius-lg);
   box-shadow: 0 8px 24px var(--om-shadow);
   max-width: 100%;
 }
@@ -582,7 +586,7 @@ function onTrash() {
   background: var(--om-signal-action);
   color: var(--color-on-accent);
   padding: 0.2rem 0.6rem;
-  border-radius: var(--om-radius-full);
+  border-radius: var(--om-radius-sm);
   white-space: nowrap;
 }
 
@@ -629,25 +633,27 @@ function onTrash() {
 
 .batch-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   gap: 0.5rem;
 }
 
 .action-btn {
-  background: var(--om-line-rule);
-  border: 1px solid var(--om-line-strong);
+  background: transparent;
+  border: 1px solid transparent;
   color: inherit;
   font: inherit;
   font-size: 0.84em;
   font-weight: 500;
-  padding: 0.35rem 0.75rem;
-  border-radius: var(--om-radius-full);
+  padding: 7px 8px;
+  border-radius: var(--om-radius-sm);
   cursor: pointer;
   transition: background-color var(--om-dur-micro) var(--om-ease-standard), color var(--om-dur-micro) var(--om-ease-standard);
   white-space: nowrap;
 }
 
-.action-btn:hover,
+.action-btn:hover { background: var(--om-bg-hover); }
 .action-btn.active {
   background: var(--om-signal-action);
   border-color: var(--om-signal-action);
@@ -740,5 +746,9 @@ function onTrash() {
   background: var(--om-signal-value);
   border-color: var(--om-signal-value);
   color: var(--color-on-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .batch-bar-container { animation: none; }
+  .btn-text, .action-btn { transition: none; }
 }
 </style>

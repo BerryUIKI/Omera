@@ -3273,6 +3273,9 @@ function onResetZoom() {
         <button :title="t.nav.showSidebar" :aria-label="t.nav.showSidebar" @click="sidebarOpen = true">
           <AppIcon name="folder" :size="18" />
         </button>
+        <button class="rail-settings" :title="t.settings.title" :aria-label="t.settings.title" @click="settingsModalOpen = true">
+          <AppIcon name="sliders" :size="18" />
+        </button>
       </nav>
       <!-- Left Sidebar (Collapsible) -->
       <Sidebar
@@ -3288,6 +3291,7 @@ function onResetZoom() {
         :smart-folder-errors="smartFolderErrors"
         :active-target="activeTarget"
         :progress="progress"
+        @open-settings="settingsModalOpen = true"
         @folder-added="onFolderAdded"
         @removed="onFolderRemoved"
         @scanned="onFolderScanned"
@@ -4034,10 +4038,11 @@ function onResetZoom() {
   border-radius: 7px;
   color: var(--om-text-secondary);
 }
+.library-rail .rail-settings { margin-top: auto; }
 .library-rail button:hover { background: var(--om-bg-hover); }
 .library-rail button[aria-current] {
   color: var(--om-signal-action);
-  box-shadow: inset 3px 0 var(--om-signal-action);
+  background: color-mix(in srgb, var(--om-signal-action) 14%, var(--om-bg-panel));
 }
 .gallery-canvas {
   flex: 1;
@@ -4052,11 +4057,11 @@ function onResetZoom() {
 .gallery-topbar {
   flex: none;
   flex-wrap: wrap;
-  padding: 12px 18px 10px;
+  padding: 12px 18px 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
+  gap: 4px 16px;
   background: var(--om-bg-panel);
   border-bottom: 1px solid var(--om-line-rule);
   z-index: 10;
@@ -4222,7 +4227,7 @@ function onResetZoom() {
   gap: var(--om-space-3);
   padding: 0 var(--om-space-4);
   border-radius: var(--om-radius-sm);
-  border: 1px solid var(--om-line-rule);
+  border: 1px solid transparent;
   height: 44px;
   flex-shrink: 0;
 }
@@ -4249,7 +4254,7 @@ function onResetZoom() {
   align-items: center;
   justify-content: center;
   gap: var(--om-space-3);
-  border: 1px solid var(--om-line-rule);
+  border: 1px solid transparent;
   border-radius: var(--om-radius-sm);
   padding: 0 var(--om-space-4);
   height: 44px;
@@ -4260,13 +4265,16 @@ function onResetZoom() {
   cursor: pointer;
   white-space: nowrap;
 }
+.session-mask-btn:hover { background: var(--om-bg-hover); }
+.session-mask-btn.active { color: var(--om-text-secondary); }
 .session-mask-btn:focus-visible { outline: 2px solid var(--om-line-focus); outline-offset: 2px; }
 .session-mask-btn:not(.active) { border-color: var(--om-status-warning); }
 
 .view-mode-toggle {
   display: flex;
+  background: var(--om-bg-inset);
   padding: 2px;
-  border: 1px solid var(--om-line-rule);
+  border: 1px solid transparent;
   border-radius: var(--om-radius-sm);
   height: 44px;
   flex-shrink: 0;
@@ -4277,7 +4285,7 @@ function onResetZoom() {
   border: 0;
   border-radius: var(--om-radius-xs);
   color: var(--om-text-muted);
-  padding: 0 var(--om-space-3);
+  padding: 0 10px;
   font-size: var(--om-fs-label);
   cursor: pointer;
   display: flex;
@@ -4293,7 +4301,7 @@ function onResetZoom() {
 }
 
 .toggle-btn.active {
-  background: var(--om-bg-raised);
+  background: color-mix(in srgb, var(--om-signal-action) 16%, var(--om-bg-raised));
   color: var(--om-text-primary);
 }
 

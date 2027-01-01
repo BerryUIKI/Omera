@@ -324,6 +324,7 @@ export const zhCN: typeof en = {
     selectFolderPrompt: "选择文件夹以查看已索引的图像。",
   },
   batch: {
+    toolbarLabel: "批量操作",
     selectedOf: "/",
     selectedCount: "项已选",
     setRating: "设置评分",

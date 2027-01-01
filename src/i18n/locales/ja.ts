@@ -324,6 +324,7 @@ export const ja: typeof en = {
     selectFolderPrompt: "フォルダを選択してインデックスされた画像を表示します。",
   },
   batch: {
+    toolbarLabel: "一括操作",
     selectedOf: "/",
     selectedCount: "件選択中",
     setRating: "評価を設定",

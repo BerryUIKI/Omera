@@ -323,7 +323,7 @@ function onWorkflowDragStart(e: DragEvent) {
 
     <!-- Empty State -->
     <div v-if="!file" class="empty-inspector">
-      <span class="empty-icon"><AppIcon name="image" /></span>
+      <span class="empty-icon" aria-hidden="true"><AppIcon name="image" :size="24" /></span>
       <p class="empty-text">{{ t.preview.noSelection }}</p>
       <span class="empty-sub">{{ t.preview.noSelectionSub }}</span>
     </div>
@@ -839,13 +839,8 @@ function onWorkflowDragStart(e: DragEvent) {
   gap: 8px;
 }
 
-/* Section labels use the one uppercase register: 11/14, +0.08 em, 600. */
 .inspector-title {
-  font-size: var(--om-fs-overline);
-  line-height: var(--om-lh-overline);
-  font-weight: var(--om-fw-overline);
-  letter-spacing: var(--om-tracking-overline);
-  text-transform: uppercase;
+  font: 600 13px/18px var(--om-font-sans);
   color: var(--om-text-muted);
 }
 
@@ -890,8 +885,14 @@ function onWorkflowDragStart(e: DragEvent) {
 }
 
 .empty-icon {
-  font-size: 2.2rem;
-  opacity: 0.3;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--om-radius-lg);
+  color: var(--om-text-secondary);
+  background: var(--om-bg-raised);
+  margin-bottom: 6px;
 }
 
 .empty-text {
@@ -902,6 +903,7 @@ function onWorkflowDragStart(e: DragEvent) {
 }
 
 .empty-sub {
+  max-width: 26ch;
   font-size: 0.74rem;
   color: var(--om-text-muted);
   line-height: 1.4;
@@ -1089,7 +1091,7 @@ function onWorkflowDragStart(e: DragEvent) {
     position: sticky;
     top: 0;
     z-index: 2;
-    box-shadow: 0 4px 12px var(--om-shadow);
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--om-shadow) 35%, transparent);
   }
 }
 
@@ -1158,7 +1160,7 @@ function onWorkflowDragStart(e: DragEvent) {
 
 .action-btn {
   background: transparent;
-  border: 1px solid var(--om-line-rule);
+  border: 1px solid transparent;
   border-radius: var(--om-radius-sm);
   width: 26px;
   height: 26px;
@@ -1174,7 +1176,7 @@ function onWorkflowDragStart(e: DragEvent) {
 }
 
 .action-btn:hover {
-  border-color: var(--om-line-strong);
+  background: var(--om-bg-hover);
   color: var(--om-text-primary);
 }
 
@@ -1202,11 +1204,8 @@ function onWorkflowDragStart(e: DragEvent) {
 }
 
 .section-title {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--color-text-secondary);
+  font: 600 12px/18px var(--om-font-sans);
+  color: var(--om-text-secondary);
 }
 
 .copy-btn {

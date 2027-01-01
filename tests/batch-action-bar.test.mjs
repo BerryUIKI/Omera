@@ -28,6 +28,7 @@ function loadProductionBatchActionBar() {
   // Provide mock translations for template interpolation
   const mockI18n = `const t = {
     batch: {
+      toolbarLabel: "${en.batch.toolbarLabel}",
       selectedOf: "of",
       selectedCount: "selected",
       setRating: "Rating",

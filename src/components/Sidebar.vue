@@ -8,6 +8,9 @@ import type { Album, Folder, LibraryCounts, NavTarget, ScanProgress, ScanStats, 
 import FolderTreeNode from "./FolderTreeNode.vue";
 import { useNotification } from "../utils/notification";
 
+// Follow loaded content until the user explicitly opens or closes a group.
+const expandedGroups = ref<Partial<Record<"folders" | "smartFolders" | "albums" | "tags", boolean>>>({});
+
 const props = defineProps<{
   folders: Folder[];
   counts?: LibraryCounts | null;
@@ -43,6 +46,7 @@ const emit = defineEmits<{
   openModelManager: [];
   openDbManager: [];
   openShortcutsHelp: [];
+  openSettings: [];
   openAddFolderModal: [];
   openImportModal: [payload: { filePaths: string[]; folderId?: number | null; albumId?: number | null }];
   moveFilesToFolder: [payload: { filePaths: string[]; folderId: number }];
@@ -329,6 +333,7 @@ function getNavigableElements(): HTMLElement[] {
     ".nav-item:not(.tree-arrow-btn):not(.icon-btn)",
     ".subfolder-header",
     ".tag-chip-eagle",
+    ".group-toggle",
     ".tool-btn",
   ].join(", ");
   const elements = Array.from(sidebarRef.value.querySelectorAll<HTMLElement>(selector));
@@ -443,13 +448,13 @@ function onSidebarKeydown(e: KeyboardEvent) {
     focusNextNavItem(target, -1);
   } else if (
     e.key === "Home" &&
-    target.matches(".nav-item, .subfolder-header, .tag-chip-eagle, .tool-btn")
+    target.matches(".nav-item, .subfolder-header, .tag-chip-eagle, .group-toggle, .tool-btn")
   ) {
     e.preventDefault();
     focusFirstNavItem();
   } else if (
     e.key === "End" &&
-    target.matches(".nav-item, .subfolder-header, .tag-chip-eagle, .tool-btn")
+    target.matches(".nav-item, .subfolder-header, .tag-chip-eagle, .group-toggle, .tool-btn")
   ) {
     e.preventDefault();
     focusLastNavItem();
@@ -690,29 +695,6 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
           <li role="none">
             <button
               type="button"
-              class="nav-item"
-              :class="{ active: isTargetActive({ type: 'nsfw' }) }"
-              :aria-current="isTargetActive({ type: 'nsfw' }) ? 'page' : undefined"
-              :aria-label="t.nav.sensitive + (counts?.nsfw !== undefined ? ` (${counts.nsfw})` : '')"
-              @click="emit('selectNav', { type: 'nsfw' })"
-            >
-              <span class="item-icon nsfw-icon" aria-hidden="true"><AppIcon name="shield" /></span>
-              <span class="item-label">{{ t.nav.sensitive }}</span>
-              <span v-if="counts?.nsfw !== undefined" class="item-badge" aria-hidden="true">{{ counts.nsfw }}</span>
-            </button>
-          </li>
-        </ul>
-      </section>
-
-      <!-- Section: Inbox -->
-      <section class="nav-group" aria-labelledby="sidebar-heading-inbox">
-        <div class="group-header">
-          <span id="sidebar-heading-inbox" class="group-title">{{ t.nav.inbox }}</span>
-        </div>
-        <ul class="nav-list" role="list">
-          <li role="none">
-            <button
-              type="button"
               class="nav-item inbox-item"
               :class="{ active: isTargetActive({ type: 'inbox' }) }"
               :aria-current="isTargetActive({ type: 'inbox' }) ? 'page' : undefined"
@@ -727,8 +709,19 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
               <span v-if="counts?.inbox !== undefined" class="item-badge" aria-hidden="true">{{ counts.inbox }}</span>
             </button>
           </li>
-          <li v-if="counts?.inbox === 0" class="empty-hint">
-            {{ t.nav.inboxEmpty }}
+          <li role="none">
+            <button
+              type="button"
+              class="nav-item"
+              :class="{ active: isTargetActive({ type: 'nsfw' }) }"
+              :aria-current="isTargetActive({ type: 'nsfw' }) ? 'page' : undefined"
+              :aria-label="t.nav.sensitive + (counts?.nsfw !== undefined ? ` (${counts.nsfw})` : '')"
+              @click="emit('selectNav', { type: 'nsfw' })"
+            >
+              <span class="item-icon nsfw-icon" aria-hidden="true"><AppIcon name="shield" /></span>
+              <span class="item-label">{{ t.nav.sensitive }}</span>
+              <span v-if="counts?.nsfw !== undefined" class="item-badge" aria-hidden="true">{{ counts.nsfw }}</span>
+            </button>
           </li>
         </ul>
       </section>
@@ -736,7 +729,18 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
       <!-- Section: Folders -->
       <section class="nav-group" aria-labelledby="sidebar-heading-folders">
         <div class="group-header">
-          <span id="sidebar-heading-folders" class="group-title">{{ t.nav.folders }}</span>
+          <button
+            id="sidebar-heading-folders"
+            type="button"
+            class="group-toggle"
+            :aria-expanded="expandedGroups.folders ?? Boolean(folders?.length)"
+            aria-controls="sidebar-list-folders"
+            @click="expandedGroups.folders = !(expandedGroups.folders ?? Boolean(folders?.length))"
+          >
+            <AppIcon name="folder" :size="16" aria-hidden="true" />
+            <span class="group-title">{{ t.nav.folders }}</span>
+            <AppIcon class="disclosure" name="chevronRight" :size="12" aria-hidden="true" />
+          </button>
           <button
             type="button"
             class="group-action-btn"
@@ -750,6 +754,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             </svg>
           </button>
         </div>
+        <div id="sidebar-list-folders" v-show="expandedGroups.folders ?? Boolean(folders?.length)" class="group-body">
         <ul class="nav-list" role="list">
           <template v-for="folder in folders" :key="folder.id">
             <li
@@ -870,12 +875,24 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             {{ t.nav.noFolders }}
           </li>
         </ul>
+        </div>
       </section>
 
       <!-- Section: Smart Folders -->
       <section class="nav-group" aria-labelledby="sidebar-heading-smart-folders">
         <div class="group-header">
-          <span id="sidebar-heading-smart-folders" class="group-title">{{ t.nav.smartFolders }}</span>
+          <button
+            id="sidebar-heading-smart-folders"
+            type="button"
+            class="group-toggle"
+            :aria-expanded="expandedGroups.smartFolders ?? Boolean(smartFolders?.length)"
+            aria-controls="sidebar-list-smart-folders"
+            @click="expandedGroups.smartFolders = !(expandedGroups.smartFolders ?? Boolean(smartFolders?.length))"
+          >
+            <AppIcon name="filter" :size="16" aria-hidden="true" />
+            <span class="group-title">{{ t.nav.smartFolders }}</span>
+            <AppIcon class="disclosure" name="chevronRight" :size="12" aria-hidden="true" />
+          </button>
           <button
             type="button"
             class="group-action-btn"
@@ -888,6 +905,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             </svg>
           </button>
         </div>
+        <div id="sidebar-list-smart-folders" v-show="expandedGroups.smartFolders ?? Boolean(smartFolders?.length)" class="group-body">
         <ul class="nav-list" role="list">
           <li
             v-for="smartFolder in smartFolders || []"
@@ -933,12 +951,24 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             {{ t.nav.noSmartFolders }}
           </li>
         </ul>
+        </div>
       </section>
 
       <!-- Section: Albums -->
       <section class="nav-group" aria-labelledby="sidebar-heading-albums">
         <div class="group-header">
-          <span id="sidebar-heading-albums" class="group-title">{{ t.nav.albums }}</span>
+          <button
+            id="sidebar-heading-albums"
+            type="button"
+            class="group-toggle"
+            :aria-expanded="expandedGroups.albums ?? Boolean(albums?.length)"
+            aria-controls="sidebar-list-albums"
+            @click="expandedGroups.albums = !(expandedGroups.albums ?? Boolean(albums?.length))"
+          >
+            <AppIcon name="album" :size="16" aria-hidden="true" />
+            <span class="group-title">{{ t.nav.albums }}</span>
+            <AppIcon class="disclosure" name="chevronRight" :size="12" aria-hidden="true" />
+          </button>
           <button
             type="button"
             class="group-action-btn"
@@ -951,6 +981,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             </svg>
           </button>
         </div>
+        <div id="sidebar-list-albums" v-show="expandedGroups.albums ?? Boolean(albums?.length)" class="group-body">
         <ul class="nav-list" role="list">
           <li
             v-for="album in albums || []"
@@ -979,12 +1010,24 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             {{ t.nav.noAlbums }}
           </li>
         </ul>
+        </div>
       </section>
 
       <!-- Section: Tags -->
       <section class="nav-group" aria-labelledby="sidebar-heading-tags">
         <div class="group-header">
-          <span id="sidebar-heading-tags" class="group-title">{{ t.nav.tags }}</span>
+          <button
+            id="sidebar-heading-tags"
+            type="button"
+            class="group-toggle"
+            :aria-expanded="expandedGroups.tags ?? Boolean(tags?.length)"
+            aria-controls="sidebar-list-tags"
+            @click="expandedGroups.tags = !(expandedGroups.tags ?? Boolean(tags?.length))"
+          >
+            <AppIcon name="tag" :size="16" aria-hidden="true" />
+            <span class="group-title">{{ t.nav.tags }}</span>
+            <AppIcon class="disclosure" name="chevronRight" :size="12" aria-hidden="true" />
+          </button>
           <button
             type="button"
             class="group-action-btn"
@@ -997,6 +1040,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             </svg>
           </button>
         </div>
+        <div id="sidebar-list-tags" v-show="expandedGroups.tags ?? Boolean(tags?.length)" class="group-body">
         <!-- Tag Search / Filter Control -->
         <div v-if="(tags && tags.length > 0) || tagQuery" class="tag-search-box">
           <div class="tag-search-input-wrapper">
@@ -1061,6 +1105,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
             {{ t.nav.noMatchingTags }}
           </p>
         </div>
+        </div>
       </section>
     </div>
 
@@ -1118,6 +1163,10 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
           <span class="tool-text">{{ t.search.shortcuts }}</span>
         </button>
       </div>
+      <button type="button" class="tool-btn preferences" @click="emit('openSettings')">
+        <AppIcon name="sliders" :size="16" aria-hidden="true" />
+        <span>{{ t.settings.title }}</span>
+      </button>
     </footer>
   </aside>
 </template>
@@ -1136,9 +1185,9 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
   user-select: none;
   overflow: hidden;
   --nav-inset: var(--om-space-5);
-  --nav-radius: var(--om-radius-sm);
-  --nav-row-height: 36px;
-  --nav-font-size: var(--om-fs-body-reading);
+  --nav-radius: var(--om-radius-md);
+  --nav-row-height: 38px;
+  --nav-font-size: 14px;
   --nav-icon-size: 18px;
   --nav-control-size: 28px;
 }
@@ -1150,7 +1199,7 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
   padding: 12px var(--nav-inset);
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 2px;
 }
 
 .sidebar-scrollable::-webkit-scrollbar {
@@ -1175,16 +1224,51 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
   min-height: 32px;
 }
 
-/* The product's one uppercase register: overline, 10/14, +0.1 em. */
-.group-title {
-  font-family: var(--om-font-sans);
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--om-text-muted);
-  line-height: 14px;
+.nav-group:first-child {
+  padding-bottom: 16px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--om-line-rule);
 }
+
+.nav-group:first-child .group-title {
+  font-size: 11px;
+  color: var(--om-text-muted);
+  letter-spacing: .06em;
+}
+
+.nav-group:not(:first-child) .group-header {
+  padding: 0 4px 0 0;
+  min-height: 38px;
+  border-radius: var(--nav-radius);
+}
+
+.group-header:has(.group-toggle):hover { background: var(--om-bg-hover); }
+.group-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  min-height: 36px;
+  background: transparent;
+  border: 0;
+  color: var(--om-text-secondary);
+  border-radius: var(--nav-radius);
+  cursor: pointer;
+  font: inherit;
+}
+.group-toggle:focus-visible { outline: 2px solid var(--om-line-focus); }
+.group-toggle[aria-expanded="true"] { color: var(--om-text-primary); }
+.group-toggle[aria-expanded="true"] .disclosure { transform: rotate(90deg); }
+.group-toggle :deep(svg) { flex-shrink: 0; }
+.disclosure { margin-left: auto; color: var(--om-text-muted); }
+.group-title {
+  text-align: left;
+  font: 500 13px/18px var(--om-font-sans);
+  overflow-wrap: anywhere;
+}
+.group-body { padding: 0 0 10px 6px; }
 
 .group-action-btn {
   background: transparent;
@@ -1647,17 +1731,17 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
 
 .footer-tools {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
 }
 
 .tool-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px;
-  background: color-mix(in srgb, var(--om-text-primary) 3%, transparent);
-  border: 1px solid color-mix(in srgb, var(--om-text-primary) 5%, transparent);
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
   border-radius: var(--nav-radius);
   color: var(--om-text-secondary);
   font-size: 13px;
@@ -1679,23 +1763,18 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
   color: var(--om-text-primary);
 }
 
-.tool-icon {
-  font-size: 12px;
-  width: 16px;
-  flex-shrink: 0;
-}
-
-.tool-text {
-  overflow: hidden;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.footer-bottom-row {
+.tool-icon { display: flex; font-size: 17px; }
+.tool-text { display: none; }
+.preferences {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
+  gap: 10px;
+  padding: 6px 10px;
+  text-align: left;
+  font: 500 13px/18px var(--om-font-sans);
+}
+.preferences :deep(svg) { flex: none; }
+@media (max-height: 660px) {
+  .sidebar-footer { padding-block: 4px; gap: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
