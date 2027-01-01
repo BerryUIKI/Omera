@@ -256,6 +256,14 @@ const cardHeight = computed(() => itemWidth.value + CARD_INFO_HEIGHT);
 const rowHeight = computed(() => cardHeight.value + props.gap);
 
 const geometry = new WaterfallGeometry();
+const measurementRevision = ref(0);
+
+function measurePreview(event: Event, file: ImageFile, index: number) {
+  const image = event.currentTarget as HTMLImageElement;
+  if (geometry.measure(file, index, image.naturalWidth, image.naturalHeight)) {
+    measurementRevision.value++;
+  }
+}
 
 const masonryItems = computed(() => {
   void props.fileRevision;
@@ -276,6 +284,7 @@ const masonryColumns = computed(() => {
 });
 
 const masonryHeight = computed(() => {
+  void measurementRevision.value;
   void props.fileRevision;
   void masonryItems.value;
   return geometry.height;
@@ -331,6 +340,7 @@ const visibleFiles = computed(() => {
 });
 
 const visibleMasonryItems = computed(() => {
+  void measurementRevision.value;
   void props.fileRevision;
   if (props.layout !== "masonry") return [];
   const buffer = Math.max(itemWidth.value, props.overscan * 100);
@@ -758,7 +768,7 @@ function onDragStart(e: DragEvent, file: ImageFile) {
           }"
         >
           <div
-            v-for="{ file, top, left, width, height, imageHeight } in visibleItems"
+            v-for="{ file, index, top, left, width, height, imageHeight } in visibleItems"
             :key="file.id ?? file.path"
             class="grid-card"
             :style="layout === 'masonry' ? {
@@ -839,6 +849,7 @@ function onDragStart(e: DragEvent, file: ImageFile) {
                 :class="{ 'nsfw-blurred': isMasked(file) }"
                 loading="lazy"
                 decoding="async"
+                @load="measurePreview($event, file, index)"
                 @error="onImageError(file.path)"
               />
 

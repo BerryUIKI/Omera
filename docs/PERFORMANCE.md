@@ -53,6 +53,7 @@ shows the selectable loaded count. Clearing/navigating resets selection normally
 - Grid and Waterfall cards keep the zoom-selected width. Window resizing changes the column count rather than stretching images.
 - Scroll events are coalesced through `requestAnimationFrame`, limiting reactive updates to one per rendered frame.
 - Waterfall geometry is cached until files, card width, gap, or viewport width changes.
+- For assets without dimensions, loaded previews supply their intrinsic aspect ratio. A weak cache retains measurements for the current file objects. Per-column prefix sums adjust downstream offsets in logarithmic time without decoding originals or rescanning the library. Preview height is capped at 2.5 times card width with the complete image contained inside.
 - Visible Waterfall items are found with a binary search in each column instead of filtering the entire result set on every scroll update.
 - Only the viewport plus overscan is mounted.
 - Library and structured-search results arrive in 400-item pages. Grid, Waterfall, and Table request another page near the loaded boundary while retaining an exact filtered total.

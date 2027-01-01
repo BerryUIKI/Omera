@@ -77,3 +77,21 @@ test("waterfall bounds tall previews and reserves the shared caption height", as
   assert.equal(layout.items[3].top, 2 * (200 + CARD_INFO_HEIGHT + 12));
   assert.deepEqual(visibleWaterfallItems(layout.columns, 530, 536).map(item => item.index), [1, 3]);
 });
+
+test("measured waterfall offsets survive page appends and zoom without touching file metadata", async () => {
+  const { WaterfallGeometry, visibleWaterfallItems } = await import("../src/utils/gallery-state.ts");
+  const files = Array.from({ length: 3 }, () => ({ metadata: null }));
+  const layout = new WaterfallGeometry().update(files, 1, 200, 12);
+  assert.ok(layout.measure(files[1], 1, 200, 300));
+  assert.equal(layout.measure(files[1], 1, 400, 600), false);
+  files.push({ metadata: null }, { metadata: { width: 400, height: 200 } });
+  layout.update(files, 1, 200, 12);
+  assert.equal(layout.measure(files[4], 4, 300, 300), false);
+  assert.ok(layout.measure(files[0], 0, 400, 200));
+  assert.deepEqual(layout.items.map(item => item.top), [0, 156, 512, 768, 1024]);
+  assert.equal(layout.height, 1168);
+  assert.equal(visibleWaterfallItems(layout.columns, 514, 516)[0].index, 2);
+  layout.update(files, 2, 300, 12);
+  assert.equal(layout.items[1].imageHeight, 450);
+  assert.equal(files[1].metadata, null);
+});
