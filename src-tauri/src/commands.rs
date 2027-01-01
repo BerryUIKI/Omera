@@ -3763,7 +3763,7 @@ fn default_startup_scan_interval() -> u32 {
 }
 
 fn default_theme() -> String {
-    "system".to_string()
+    "midnight".to_string()
 }
 
 fn default_thumbnail_cache_budget_mb() -> u64 {
@@ -3874,7 +3874,7 @@ mod app_config_tests {
         assert!(!config.has_completed_omera_setup);
         assert!(config.suppressed_warnings.is_empty());
         assert_eq!(config.startup_scan_interval_minutes, 360);
-        assert_eq!(config.theme, "system");
+        assert_eq!(config.theme, "midnight");
         assert!(config.table_columns.is_empty());
         assert_eq!(config.thumbnail_cache_budget_mb, 2048);
         assert_eq!(config.comfyui_url, "http://127.0.0.1:8188");

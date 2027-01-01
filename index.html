@@ -11,7 +11,9 @@
       // the wrong one. Mirrors src/utils/theme.ts; never a second source of truth.
       (function () {
         try {
-          var stored = localStorage.getItem("omera_theme") || "system";
+          var stored = localStorage.getItem("omera_theme") || "midnight";
+          document.documentElement.dataset.palette = stored.startsWith("jade-") ? "jade" : "classic";
+          stored = stored.replace(/^jade-/, "");
           var light = stored === "light" ||
             (stored === "system" && window.matchMedia("(prefers-color-scheme: light)").matches);
           var root = document.documentElement;
