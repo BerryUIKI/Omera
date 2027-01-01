@@ -409,6 +409,7 @@ let unlistenSyncProgress: UnlistenFn | null = null;
 
 async function handleStartCloudSync() {
   syncStarting.value = true;
+  cloudActionError.value = "";
   syncSummary.value = null;
   try {
     const started = await startCloudSyncWithConfirmation(
@@ -435,7 +436,7 @@ async function handleStartCloudSync() {
     if (!started) return;
     await fetchSyncProgress();
   } catch (err: any) {
-    window.alert(String(err));
+    cloudActionError.value = String(err);
   } finally {
     syncStarting.value = false;
   }

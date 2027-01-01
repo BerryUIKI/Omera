@@ -2591,7 +2591,7 @@ async function handleFindSimilar(file: ImageFile) {
       });
       if (requestVersion !== libraryRequestVersion) return;
       if (models.length === 0) {
-        alert(t.value.preview.noEmbeddingFound);
+        notification.showError(t.value.preview.noEmbeddingFound);
         return;
       }
     }
