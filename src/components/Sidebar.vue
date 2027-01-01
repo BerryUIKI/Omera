@@ -46,6 +46,7 @@ const emit = defineEmits<{
   openModelManager: [];
   openDbManager: [];
   openShortcutsHelp: [];
+  openSettings: [];
   openAddFolderModal: [];
   openImportModal: [payload: { filePaths: string[]; folderId?: number | null; albumId?: number | null }];
   moveFilesToFolder: [payload: { filePaths: string[]; folderId: number }];
@@ -1162,6 +1163,10 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
           <span class="tool-text">{{ t.search.shortcuts }}</span>
         </button>
       </div>
+      <button type="button" class="tool-btn preferences" @click="emit('openSettings')">
+        <AppIcon name="sliders" :size="16" aria-hidden="true" />
+        <span>{{ t.settings.title }}</span>
+      </button>
     </footer>
   </aside>
 </template>
@@ -1760,6 +1765,17 @@ function onDropOnTag(e: DragEvent, tag: Tag) {
 
 .tool-icon { display: flex; font-size: 17px; }
 .tool-text { display: none; }
+.preferences {
+  display: flex;
+  gap: 10px;
+  padding: 6px 10px;
+  text-align: left;
+  font: 500 13px/18px var(--om-font-sans);
+}
+.preferences :deep(svg) { flex: none; }
+@media (max-height: 660px) {
+  .sidebar-footer { padding-block: 4px; gap: 0; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .tree-loading-dot {

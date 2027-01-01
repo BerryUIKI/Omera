@@ -3273,6 +3273,9 @@ function onResetZoom() {
         <button :title="t.nav.showSidebar" :aria-label="t.nav.showSidebar" @click="sidebarOpen = true">
           <AppIcon name="folder" :size="18" />
         </button>
+        <button class="rail-settings" :title="t.settings.title" :aria-label="t.settings.title" @click="settingsModalOpen = true">
+          <AppIcon name="sliders" :size="18" />
+        </button>
       </nav>
       <!-- Left Sidebar (Collapsible) -->
       <Sidebar
@@ -3288,6 +3291,7 @@ function onResetZoom() {
         :smart-folder-errors="smartFolderErrors"
         :active-target="activeTarget"
         :progress="progress"
+        @open-settings="settingsModalOpen = true"
         @folder-added="onFolderAdded"
         @removed="onFolderRemoved"
         @scanned="onFolderScanned"
@@ -4034,10 +4038,11 @@ function onResetZoom() {
   border-radius: 7px;
   color: var(--om-text-secondary);
 }
+.library-rail .rail-settings { margin-top: auto; }
 .library-rail button:hover { background: var(--om-bg-hover); }
 .library-rail button[aria-current] {
   color: var(--om-signal-action);
-  box-shadow: inset 3px 0 var(--om-signal-action);
+  background: color-mix(in srgb, var(--om-signal-action) 14%, var(--om-bg-panel));
 }
 .gallery-canvas {
   flex: 1;
