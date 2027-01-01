@@ -66,7 +66,9 @@ test("SortBar.vue uses theme variables instead of hardcoded dark colors", () => 
 
 test("TitleBar.vue draws the brand mark, not a bitmap logo", () => {
   const vue = read("src", "components", "TitleBar.vue");
-  assert.match(vue, /<BrandMark\s+:size="18"\s*\/>/);
+  assert.match(vue, /width: 68px;/);
+  assert.match(vue, /omera-wordmark-on-dark\.svg/);
+  assert.doesNotMatch(vue, /<BrandMark/);
   assert.doesNotMatch(vue, /assets\/logo\.png/);
 });
 
@@ -112,5 +114,5 @@ test("the app icon ladder comes from the brand generator and the mark is drawn f
   }
   const titlebar = read("src", "components", "BrandMark.vue");
   assert.match(titlebar, /omera-mark-compact\.svg/);
-  assert.match(titlebar, /props\.size < 40/);
+  assert.match(titlebar, /data-om-theme="dark"/);
 });

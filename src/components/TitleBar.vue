@@ -4,7 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { t } from "../i18n";
 import { isMacOS } from "../utils/platform";
-import BrandMark from "./BrandMark.vue";
+
 
 defineProps<{
   title?: string;
@@ -86,10 +86,7 @@ async function onClose() {
       <slot name="leading"></slot>
 
       <div class="titlebar-brand" data-tauri-drag-region>
-        <div class="brand-icon">
-          <BrandMark :size="18" />
-        </div>
-        <span class="brand-title">{{ title || "Omera" }}</span>
+        <span class="brand-title" role="img" :aria-label="title || 'Omera'" />
         <button
           v-if="subtitle"
           type="button"
@@ -201,21 +198,16 @@ async function onClose() {
   min-width: 0;
 }
 
-.brand-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
+.brand-title {
+  width: 68px;
+  height: 18px;
+  flex: none;
+  pointer-events: none;
+  background: url("../assets/brand/omera-wordmark-on-dark.svg") left center / contain no-repeat;
 }
 
-.brand-title {
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--color-text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+:root[data-om-theme="light"] .brand-title {
+  background-image: url("../assets/brand/omera-wordmark.svg");
 }
 
 .brand-subtitle {
