@@ -3593,7 +3593,7 @@ dependencies = [
 
 [[package]]
 name = "omera"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3635,7 +3635,7 @@ dependencies = [
 
 [[package]]
 name = "omera-cli"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -3655,7 +3655,7 @@ dependencies = [
 
 [[package]]
 name = "omera-clip"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "hex",
  "image",
@@ -3672,7 +3672,7 @@ dependencies = [
 
 [[package]]
 name = "omera-comfy"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "mockito",
  "serde",
@@ -3686,7 +3686,7 @@ dependencies = [
 
 [[package]]
 name = "omera-domain"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3694,7 +3694,7 @@ dependencies = [
 
 [[package]]
 name = "omera-eagle"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "hex",
  "omera-domain",
@@ -3711,7 +3711,7 @@ dependencies = [
 
 [[package]]
 name = "omera-metadata"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "kamadak-exif",
  "omera-domain",
@@ -3721,7 +3721,7 @@ dependencies = [
 
 [[package]]
 name = "omera-scan"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "hex",
  "image",
@@ -3744,7 +3744,7 @@ dependencies = [
 
 [[package]]
 name = "omera-storage"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "libc",
  "omera-domain",
@@ -3760,7 +3760,7 @@ dependencies = [
 
 [[package]]
 name = "omera-tagger"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "csv",
  "hex",

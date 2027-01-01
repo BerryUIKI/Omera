@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-01
+
+The desktop refresh adds four themes with Classic Dark as the default,
+larger labels, a more compact wordmark and five stars with half-star
+increments. Stored ratings keep their original precision. Grid and waterfall
+layouts now track rendered heights more accurately, including when thumbnails
+load at the bottom of a library. Stack controls, menus and dialogs fit
+smaller windows.
+
 ### Added
 
 - **Desktop multi-library switching** ([#556](https://github.com/BerryUIKI/Omera/pull/556),
