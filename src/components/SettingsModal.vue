@@ -67,6 +67,7 @@ const showLegacyMigrationModal = ref(false);
 const props = defineProps<{
   show: boolean;
   info: AppInfo | null;
+  initialTab?: SettingsTab;
 }>();
 
 const emit = defineEmits<{
@@ -88,7 +89,7 @@ const emit = defineEmits<{
   }): void;
 }>();
 
-const activeTab = ref<SettingsTab>("general");
+const activeTab = ref<SettingsTab>(props.initialTab ?? "general");
 const allowOverrideExistingPrompt = ref(false);
 // Capture endpoint settings. The listener itself is started or stopped by the
 // backend after these values are saved.

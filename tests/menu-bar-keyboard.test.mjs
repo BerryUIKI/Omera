@@ -33,6 +33,7 @@ function loadProductionMenuBar() {
   ];
   const setLocale = (l) => {};
   const t = {
+    view: { masonry: "Waterfall" },
     menu: {
       applicationMenu: "Application Menu",
       file: "File",
@@ -608,4 +609,12 @@ test("Handles removed triggers and unmount without listener leaks", async () => 
   } finally {
     if (fs.existsSync(loader.tmpPath)) fs.unlinkSync(loader.tmpPath);
   }
+});
+
+test("edit and layout menu commands are connected to desktop handlers", () => {
+  const app = fs.readFileSync("src/App.vue", "utf8").split("<MenuBar")[1].split("/>")[0];
+  for (const event of ["batch-tag", "batch-move", "batch-copy", "batch-trash", "set-view-mode"]) {
+    assert.ok(app.includes(`@${event}=`), event);
+  }
+  assert.match(fs.readFileSync("src/components/MenuBar.vue", "utf8"), /emit\('setViewMode', 'masonry'\)/);
 });

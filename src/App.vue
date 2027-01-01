@@ -254,6 +254,10 @@ onUnmounted(() => layoutObserver?.disconnect());
 // Modals
 const updateModalOpen = ref(false);
 const settingsModalOpen = ref(false);
+const showAboutFirst = ref(false);
+watch(settingsModalOpen, open => {
+  if (!open) showAboutFirst.value = false;
+});
 const filterDrawerOpen = ref(false);
 const promptStatsModalOpen = ref(false);
 const modelManagerModalOpen = ref(false);
@@ -3033,18 +3037,6 @@ async function onDatabaseChanged() {
   await loadFiles();
 }
 
-async function onAddFolderFromMenu() {
-  try {
-    const selected = await openFolderDialog({ directory: true, multiple: false, recursive: true });
-    if (typeof selected !== "string") return;
-    const folder = await invoke<Folder>("add_folder", { path: selected });
-    void refreshFolderAccess();
-    onFolderAdded(folder);
-  } catch (e) {
-    error.value = String(e);
-  }
-}
-
 async function onScanActiveFromMenu() {
   if (activeTarget.value.type === "folder") {
     try {
@@ -3173,7 +3165,8 @@ function onResetZoom() {
           :can-organize-current="activeTarget.type === 'folder'"
           :can-organize-all="folders.length > 0"
           :organizing="organizeLibraryRunning"
-          @add-folder="onAddFolderFromMenu"
+          :can-edit-selection="selectedFilesList.length > 0 && !selectedFilesList.some(file => file.missing_at)"
+          @add-folder="addFolderModalOpen = true"
           @import-eagle-library="eagleImportModalOpen = true"
           @new-smart-folder="openSmartFolderModal(null)"
           @scan-active="onScanActiveFromMenu"
@@ -3183,6 +3176,11 @@ function onResetZoom() {
           @open-settings="settingsModalOpen = true"
           @select-all="onSelectAll"
           @clear-selection="onClearSelection"
+          @set-view-mode="setViewMode"
+          @batch-tag="onBatchTag"
+          @batch-move="onBatchMove"
+          @batch-copy="onBatchCopy"
+          @batch-trash="onBatchTrash"
           @batch-export="handleOpenExportModal()"
           @batch-album="onBatchAddToAlbum"
           @batch-auto-tag="handleOpenAutoTag()"
@@ -3200,7 +3198,7 @@ function onResetZoom() {
           @organize-library="onOrganizeLibrary"
           @open-shortcuts-help="shortcutsHelpModalOpen = true"
           @open-updater="updateModalOpen = true"
-          @open-about="settingsModalOpen = true"
+          @open-about="showAboutFirst = true; settingsModalOpen = true"
           @open-help-guide="helpGuideDrawerOpen = true"
         />
       </template>
@@ -3829,6 +3827,7 @@ function onResetZoom() {
     <SettingsModal
       v-if="settingsModalOpen"
       :show="settingsModalOpen"
+      :initial-tab="showAboutFirst ? 'about' : 'general'"
       :info="info"
       @close="settingsModalOpen = false"
       @save="onSettingsSaved"
