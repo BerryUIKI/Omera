@@ -149,6 +149,7 @@ export const en = {
     toolsLabel: "Sidebar tools",
     hideSidebar: "Hide navigation (B)",
     showSidebar: "Show navigation (B)",
+    focusMode: "Focus mode",
     hideInspector: "Hide inspector (I)",
     showInspector: "Show inspector (I)",
     library: "Library",

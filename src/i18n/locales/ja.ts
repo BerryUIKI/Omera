@@ -151,6 +151,7 @@ export const ja: typeof en = {
     toolsLabel: "サイドバーのツール",
     hideSidebar: "ナビゲーションを隠す (B)",
     showSidebar: "ナビゲーションを表示 (B)",
+    focusMode: "集中モード",
     hideInspector: "インスペクターを隠す (I)",
     showInspector: "インスペクターを表示 (I)",
     library: "ライブラリ",

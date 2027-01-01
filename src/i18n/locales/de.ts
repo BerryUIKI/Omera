@@ -151,6 +151,7 @@ export const de: typeof en = {
     toolsLabel: "Werkzeuge der Seitenleiste",
     hideSidebar: "Navigation ausblenden (B)",
     showSidebar: "Navigation anzeigen (B)",
+    focusMode: "Fokusmodus",
     hideInspector: "Inspektor ausblenden (I)",
     showInspector: "Inspektor anzeigen (I)",
     library: "Bibliothek",

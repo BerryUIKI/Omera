@@ -197,13 +197,31 @@ const lightboxFile = ref<ImageFile | null>(null);
 const studioLayoutRef = ref<HTMLElement | null>(null);
 const layoutViewport = ref(typeof window === "undefined" ? 1280 : window.innerWidth);
 const compactWorkspace = computed(() => layoutViewport.value < 1150);
+const focusMode = ref(false);
+let previousPanels = { sidebar: false, inspector: false };
+function toggleFocusMode() {
+  if (focusMode.value) {
+    focusMode.value = false;
+    sidebarOpen.value = previousPanels.sidebar;
+    inspectorOpen.value = previousPanels.inspector;
+  } else {
+    previousPanels = { sidebar: sidebarOpen.value, inspector: inspectorOpen.value };
+    sidebarOpen.value = inspectorOpen.value = false;
+    focusMode.value = true;
+  }
+}
+watch([sidebarOpen, inspectorOpen], ([sidebar, inspector]) => {
+  if (sidebar || inspector) focusMode.value = false;
+});
 let widePanels = { sidebar: true, inspector: true };
 watch(compactWorkspace, (compact, previous) => {
   if (compact) {
+    if (focusMode.value) toggleFocusMode();
     widePanels = { sidebar: sidebarOpen.value, inspector: inspectorOpen.value };
     sidebarOpen.value = false;
     inspectorOpen.value = false;
   } else if (previous) {
+    focusMode.value = false;
     sidebarOpen.value = widePanels.sidebar;
     inspectorOpen.value = widePanels.inspector;
   }
@@ -3204,6 +3222,20 @@ function onResetZoom() {
             <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
           </svg>
         </a>
+        <button
+          v-if="!lightboxFile"
+          type="button"
+          class="titlebar-quick-btn focus-mode"
+          :class="{ active: focusMode }"
+          :aria-pressed="focusMode"
+          :aria-label="t.nav.focusMode"
+          :title="t.nav.focusMode"
+          @click="toggleFocusMode"
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path :d="focusMode ? 'M1 5h4V1 M11 1v4h4 M1 11h4v4 M11 15v-4h4' : 'M2 6V2h4 M10 2h4v4 M2 10v4h4 M10 14h4v-4'" />
+          </svg>
+        </button>
         <!-- Toggle Inspector Button -->
         <button
           type="button"
@@ -3228,7 +3260,7 @@ function onResetZoom() {
 
     <!-- Main Three-Pane Studio Layout -->
     <div ref="studioLayoutRef" class="studio-layout" :style="{ '--sidebar-width': `${fittedPanels.sidebar}px`, '--panel-width': `${fittedPanels.inspector}px` }">
-      <nav v-if="compactWorkspace && !sidebarOpen && !lightboxFile" class="library-rail" :aria-label="t.nav.showSidebar">
+      <nav v-if="compactWorkspace && !focusMode && !sidebarOpen && !lightboxFile" class="library-rail" :aria-label="t.nav.showSidebar">
         <button v-for="entry in [
           { type: 'all', icon: 'image', label: t.nav.allImages },
           { type: 'favorites', icon: 'star', label: t.nav.favorites },
@@ -3286,7 +3318,7 @@ function onResetZoom() {
         @update:model-value="panelWidths.sidebar = $event" @change="savePanelWidths" />
       <main class="gallery-canvas">
         <!-- Top Toolbar -->
-        <div v-show="!lightboxFile" class="gallery-topbar">
+        <div v-show="!lightboxFile" class="gallery-topbar" :class="{ focused: focusMode }">
           <!-- Breadcrumbs / Title: the count is a fact, so it follows the name in mono -->
           <div class="topbar-left">
             <h2 class="target-title">{{ targetTitle }}</h2>
@@ -4018,13 +4050,13 @@ function onResetZoom() {
 }
 
 .gallery-topbar {
-  height: 60px;
-  min-height: 60px;
-  padding: 0 var(--om-space-5);
+  flex: none;
+  flex-wrap: wrap;
+  padding: 12px 18px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--om-space-5);
+  gap: 8px 16px;
   background: var(--om-bg-panel);
   border-bottom: 1px solid var(--om-line-rule);
   z-index: 10;
@@ -4075,14 +4107,12 @@ function onResetZoom() {
 .target-title {
   margin: 0;
   font-family: var(--om-font-sans);
-  font-size: var(--om-fs-body-1);
+  font-size: 20px;
   line-height: var(--om-lh-body-1);
   font-weight: 600;
   letter-spacing: var(--om-tracking-body-1);
   color: var(--om-text-primary);
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  display: block;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4094,7 +4124,10 @@ function onResetZoom() {
   font-size: var(--om-fs-mono-ui);
   font-weight: var(--om-fw-mono-ui);
   letter-spacing: var(--om-tracking-mono-ui);
-  color: var(--om-text-muted);
+  padding: 3px 8px;
+  border-radius: var(--om-radius-sm);
+  background: color-mix(in srgb, var(--om-signal-action) 12%, transparent);
+  color: var(--om-text-secondary);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
@@ -4154,10 +4187,23 @@ function onResetZoom() {
 }
 
 .topbar-right {
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  justify-content: space-between;
   display: flex;
   align-items: center;
   gap: var(--om-space-3);
   flex-shrink: 0;
+}
+
+@media (min-width: 1150px) {
+  .gallery-topbar.focused {
+    padding-block: 8px;
+  }
+
+  .focused .topbar-right {
+    flex: 0 0 auto;
+  }
 }
 
 /* At narrow widths the toolbar keeps its row: the masking label and the zoom
@@ -4546,7 +4592,8 @@ function onResetZoom() {
 }
 
 .missing-toolbar {
-  flex: 0 1 auto;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
   min-width: 0;
   display: flex;
   align-items: center;

@@ -151,6 +151,7 @@ export const zhTW: typeof en = {
     toolsLabel: "側欄工具",
     hideSidebar: "隱藏導覽列 (B)",
     showSidebar: "顯示導覽列 (B)",
+    focusMode: "專注模式",
     hideInspector: "隱藏檢查器 (I)",
     showInspector: "顯示檢查器 (I)",
     library: "媒體庫",
